@@ -1,0 +1,529 @@
+"""The files of a folder and the decisions about them: what is retained of each, and whether it was approved."""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import math
+import os
+import stat
+import threading
+import time
+import zlib
+from collections import Counter
+from collections.abc import Callable, Iterable
+from pathlib import Path
+
+import numpy as np
+
+from ultrasound_deidentification import clean_copies, search
+from ultrasound_deidentification._slicer.image_area import (
+    SECOND,
+    Corners,
+    is_cut_off,
+    is_upside_down,
+    names_in,
+    rectangle_corners,
+    resized,
+    turned_over,
+    with_tip,
+    with_wide_top,
+    without_window,
+)
+from ultrasound_deidentification.clean_copies import Summary
+from ultrasound_deidentification.files import DataError
+from ultrasound_deidentification.find_area import in_layout
+from ultrasound_deidentification.item import (
+    APPROVED,
+    FAILED,
+    FAN,
+    FANS,
+    POINTED,
+    RECTANGLE,
+    SEARCHED,
+    SEARCHING,
+    SKIPPED,
+    TO_REVIEW,
+    WHOLE,
+    Item,
+    brightest_of,
+    small_video,
+)
+from ultrasound_deidentification.originals import Finding, quiet, unchanged
+from ultrasound_deidentification.search import Found, corners_from, packed, unpacked
+from ultrasound_deidentification.tables import locked, whole_or_nothing
+from ultrasound_deidentification.text_search import Box
+from ultrasound_deidentification.who_is_who import PRIVATE_FOLDER, counted
+
+DECISIONS_FILE, DECISIONS_LOCK = "PRIVATE_review_decisions.json", "PRIVATE_review_decisions.lock"
+NOT_SEARCHED = "Text detection failed for this file, so it cannot be approved. Skip it."
+NOW_AND_THEN = 30  # seconds: how often it is saved what was found, while files are still being opened
+
+
+class Session:
+    """The files of one folder and the decisions about them. `i` counts from 0.
+
+    The files can arrive one after the other, while the user already looks at the first ones: see `arrived` and
+    `searched`. These two are called by the threads that open the files, and everything else by the one that serves the
+    person. So every change is made while holding `lock`.
+    """
+
+    def __init__(self, folder: Path, to_come: int = 0, found_before: dict[str, Found] | None = None):
+        self.folder, self.to_come = folder, to_come  # the number of files that are not open yet
+        self.is_complete = False  # every file is here and searched
+        self.items: list[Item] = []
+        self.problems: list[Finding] = []
+        self.notes: list[str] = []
+        self.lock = threading.RLock()
+        self.news: list[int] = []  # numbers of the files that arrived, or whose search for text ended, one by one
+        self.stopped = False
+        self.now = 0  # the number of the file on the screen
+        self._arrival = threading.Condition(self.lock)
+        self._saved: dict = {}  # decisions of earlier sessions. Files that are not here yet have only these
+        self._names: dict[Path, str] = {}  # of the files in the table of decisions, see `_called`
+        self._found_before = found_before or {}
+        self._found_saved_at = -math.inf  # on the clock `time.monotonic`
+        self.shifts: dict[str, int] = {}  # original patient -> days by which kept dates move
+        self._shown: tuple[int, np.ndarray] | None = None
+        self._decisions: Path | None = None
+        self._written: tuple[int, ...] | None = None  # what the file of decisions was like when this session wrote it
+        self._entries: dict[Path, tuple[tuple, str]] = {}  # see `_entry`
+        self.unsaved = False  # decisions that last only as long as the program
+
+    def arrived(self, result: Item | Finding) -> None:
+        """One more file is open, or cannot be used."""
+        with self.lock:
+            self.to_come -= 1
+            if isinstance(result, Finding):
+                self.problems.append(result)
+            else:
+                result._at = len(self.items)
+                self.items.append(result)
+                self._announce(result)
+            self._arrival.notify_all()
+
+    def searched(self, item: Item, text: dict[Box, list[int]], dark: list[Box], notes: Iterable[str]) -> None:
+        """The search for text in a file is over. `dark`: text that is invisible on a screen.
+
+        By then, the file may already be approved. The approval stays valid: all text becomes black, so less of the
+        picture stays than was seen, never more.
+        """
+        with self.lock:
+            item.text, item.dark_text, item.search = text, dark, SEARCHED
+            item._notes += notes
+            self._announce(item)
+
+    def not_searched(self, item: Item) -> None:
+        """The search for text in a file has failed, so it cannot be approved."""
+        with self.lock:
+            item.search = FAILED
+            item._notes.append(NOT_SEARCHED)
+            self._announce(item)
+
+    def complete(self, problems: Iterable[Finding], notes: Iterable[str]) -> None:
+        """All files are here, and all are searched. What there is to say about the folder as a whole."""
+        with self.lock:
+            self.to_come, self.is_complete = 0, True
+            self.problems += problems
+            self.notes += notes
+            self._found_before = {}
+            self._save_decisions()  # with what was found
+            self._arrival.notify_all()
+
+    def wait_for_a_file(self) -> bool:
+        """Wait until the first file is open. False if there is none that can be used, or after `stop`."""
+        with self.lock:
+            self._arrival.wait_for(lambda: self.items or not self.to_come or self.stopped)
+            return bool(self.items)
+
+    def stop(self) -> None:
+        """Open no more files. What was decided stays saved."""
+        with self.lock:
+            self.stopped = True
+            self._arrival.notify_all()
+
+    def _announce(self, item: Item) -> None:
+        # A file has arrived, or its search has ended: its decision is brought up to date, and `news` tells the page
+        if item._at is None:  # its text was found before it is here
+            return
+        self._apply_saved_decision(item)
+        if item.search == SEARCHED:
+            item.kept_text = frozenset(item.kept_text & item.text.keys())
+        self._check_approval(item)
+        self.news.append(item._at)
+
+    def _check_approval(self, item: Item) -> None:
+        # An approval of an earlier session, of another program, or from before the search for text was over
+        if item.status != APPROVED:
+            return
+        searched = item.search == SEARCHED
+        if _why_not_approvable(item) or searched and item.shows_more():
+            self._decide([item._at], TO_REVIEW)
+        elif searched:
+            item._was_black = packed(item.black_text())
+
+    def __repr__(self) -> str:
+        states = Counter(item.status for item in self.items)
+        lines = [
+            f"{counted(len(self.items), 'file')}: "
+            + ", ".join(f"{states[state]} {state}" for state in (TO_REVIEW, APPROVED, SKIPPED))
+        ]
+        if self.problems:
+            lines += [
+                f"{counted(len(self.problems), 'file')} cannot be processed:",
+                *(f"  {problem}" for problem in self.problems),
+            ]
+        return "\n".join(lines + self.notes)
+
+    def approve(self, *files: int) -> None:
+        """A person has reviewed the file, or several at once, and found no identifiers in the retained region.
+
+        They do not have to wait for the search for text: what it still finds becomes black, so less stays than they
+        have seen, never more.
+        """
+        for item in (self.items[i] for i in files):  # all of them first, so that nothing is half done
+            if why_not := _why_not_approvable(item):
+                raise DataError(why_not)
+        for item in (self.items[i] for i in files):
+            if item.search == SEARCHING:  # text that was kept in an earlier session is not marked on the page yet
+                item.kept_text = frozenset()
+            item._was_black = packed(item.black_text())
+        self._decide(files, APPROVED)
+        self._save_decisions()
+
+    def skip(self, i: int) -> None:
+        """Leave the file out of the export."""
+        self._decide([i], SKIPPED)
+        self._save_decisions()
+
+    def take_back(self) -> list[int]:
+        """Take back the newest decision. Returns the numbers of its files: several if they were approved at once."""
+        decided = {i: item._decided for i, item in enumerate(self.items) if item.status != TO_REVIEW}
+        newest = [i for i, when in decided.items() if when == max(decided.values())]
+        if newest:
+            self._decide(newest, TO_REVIEW)
+            self._save_decisions()
+        return newest
+
+    def set_corners(self, i: int, corners: Corners) -> None:
+        """Change the area to keep. `corners`: upper_left, upper_right, lower_left, lower_right -> (x, y) in pixels.
+
+        Upright sides give a rectangle, sides that meet above the picture a fan. The approval is withdrawn. A fan that
+        the scanner has cut off has the corners of the window as well, see `image_area.WINDOW`.
+        """
+        points = {name: tuple(float(value) for value in corners[name]) for name in names_in(corners)}
+        if not np.isfinite(list(points.values())).all():
+            raise DataError("Every corner requires two numbers, x and y.")
+        self._change(i, corners=points, undecided=False)
+
+    def set_shape(self, i: int, shape: str) -> None:
+        """Keep one of the two kinds of FANS, a rectangle around the present area, or the whole image.
+
+        The last fan comes back: the one that was found, or as a person has corrected it. The approval is withdrawn,
+        unless the shape stays the same. If a fan is cut off, choosing it again gives the whole fan.
+        """
+        item = self.items[i]
+        if shape == item.area_shape:
+            if shape in FANS and is_cut_off(item.corners):
+                self.set_corners(i, without_window(item.corners))
+            return
+        if shape == WHOLE:
+            self.keep_whole_image(i)
+            return
+        second = {SECOND: item.corners[SECOND]} if item.has_two else {}
+        if shape in FANS and (fan := item.corners if item.area_shape in FANS else item._fan):
+            if (fan["upper_left"] == fan["upper_right"]) != (shape == POINTED):
+                fan = with_tip(fan) if shape == POINTED else with_wide_top(fan)
+            self.set_corners(i, {name: point for name, point in fan.items() if name != SECOND} | second)
+            return
+        left, top, right, bottom = _bounds_of(item)
+        across, down = second.get(SECOND, (0, 0))  # the box is around both pictures, and the corners are of the first
+        box = max(left, left - across), max(top, top - down), min(right, right - across), min(bottom, bottom - down)
+        self.set_corners(i, _shape_in(box, shape) | second)
+
+    def set_layout(self, i: int, upside_down: bool, two: bool) -> None:
+        """Say how the picture lies on the screen: with the probe at the lower end, or twice beside each other.
+
+        The network looks again for the best area of this kind. If it finds none, the present area is turned over or
+        divided, for a person to correct. The approval is withdrawn.
+        """
+        item = self.items[i]
+        if (upside_down, two) == (item.upside_down, item.has_two):
+            return
+        if item._glance and (found := in_layout(small := brightest_of(item._glance), upside_down, two)):
+            self.set_corners(i, resized(found, small.shape, item.shape))
+            return
+        left, top, right, bottom = _bounds_of(item)
+        shape = item.area_shape if item.area_shape in (*FANS, RECTANGLE) else RECTANGLE
+        corners = {name: point for name, point in (item.corners or {}).items() if name != SECOND}
+        if two and not item.has_two:
+            middle = (left + right) / 2
+            corners = _shape_in((left, top, middle - 1, bottom), shape) | {SECOND: (middle - left, 0)}
+        elif item.has_two and two:
+            corners[SECOND] = item.corners[SECOND]
+        elif not corners:
+            corners = _shape_in((left, top, right, bottom), FAN)
+        if upside_down and shape == RECTANGLE:
+            corners |= _shape_in((left, top, corners["lower_right"][0], bottom), FAN)
+        if upside_down != is_upside_down(corners):
+            corners = turned_over(corners, (top + bottom) / 2)
+        self.set_corners(i, corners)
+
+    def keep_whole_image(self, i: int) -> None:
+        """Remove nothing, for pictures that are already cropped. The approval is withdrawn."""
+        self._change(i, corners=None, undecided=False)
+
+    def keep_text(self, i: int, boxes: Iterable[Box], keep: bool = True) -> None:
+        """Keep the text in these boxes of `Item.text`, or make it black again, in all frames.
+
+        Without this, all recognised text becomes black. The approval is withdrawn.
+        """
+        item, boxes = self.items[i], frozenset(boxes)
+        if not boxes <= item.text.keys():
+            raise DataError("No text was detected at this position.")
+        self._change(i, kept_text=item.kept_text | boxes if keep else item.kept_text - boxes)
+
+    def remember_decisions(self) -> int:
+        """From now on, save every decision in the private folder, and take over the saved ones of unchanged files.
+
+        Returns how many files have a decision.
+        """
+        self._decisions = self.folder / PRIVATE_FOLDER / DECISIONS_FILE
+        self._save_decisions()
+        return sum(item.status != TO_REVIEW for item in self.items)
+
+    def read_decisions(self) -> None:
+        """Take over what was decided in another tab or program since."""
+        if self._decisions is None:
+            return
+        try:
+            saved = json.loads(self._decisions.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            saved = {}
+        self._saved = saved if isinstance(saved, dict) else {}
+        for item in self.items:
+            self._apply_saved_decision(item)
+
+    def _apply_saved_decision(self, item: Item) -> None:
+        # The saved decision about a file, if it is newer and the file is still the same
+        old = self._saved.get(self._called(item))
+        try:
+            if old["sha256"] != item._digest or old["status"] not in (TO_REVIEW, APPROVED, SKIPPED):
+                return
+            if (decided := float(old.get("decided", 1))) <= item._decided:
+                return
+            corners, kept_text = corners_from(old["corners"]), frozenset(map(tuple, old["kept_text"]))
+            if item.search == SEARCHED:  # otherwise it is not known yet which text there is
+                kept_text = frozenset(kept_text & item.text.keys())
+            was_black, status = _black_before(old.get("was_black", ""), item.shape), old["status"]
+            item.undecided, item.kept_text = bool(old["undecided"]), kept_text
+        except (KeyError, TypeError, ValueError, zlib.error):
+            return
+        if status == APPROVED and not was_black:
+            status = TO_REVIEW  # an early version did not save what was black: more could stay than was seen
+        item.corners, item.status, item._decided, item._was_black = corners, status, decided, was_black
+        self._check_approval(item)
+
+    def _called(self, item: Item) -> str:
+        # Kept, because pathlib needs 40 µs for each name
+        if (name := self._names.get(item.source)) is None:
+            name = self._names[item.source] = item.source.relative_to(self.folder).as_posix()
+        return name
+
+    def scanners_to_keep(self) -> list[str]:
+        """Maker and model of the scanners of the approved files, as an export with the option "scanner" keeps them."""
+        return sorted({item.scanner for item in self.items if item.status == APPROVED and item.scanner})
+
+    def names_to_keep(self) -> list[str]:
+        """The original names of the approved files that an export with `keep_names` keeps."""
+        return sorted(
+            Path(item.new_file).with_name(f"{item.source.stem}{Path(item.new_file).suffix}").as_posix()
+            for item in clean_copies.with_harmless_names(self.items)
+        )
+
+    def frames(self, i: int) -> np.ndarray:
+        """The original pictures, uint8 (T, H, W) or RGB (T, H, W, 3)."""
+        self.now = self.items[i].number
+        if self._shown is None or self._shown[0] != i:
+            self.forget_frames()  # before the next one is opened, to save memory
+            self._shown = i, _frames_of(self.items[i])
+        return self._shown[1]
+
+    def small_video(self, i: int, fps: float) -> tuple[list[bytes], float]:
+        """See `item.small_video`. Leaves the open file as it is, and needs no `lock`."""
+        return small_video(_frames_of(self.items[i]), fps)
+
+    def forget_frames(self) -> None:
+        """Free the pictures held in memory."""
+        self._shown = None
+
+    def export(
+        self,
+        out_dir: str | Path | None = None,
+        keys_dir: str | Path | None = None,
+        keep_names: bool = False,
+        progress: Callable[[int, int], None] | None = None,
+        options: Iterable[str] = (),
+    ) -> Summary:
+        """Write clean copies of the approved files. Afterwards, the clean folder holds no other copy of these files.
+
+        Copies from an earlier export go if their file is no longer approved, has another area or gets another name.
+        The others stay until the new ones are there: if the disk is full, or an original cannot be read, none is lost.
+        DICOM stays DICOM, photos become PNG and videos AVI, all at their original size. `patients.csv` says which files
+        belong to the same patient, and `fans.csv` where the beams of each file start and end. The private table of old
+        names keeps the new names the same in later exports.
+
+        `out_dir`: by default the folder clean_files next to the originals, or the one used for them before. `keys_dir`:
+        by default the folder PRIVATE_do_not_share inside the originals. `keep_names` keeps the original file names that
+        consist of harmless words and at most one short number. `progress(done, total)` is called after each file.
+        `options`: names of `dicom_header.OPTIONS`, for DICOM files. `fields_report.csv` in the clean folder lists what
+        the new files hold.
+        """
+        if not self.is_complete:
+            raise DataError(
+                "Some files are still being opened, and the assignment of patients depends on them. Wait until all "
+                "files are loaded."
+            )
+        return clean_copies.export(self, out_dir, keys_dir, keep_names, progress, frozenset(options))
+
+    def _decide(self, files: Iterable[int], status: str) -> None:
+        # Later than all decisions before, also if the clock of the computer is coarse or was set back: the newest one
+        # counts, and what was decided at once has the same time
+        now = max(time.time(), float(np.nextafter(max(item._decided for item in self.items), np.inf)))
+        for i in files:
+            self.items[i].status, self.items[i]._decided = status, now
+
+    def _change(self, i: int, **values: object) -> None:
+        item = self.items[i]
+        if item.area_shape in FANS:
+            item._fan = item.corners  # comes back after another shape, also if a person has corrected it
+        for name, value in values.items():
+            setattr(item, name, value)
+        self._decide([i], TO_REVIEW)
+        self._save_decisions()
+
+    def _save_decisions(self) -> None:
+        if self._decisions is None:
+            return
+        try:
+            self.make_private(self._decisions.parent)
+            # `lock` also for a caller without it: a file that is just arriving does not have its saved decision yet
+            with self.lock, locked(self._decisions.with_name(DECISIONS_LOCK), patience=2):
+                if self._written is None or self._on_disk() != self._written:  # another tab has decided since
+                    self.read_decisions()
+                self._write_decisions()
+                self._written = self._on_disk()
+                self.unsaved = False
+                self._write_found()
+        except OSError:
+            self.unsaved = True  # the decisions then last as long as the program runs; the export says so
+
+    def _on_disk(self) -> tuple[int, ...] | None:
+        """Another answer if anybody has written the file of decisions since. It is opened for that, because a network
+        drive may answer from its memory otherwise."""
+        try:
+            with self._decisions.open("rb") as file:
+                facts = os.fstat(file.fileno())
+        except OSError:
+            return None
+        return facts.st_ino, facts.st_size, facts.st_mtime_ns
+
+    def _write_decisions(self) -> None:
+        entries = [self._entry(item) for item in self.items]
+        if not self.is_complete:  # what was decided about files that are not here yet
+            here = {self._called(item) for item in self.items}
+            later = {name: decision for name, decision in self._saved.items() if name not in here}
+            entries += [json.dumps(later)[1:-1]] * bool(later)
+        with whole_or_nothing(self._decisions) as file:
+            file.write("{" + ", ".join(entries) + "}")
+
+    def _entry(self, item: Item) -> str:
+        """The decision about a file as JSON text. It is kept until something about it changes: the decisions about all
+        files are saved with every single one, and the user should not wait for that, even with 10,000 files."""
+        corners = item.corners and dict(item.corners)
+        decision = item._digest, item.status, corners, item.undecided, item.kept_text, item._decided, item._was_black
+        before, text = self._entries.get(item.source, (None, ""))
+        if before != decision:
+            values = {
+                "sha256": item._digest,
+                "status": item.status,
+                "corners": corners,
+                "undecided": item.undecided,
+                "kept_text": sorted(item.kept_text),
+                "decided": item._decided,
+                "was_black": item._was_black,
+            }
+            text = json.dumps({self._called(item): values}, default=float)[1:-1]
+            self._entries[item.source] = decision, text
+        return text
+
+    def _write_found(self) -> None:
+        new = [item for item in self.items if item._found and not item._found_is_saved]
+        if not new or not self.is_complete and time.monotonic() - self._found_saved_at < NOW_AND_THEN:
+            return
+        found = self._found_before | {item._digest: item._found for item in self.items if item._found}
+        with contextlib.suppress(OSError):  # it only saves time
+            search.remember(self._decisions.parent, found)
+        self._found_saved_at = time.monotonic()
+        for item in new:
+            item._found_is_saved = True
+
+    def make_private(self, folder: Path) -> None:
+        """Make the folder for the private files. Accounts without access to the originals have none to these either."""
+        if folder.is_dir():
+            return
+        folder.mkdir(parents=True)
+        with contextlib.suppress(OSError):  # some drives know no rights
+            folder.chmod(stat.S_IRWXU)
+            if all(item.source.stat().st_mode & stat.S_IRGRP for item in self.items):  # a folder of a whole group
+                folder.chmod(stat.S_IRWXU | self.folder.stat().st_mode & (stat.S_IRWXG | stat.S_ISGID))
+
+
+def _why_not_approvable(item: Item) -> str:
+    """Why a file cannot be approved as it is, or "". The same rule for a new approval and for one that is checked again
+    after the search for text or in a later session."""
+    if item.undecided:
+        return "Choose the retained region first."
+    if item.search == FAILED:
+        return NOT_SEARCHED
+    if not item.keep.any():
+        return "The retained region is empty. Adjust it, or skip the file."
+    return ""
+
+
+def _black_before(saved: str | list, shape: tuple[int, int]) -> str:
+    """The text that was black when a file was approved, as it was saved. Earlier versions saved boxes."""
+    if isinstance(saved, str):
+        unpacked(saved, shape)  # an error if it is damaged
+        return saved
+    black = np.zeros(shape, bool)
+    for x0, y0, x1, y1 in saved:
+        black[int(y0) : int(y1), int(x0) : int(x1)] = True
+    return packed(black)
+
+
+def _bounds_of(item: Item) -> tuple[float, float, float, float]:
+    """The first and the last column and row of the present area, as (left, top, right, bottom)."""
+    area = item.area
+    rows, columns = (np.flatnonzero(area.any(axis)) for axis in (1, 0))
+    if not len(rows):
+        rows, columns = np.arange(item.shape[0]), np.arange(item.shape[1])
+    return columns[0], rows[0], columns[-1], rows[-1]
+
+
+def _shape_in(box: tuple[float, float, float, float], shape: str) -> Corners:
+    """A rectangle, or a fan to start from."""
+    left, top, right, bottom = box
+    corners = rectangle_corners(left, top, right, bottom)
+    if shape in FANS:
+        inward = (0.5 if shape == POINTED else 0.4) * (right - left)
+        corners |= {"upper_left": (left + inward, top), "upper_right": (right - inward, top)}
+    return corners
+
+
+def _frames_of(item: Item) -> np.ndarray:
+    """The pictures of a file: those that are open for the search, or read once more."""
+    if (frames := item._open()) is not None:
+        return frames
+    with quiet, unchanged(item.source, item.kind, item._digest, waits=False) as picture:
+        return picture.frames

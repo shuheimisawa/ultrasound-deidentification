@@ -1,0 +1,209 @@
+# How it works
+
+The way of one file through the program, for a reader of the code. What the program removes, and what it cannot
+detect, is described in [safety.md](safety.md); how well the two networks perform, in
+[measurements.md](measurements.md).
+
+Terms: an *original* is a file in the folder that the user chose; a *copy* is the de-identified file that the program
+writes; the *retained region* is the part of the image that stays in the copy; a *session* (`session.py`) holds the
+files of one folder and the decisions about them.
+
+```mermaid
+flowchart LR
+    A[Original] --> B[Decode]
+    B --> C[Region network]
+    B --> D[Text network]
+    C --> E[Review by a person]
+    D --> E
+    E -->|approved| F[Write copy]
+    F --> G[Read copy again]
+    G --> H[Residual-identifier check]
+    E -->|skipped or not reviewed| X[No copy]
+```
+
+## The way of a file
+
+`ultrasound-deidentification clean FOLDER` starts a local web server (`app/server.py`) and opens the front page
+(`app/start.py`). *Start* calls `StartPage.clean`, which calls `deidentify.load_in_background`. Paths are relative to
+`src/ultrasound_deidentification/`.
+
+| Step | Function | Input → output | Decision of the person |
+|---|---|---|---|
+| 1. List | `originals.look_into`, called in `deidentify._Opening` | folder → sorted files, each with a number; hidden files and the private folder are left out | the folder, and the folder for the copies |
+| 2. Decode | `originals.opened`, called in `deidentify._open` | file → `Picture`: frames as uint8 `(T, H, W)` or `(T, H, W, 3)`, frame rate, DICOM header; SHA-256 of the file | none |
+| 3. Region | `find_area.by_network` | brightest value of every pixel over all frames, `(H, W)` → four corners, or `None` | none |
+| 4. Arrive | `Session.arrived` | `Item` (`item.py`) → the page can display the file | none |
+| 5. Text | `text_search.text_in_frames`, `text_search.places`, then `Session.searched` | frames → the pixels of all text, bool `(H, W)`, and a box `(x0, y0, x1, y1)` around each line, with the frames that show it | none |
+| 6. Review | `CleanPage` in `app/clean.py`, displayed by `app/static/clean.js` | clicks and keys → `Session.set_corners`, `set_shape`, `set_layout`, `keep_text`, `approve`, `skip`, `take_back` | region, shape, layout, text to retain, approve or skip |
+| 7. Save | `CleanPage.save` → `Session.export` → `clean_copies.export` | session → `Summary` | scanner name, shifted dates, age and sex, file names |
+| 8. Write | `clean_copies._write` | approved `Item` → copy in a temporary folder inside the output folder; pixels outside `Item.keep` are 0 | none |
+| 9. Read again | `clean_copies._verify` | copy → refused if frames are missing or a pixel outside the region is not black | none |
+| 10. Tables | end of `clean_copies._export` | copies → private linkage table, then the copies move to their names, then `patients.csv`, `fans.csv`, `fields_report.csv` | none |
+| 11. Check | `LastSearch` in `app/last_search.py` → `privacy_check.find_patient_details` | output folder → findings on the page | reads the result before sharing |
+
+Step 2 decodes in three ways (`files.py`). Pillow opens images, and the usual JPEG frames of a DICOM file. OpenCV opens
+videos. pydicom with python-gdcm, a required package, decodes the rarer kinds of DICOM compression. GDCM crashes on some
+damaged images, so `decoder.py` runs it in a separate process: the app continues and lists the file as damaged.
+
+If the region network is not sure enough in step 3, `find_area.by_rules` proposes a region from brightness and motion
+after step 5. If this region leaves out more than 15 % of what the network has marked, the network's own shape is
+proposed (`find_area.by_both`). If the rules find nothing, the file has no proposal, and the person chooses the region.
+
+`Item.keep` is the one definition of what stays: the pixels inside the corners, without the text (`Item.black_text`)
+that the person did not mark as retained. The text itself becomes black, not the box around it: the box is the place to
+click. Lines that touch are separate places, unless there is hardly a gap between them; text in the same line is one
+place if less than about two letter heights apart. The page draws it, `Session.approve` records it, and step 8 applies
+it.
+
+A DICOM copy gets a header that `_slicer/dicom_header.py` builds from an empty one (`write_clean_dicom`). A still image
+becomes a PNG, and a video an AVI; both contain pixels only.
+
+## The two networks
+
+Both are ONNX files in `_models/`, run on the CPU by OpenCV (`cv2.dnn`).
+[The model card](../src/ultrasound_deidentification/_models/README.md) describes their training.
+
+| | Region network | Text network |
+|---|---|---|
+| File | `ultrasound_area.onnx` | `burned_in_text.onnx` |
+| Called in | `find_area.area_map` | `text_search._enlarged` |
+| Images per file | 1: the brightest value of every pixel over all frames | of every 8 frames: the darkest values, the brightest values, and every 4th frame |
+| Preparation | gray, scaled to a long side of 256, centered in a black square (`find_area._in_square`) | long side enlarged to 1024, both sides rounded to multiples of 32, nearly black parts raised (`text_search._dark_parts_raised`); further passes at half that size, for large letters, if the enlargement exceeds 2, or as long as the short side exceeds 1200 |
+| Input | float32 `(1, 2, 256, 256)`. Channel 0: √(gray / 255) − 0.4, so −0.4 to 0.6. Channel 1: 1 where the square holds image, otherwise 0. The network computes two further channels itself, with the column and the row of each pixel; the caller does not supply them | float32 `(1, 3, H, W)`, RGB, values 0 to 255 as stored |
+| Output | 256 × 256 probabilities, 0 to 1 | `(1, 1, H / 4, W / 4)` scores, 0 to 1: one per 4 × 4 pixels |
+| Passes | 2: the image and its mirror image; the mean is used, and their overlap says how certain the network is | 1 per image and size |
+| After the network | `fit_area.py` fits a sector, a curvilinear region or a rectangle; `find_area.by_network` tries the layouts *upside down* and *two images* | connected cells above 0.4 form a line. A line with a mean score of at least 0.6 is text, together with all cells above 0.05 that are connected to it and with gaps of up to 72 pixels of the input in a horizontal or vertical line. It becomes black with a margin of 18% of its height + 2 pixels, and of at least 8 pixels on dark ground, where JPEG leaves traces of the letters (`text_search._mark`) |
+| No result | score below `find_area.FOUND` (0.8), or fitted shape and map overlap less than `AS_SEEN` (0.75) → the rules | no text |
+
+### Replacing a network
+
+| Network | Requirement | Steps |
+|---|---|---|
+| Region | Any model that returns, for a gray image, the probability of each pixel to belong to the ultrasound image | Replace the file and keep input and output as above, or rewrite `find_area.area_map`: nothing else touches the network. Everything behind it needs only the map and the overlap |
+| Text | Any model that returns a score map; the pixels of the text and a box around every line are the only results that are used | Replace the file, or rewrite `text_search._enlarged`. `CELL`, `LIKELY`, `SURE` and `FAINT` belong to the present network |
+
+After either change: write the new SHA-256 into the model card (`test_find_area.py` and `test_text_search.py` compare
+it), and repeat `scripts/measure_area.py` or `scripts/measure_text_search.py`, because the numbers in
+[measurements.md](measurements.md) describe the present networks. Saved results of earlier searches are discarded
+automatically: `search.fingerprint` changes with both files.
+
+### A missing or damaged network
+
+| Network | Effect | Message |
+|---|---|---|
+| Region | `find_area._network` returns `None`, `by_network` returns `None`, and the rules propose every region | `deidentify.NO_REGION_NETWORK`, a note of the session |
+| Text | `text_search._network` raises, so every search fails and no file can be approved: a file never passes as free of text without a search | `deidentify.NO_TEXT_NETWORK`, a note of the session |
+
+## Order of the work in the background
+
+| What | Where | Order and limit |
+|---|---|---|
+| Files are opened | thread pool in `deidentify._Opening.run` | at most 32 files open (`FILES`); `_Room` admits a file only while the frames of all open files, the largest not counted, fit into `ROOM` bytes |
+| Files are decoded, and both networks run | `text_search.networks`, 2 or 3 threads (`NETWORKS`), each with its own networks | the task that is due first: the region of the next 11 files (`AHEAD`), then the text of the file on the screen and those after it, then the text of files that the person has passed |
+| Files reach the session | `Session.arrived` | in the order of the folder; a file arrives when its region is known, before its text |
+| Text of a file is known | `Session.searched`, or `Session.not_searched` after an error | any order; `Session.news` tells the page |
+| Decisions are saved | `Session._save_decisions`, with every decision; it formats only what changed, and reads the file again only if another tab has written it | `PRIVATE_review_decisions.json`; regions and text found, in `PRIVATE_found.json` |
+| The folder is complete | `Session.complete` | once; `Session.export` refuses before, because patients are counted over all files |
+| Copies are written | `clean_copies._write_all`, 2 to 4 threads (`originals.WORKERS`) | random order, so that file times do not reveal the order of the original names |
+| The copies are checked | `LastSearch`, one thread | after every save; a later save stops the earlier check |
+
+Five limits keep a small computer usable. Because of them, the memory hardly depends on the number of files: a file is
+closed once its text is known, and only its decision and a preview of about 35 KB stay (`Item._glance`).
+
+| Limit | Where | Value |
+|---|---|---|
+| Usable cores | `config.CORES`, from `config.usable_cores` | the cores of the computer, or fewer if a container allows fewer or only a share of their time. `NETWORKS`, `WORKERS` and `files.AT_ONCE` are derived from it |
+| Usable memory | `config.MEMORY`, from `config.usable_memory` | the memory of the computer, or less if a container allows less. `ROOM` is at most a quarter of it |
+| Longest recording | `originals.LONGEST`, checked in `originals.opened` | a file whose frames take more than a third of the usable memory is listed as a problem, with its size and the limit, and is not opened: with the copies made during the work, it needs twice its size |
+| Threads inside OpenCV | `cv2.setNumThreads` in `files.py` | 4 with at least 4 usable cores, otherwise none: with less processor time than threads, the work takes longer |
+| Large pictures one at a time | `text_search._score`; `originals.alone_if_big`, used when copies are written and checked | a network input of more than 2.5 million pixels (`LARGE`), after which the thread releases its network; an open file of more than 100 MB (`BIG_PICTURE`). While files are loaded, `_Room` sets the limit instead |
+
+A file can be approved before its text is known. `Session.searched` then sets the text found to black, and
+`Session._check_approval` withdraws the approval if the search failed or nothing would be left.
+
+## Where identifiers are
+
+| Place | Holds | Leaves the computer |
+|---|---|---|
+| Folder of the originals | everything; the program opens these files for reading only | no |
+| `PRIVATE_do_not_share/` inside it | `PRIVATE_who_is_who.csv` (new name ↔ original file and patient), `PRIVATE_uid_key.txt` (key of the new UIDs), `PRIVATE_review_decisions.json` (paths of the originals, decisions), `PRIVATE_found.json` (SHA-256, regions, position and outline of the text) | no; `.gitignore` lists the folder |
+| Memory of the program | frames, the DICOM header, the patient of each file (`Item._patient`) | no |
+| Browser page | frames with their burned-in text, and file names with every word masked that is not known to be harmless (`names.shown_name`); no header value | only to 127.0.0.1, with a random key in the address; the browser is told to store nothing |
+| Messages, terminal, exceptions passed to the page | a number and the masked name (`names.label`), and a reason in fixed words (`originals.reason`) | they may: assume that they are copied into reports |
+| Output folder | copies with random names, `patients.csv`, `fans.csv`, `fields_report.csv` | yes, after the review and the check |
+
+## Rules that the code enforces
+
+Each rule has one place that enforces it, and a test that fails without it.
+
+| Rule | Enforced in | Test |
+|---|---|---|
+| No copy of a file that is not approved | `clean_copies._export`: `item.status == APPROVED` | `test_safety.py::test_only_approved_files_are_written` |
+| Nothing is approved without a region, with a failed text search, or with an empty region | `session._why_not_approvable`, used by `Session.approve` and `Session._check_approval` | `test_cleaning.py::test_nothing_is_approved_without_an_area`, `test_background.py::test_a_file_that_could_not_be_searched_is_never_approved`, `test_background.py::test_an_approval_ends_if_nothing_would_be_left` |
+| Every change after an approval withdraws it | `Session._change` | `test_cleaning.py::test_every_change_withdraws_the_approval` |
+| An approval covers what the person saw, never more | `CleanPage._approve` compares corners and retained text with the page; `Item.shows_more` | `test_app.py::test_approving_and_taking_it_back`, `test_app.py::test_several_files_at_once`, `test_approvals.py` |
+| No copy while files are still being opened | `Session.export`: `is_complete` | `test_background.py::test_what_is_found_after_the_approval_becomes_black` |
+| No copy of an original that changed after the review | `originals.unchanged`: SHA-256 | `test_cleaning.py::test_a_file_that_changed_after_approval_is_not_written` |
+| Outside the retained region, every pixel of the copy is black | `clean_copies._write`: `frames[:, ~keep] = 0`; `clean_copies._verify` reads the copy again | `test_safety.py::test_every_pixel_outside_the_approved_region_is_black_in_the_copy`, `test_cleaning.py::test_a_copy_with_anything_left_outside_the_area_is_refused` |
+| No header field that is not listed | `dicom_header.write_clean_dicom` starts from an empty `Dataset` | `test_dicom_privacy.py::test_no_field_of_the_whole_standard_gets_through` |
+| No original is changed, and nothing is written beside it except the private folder | originals are opened for reading; `clean_copies._check_folders` separates the folders | `test_safety.py::test_no_original_is_changed_by_opening_approving_and_writing`, `test_cleaning.py::test_folders_that_would_mix_private_and_clean` |
+| No copy is lost if writing fails | temporary folder, then `os.replace`; earlier copies stay until then | `test_trouble.py::test_a_full_disk_costs_no_clean_file` |
+| No identifier in a message | `originals.reason`, `names.label`, `server.where_it_happened`, `clean._in_our_words` | `test_cleaning.py::test_damaged_files_stop_nothing_and_name_nobody`, `test_app.py::test_unexpected_errors_reveal_nothing`, `test_app.py::test_no_warning_of_a_library_quotes_a_header` |
+| Only this computer, and only the page with the key, reaches the app | `app/server.py`: 127.0.0.1, key and host name checked for every request | `test_app.py::test_only_the_right_key_and_name_open_the_app`, `test_app.py::test_nothing_is_read_from_somebody_without_the_key` |
+
+## Three frequent questions
+
+**Where is a new DICOM field allowed?** In five places, all of them required:
+
+| Place | What |
+|---|---|
+| `_slicer/dicom_header.py` | the field in one of the `_describe_…` functions, with a check of its value: a list of permitted words (`WORDS`), a number in a range, or a fixed sentence. Never free text |
+| `privacy_check.py`: `STRUCTURE` or `HARMLESS_VALUES` | so that the residual-identifier check does not report the field in the program's own copies |
+| `privacy_check.py`: `ROWS` | the row of the field in `fields_report.csv` |
+| [safety.md](safety.md#contents-of-a-de-identified-dicom-file) | the row in the table of fields |
+| `tests/test_dicom_privacy.py` | a test with an identifier in the field |
+
+**How is the region network replaced?** See [Replacing a network](#replacing-a-network).
+
+**Why was a file not written?** The summary after saving counts the skipped files and those not yet reviewed, and lists
+every other one with its number and the reason.
+
+| Reason in the summary | Decided in |
+|---|---|
+| skipped, or not yet reviewed | `clean_copies._export` |
+| listed under "cannot be processed": unsupported format, another modality, damaged | `deidentify._Opening._open_one`, `deidentify._open` |
+| "it was changed after loading" | `originals.unchanged` |
+| "it was not written completely", "the area outside the retained region is not completely black" | `clean_copies._verify` |
+| the approval was withdrawn: the page shows the file as not reviewed | `Session._check_approval` |
+| nothing was written at all: files still loading, a full disk, a second export at the same time, a changed private table | `Session.export`, `clean_copies.export`, `clean_copies._only_export`, `who_is_who.read_keys` |
+
+## Browsers
+
+The pages are plain modules without a build step, so the browser has to know the language that they are written in.
+Where it does not, or where JavaScript is switched off, no button works. Both pages then show one line that says so:
+the `<noscript>` element, or `app/static/unsupported.js`, which runs after the scripts of the page and is written for
+any browser.
+
+| | Chrome, Edge | Firefox | Safari | Decided by |
+|---|---|---|---|---|
+| The message appears below (review page) | 85 | 79 | 14 | [`??=`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/Nullish_coalescing_assignment) |
+| The message appears below (front page) | 89 | 89 | 15 | [top-level `await`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/await#browser_compatibility) |
+| Every feature in use is available from | 111 | 121 | 16.2 | [`color-mix()`](https://developer.mozilla.org/en-US/docs/Web/CSS/color_value/color-mix#browser_compatibility), [`:has()`](https://developer.mozilla.org/en-US/docs/Web/CSS/:has#browser_compatibility), [`Array.findLast`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/findLast#browser_compatibility), [`<dialog>`](https://developer.mozilla.org/en-US/docs/Web/API/HTMLDialogElement/showModal#browser_compatibility) |
+
+The versions are those of the compatibility tables of MDN (read in December 2026), for the newest features found in
+the scripts and style sheets. No browser of these versions was run. The tests use the current Chromium and Firefox
+only, and between the rows of the table the pages start, but parts of them may fail without a message.
+
+## Modules
+
+All modules are in `src/ultrasound_deidentification/`. Dependencies point one way: no module imports itself through
+others, and `config.py` imports no other module. The app only displays; `session.py`, which does not depend on it,
+determines what is approved.
+
+| Part | Start here | Further modules |
+|---|---|---|
+| Shared | `config.py`: shared types, and the number of usable cores | `files.py` reads images and videos, `decoder.py` decodes rare DICOM formats in a separate process, `tables.py` reads and writes tables, `pictures.py` draws contours, `geometry.py` sector and its table `fans.csv` |
+| De-identification | `deidentify.py`: use from Python; `session.py`: files and decisions | `item.py` one file, `originals.py` lists and opens the originals, `search.py` saved results of the detection, `find_area.py` and `fit_area.py` retained region, `text_search.py` burned-in text, `clean_copies.py` writes the copies, `_slicer/dicom_header.py` new header, `who_is_who.py` new names and private table, `names.py` file names without identifiers |
+| Residual-identifier check | `privacy_check.py`: the check, and the field report | `hidden_parts.py` parts of a file that no viewer displays |
+| App | `app/server.py`: web server, `app/start.py`: front page | `app/clean.py` the page for the review. Parts: `app/folders.py`, `app/folder_window.py`, `app/gallery.py`, `app/last_search.py` |
+| Pages | `app/static/start.js`, `app/static/clean.js` | no external libraries and no build step. `app/static/viewer.js` one file on the screen, `app/static/several.js` six at once, `app/static/kept.js` draws the retained region, `app/static/common.js` requests to the server, `app/static/unsupported.js` the message of a browser that cannot run the others |

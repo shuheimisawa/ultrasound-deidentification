@@ -1,0 +1,14 @@
+cff-version: 1.2.0
+message: If you use this software, please cite it.
+title: Ultrasound de-identification
+type: software
+authors:
+  - family-names: Misawa
+    given-names: Shuhei
+version: 0.1.0
+license: Apache-2.0
+repository-code: https://github.com/shuheimisawa/ultrasound-deidentification
+keywords:
+  - ultrasound
+  - de-identification
+  - DICOM

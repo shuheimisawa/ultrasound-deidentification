@@ -1,0 +1,85 @@
+"""Made-up scans that several tests share. They are made once and never changed."""
+
+import os
+import shutil
+from pathlib import Path
+
+import pytest
+
+import synthetic
+from ultrasound_deidentification.app.server import Server
+from ultrasound_deidentification.deidentify import load_files
+
+
+@pytest.fixture(autouse=True)
+def no_real_windows(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The folder window of the system would open on the screen of whoever runs the tests, and wait for them."""
+    monkeypatch.setattr("ultrasound_deidentification.app.folder_window.ask", lambda title, folder: None)
+
+
+@pytest.fixture(scope="session")
+def raw_scans(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Four files with the names of made-up patients in the pictures, the headers and the file names."""
+    return synthetic.make_scans(tmp_path_factory.mktemp("made_up") / "scans")
+
+
+@pytest.fixture(scope="session")
+def clean_scans(raw_scans: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The clean copies of `raw_scans`."""
+    # Of a copy, because the private table is written into the folder of the originals
+    session = load_files(shutil.copytree(raw_scans, tmp_path_factory.mktemp("cleaned") / "scans"))
+    for i in range(len(session.items)):
+        session.approve(i)
+    return session.export().out_dir
+
+
+@pytest.fixture(scope="module")
+def browser():
+    """Chromium, or what TEST_BROWSER names: firefox or webkit. Without Playwright, as in an installation for users, the
+    tests with it are left out."""
+    playwright, name = pytest.importorskip("playwright.sync_api"), os.environ.get("TEST_BROWSER", "chromium")
+    with playwright.sync_playwright() as p:
+        try:
+            browser = getattr(p, name).launch()
+        except playwright.Error:
+            pytest.skip(f"The test browser is not installed: uv run --group full playwright install {name}")
+        yield browser
+        browser.close()
+
+
+@pytest.fixture
+def visit(browser):
+    """Opens a page of the app. At the end, nothing may have gone wrong in the browser that is not `visit.expected`."""
+    problems, servers, pages = [], [], []
+
+    def heard(page, message):
+        of_the_test = "debugger eval code" in message.text  # Firefox about what Playwright does
+        if message.type in ("error", "warning") and not of_the_test:
+            problems.append((page, message.text, message.location["url"]))
+
+    def is_late(page, text, url):
+        # The server refuses (409) every page but the newest. A page that still waits for an answer when the next one
+        # takes its place is refused as well, which nobody notices. The addresses of a page begin with its number
+        return "409" in text and not url.startswith(page.locator("base").evaluate("base => base.href"))
+
+    def open_page(page_of_app, size=(1400, 900)):
+        servers.append(Server(page_of_app))
+        page = browser.new_page(viewport={"width": size[0], "height": size[1]})
+        pages.append(page)
+        page.set_default_timeout(20_000)
+        page.on("console", lambda message: heard(page, message))
+        page.on("pageerror", lambda error: problems.append((page, str(error), "")))
+        page.goto(servers[-1].url)
+        page.wait_for_selector("body[data-ready]")
+        return page
+
+    open_page.expected = "nothing"
+    yield open_page
+    wrong = [
+        (text, url) for page, text, url in problems if open_page.expected not in text and not is_late(page, text, url)
+    ]
+    for page in pages:
+        page.close()  # or all of them, with their pictures, stay in memory until the last test
+    for server in servers:
+        server.stop()
+    assert not wrong

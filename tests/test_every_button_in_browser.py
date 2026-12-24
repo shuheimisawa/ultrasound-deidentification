@@ -1,0 +1,346 @@
+"""Every button, slider and key of the pages does what it says.
+
+Whether the program then works out the right thing is tested elsewhere, without a browser.
+"""
+
+import re
+import shutil
+
+import pytest
+
+from in_browser import SCALE, expect, on_file, one_by_one, until
+from ultrasound_deidentification.app.clean import CleanPage
+from ultrasound_deidentification.app.start import StartPage
+from ultrasound_deidentification.deidentify import (
+    APPROVED,
+    FAN,
+    POINTED,
+    RECTANGLE,
+    SKIPPED,
+    TO_REVIEW,
+    WHOLE,
+    load_files,
+)
+
+SUM = """([canvas, channel]) => {
+  const from = document.querySelectorAll("#stage canvas")[canvas], copy = document.createElement("canvas");
+  [copy.width, copy.height] = [from.width, from.height];
+  const context = copy.getContext("2d", { willReadFrequently: true });
+  context.drawImage(from, 0, 0);
+  const { data } = context.getImageData(0, 0, copy.width, copy.height);
+  let sum = 0;
+  for (let at = channel; at < data.length; at += 4) sum += data[at];
+  return sum / data.length * 4;
+}"""
+VIDEO = 1  # of the made-up scans, this one has 32 frames
+
+
+@pytest.fixture
+def session(raw_scans, tmp_path):
+    return load_files(shutil.copytree(raw_scans, tmp_path / "scans"))
+
+
+def light(page):
+    """How bright the picture is on the screen, 0 to 255."""
+    return page.evaluate(SUM, [0, 0])
+
+
+def drawn(page):
+    """How much is drawn on top of the picture."""
+    return page.evaluate(SUM, [1, 3])
+
+
+def slide(page, name, value):
+    page.locator(name).evaluate(
+        "(each, value) => { each.value = value; each.dispatchEvent(new Event('input')); }", value
+    )
+
+
+def frame(page):
+    return int(page.locator("#frame-now b").text_content())
+
+
+def frames_in_a_second(page):
+    """How many frames the video goes on while it plays. It starts again after the last one."""
+    before = frame(page)
+    page.wait_for_timeout(1000)
+    return (frame(page) - before) % 32
+
+
+def test_frames_and_views_of_a_video_in_the_deidentification(visit, session):
+    page = one_by_one(visit, session)
+    on_file(page, 0)
+    expect(page.locator("#scan-before")).to_be_disabled()
+    page.locator("#scan-after").click()
+    on_file(page, VIDEO)
+    page.locator("#scan-before").click()
+    on_file(page, 0)
+    page.locator("#scan-after").click()
+    on_file(page, VIDEO)
+    now, sign = page.locator("#frame-now b"), page.locator("#play use")
+    expect(sign).to_have_attribute("href", "icons.svg#pause")
+    page.locator("#speed").select_option("0.25")
+    slow = frames_in_a_second(page)
+    page.locator("#speed").select_option("2")
+    assert frames_in_a_second(page) > 2 * slow > 0
+    page.locator("#play").click()
+    expect(sign).to_have_attribute("href", "icons.svg#play")
+    page.wait_for_timeout(100)  # the last frame is still on its way to the screen
+    stopped = frame(page)
+    page.wait_for_timeout(300)
+    assert frame(page) == stopped
+    page.locator("#play").click()
+    expect(sign).to_have_attribute("href", "icons.svg#pause")
+
+    for key, shown in {"End": 32, "ArrowLeft": 31, "Home": 1, "ArrowRight": 2}.items():
+        page.keyboard.press(key)
+        expect(now).to_have_text(str(shown))
+    expect(sign).to_have_attribute("href", "icons.svg#play")  # these keys stop it
+    box = page.locator("#timeline").bounding_box()
+    page.mouse.click(box["x"] + box["width"] * 0.75, box["y"] + box["height"] / 2)
+    until(page, lambda: 20 < frame(page) < 28)
+
+    # All frames in one picture: the brightest values, and the darkest ones with a stronger contrast
+    views = page.locator("#views button")
+    one = light(page)
+    for button, is_right in (
+        (1, lambda now: now > one + 1),
+        (2, lambda now: abs(now - one) > 1),
+        (0, lambda now: now == one),
+    ):
+        views.nth(button).click()
+        until(page, lambda is_right=is_right: is_right(light(page)))
+        expect(page.locator("#views button[aria-pressed=true]")).to_have_text(views.nth(button).text_content())
+
+
+def test_shapes_and_light_and_zoom_in_the_deidentification(visit, session):
+    page, item = one_by_one(visit, session), session.items[0]
+    on_file(page, 0)
+    for shape in (POINTED, RECTANGLE, WHOLE, FAN):
+        page.locator(f"#shapes [data-shape='{shape}']").click()
+        until(page, lambda shape=shape: item.area_shape == shape)
+        expect(page.locator("#shapes button[aria-pressed=true]")).to_have_attribute("data-shape", shape)
+    assert all(item.status == TO_REVIEW for item in session.items)
+
+    picture = page.locator("#stage canvas").first
+    slide(page, "#brightness", 2)
+    slide(page, "#contrast", 0.5)
+    expect(picture).to_have_css("filter", "brightness(2) contrast(0.5)")
+    slide(page, "#brightness", 1)
+    slide(page, "#contrast", 1)
+    page.locator("#faint").click()
+    expect(picture).to_have_css("filter", re.compile("#faint-text"))
+    page.keyboard.press("t")
+    expect(picture).to_have_css("filter", "brightness(1) contrast(1)")
+
+    whole = page.evaluate(SCALE)
+    for keys, zoom in (("+", 1.25), ("+=", 1.25**2), ("++-", 1.25)):
+        for key in keys:
+            page.keyboard.press(key)
+        until(page, lambda zoom=zoom: page.evaluate(SCALE) == pytest.approx(whole * zoom))
+        page.locator("#fit-alone").click() if zoom > 1.3 else page.keyboard.press("0")
+        until(page, lambda: page.evaluate(SCALE) == pytest.approx(whole))
+
+
+def test_decisions_with_the_mouse(visit, session, tmp_path):
+    page, status = one_by_one(visit, session), lambda: [item.status for item in session.items]
+    on_file(page, 0)
+    page.locator("#skip").click()
+    on_file(page, 1)
+    page.locator("#approve").click()
+    on_file(page, 2)
+    assert status() == [SKIPPED, APPROVED, TO_REVIEW, TO_REVIEW]
+    page.locator("#back").click()
+    on_file(page, 1)
+    page.locator("#back").click()
+    on_file(page, 0)
+    assert status() == [TO_REVIEW] * 4
+    expect(page.locator("#back")).to_be_disabled()
+
+    # One file, all of them, and small pictures of all of them
+    page.locator("#six").click()
+    page.wait_for_selector("body.several[data-group='0 1 2 3']")
+    page.locator("#still").click()
+    expect(page.locator("#still")).to_have_attribute("aria-pressed", "true")
+    page.locator("#moving").click()
+    expect(page.locator("#moving")).to_have_attribute("aria-pressed", "true")
+    page.locator("#several .picture").nth(2).click()
+    on_file(page, 2)
+    page.keyboard.press("Escape")
+    page.wait_for_selector("body.several")
+    page.locator("#one").click()
+    page.wait_for_selector("body:not(.several)")
+    on_file(page, 0)
+    page.locator("#all").click()
+    page.locator("#images-there button").nth(3).click()
+    on_file(page, 3)
+
+    # Nothing is saved without a yes
+    page.locator("#save").click()
+    page.locator("#saving-no").click()
+    expect(page.locator("#saving")).to_be_hidden()
+    assert [path.name for path in tmp_path.iterdir()] == ["scans"]
+
+
+def test_what_a_folder_has_besides_scans_that_can_be_used(visit, raw_scans, tmp_path):
+    folder = shutil.copytree(raw_scans, tmp_path / "scans")
+    (folder / "damaged.dcm").write_bytes(b"\0" * 128 + b"DICM" + b"nothing more")
+    page = one_by_one(visit, load_files(folder))
+    expect(page.locator("#rest")).to_contain_text("1 file cannot be processed and will not be exported:")
+    assert "damaged" not in page.locator("#rest").text_content()  # a name of a file can be that of a patient
+
+
+def test_the_list_of_keys_covers_the_page(visit, session):
+    page = visit(CleanPage(session))
+    page.locator("#help-button").click()
+    expect(page.locator("#help")).to_be_visible()
+    page.keyboard.press("Enter")
+    expect(page.locator("#help")).to_be_hidden()
+    page.keyboard.press("?")
+    expect(page.locator("#help")).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(page.locator("#help")).to_be_hidden()
+    assert all(item.status == TO_REVIEW for item in session.items)  # Enter was for the window
+
+
+def test_a_window_that_is_closed_gives_the_keys_back_to_the_files(visit, session):
+    """The list of keys says that Enter approves. After a click on the button of that list, it opened the list again."""
+    page = visit(CleanPage(session))
+    page.wait_for_selector("body[data-group]")
+    for close in (lambda: page.keyboard.press("Escape"), page.locator("#help form button").click):
+        page.locator("#help-button").click()
+        expect(page.locator("#help")).to_be_visible()
+        close()
+        expect(page.locator("#help")).to_be_hidden()
+        assert page.evaluate("document.activeElement.id") == "several"
+    page.wait_for_timeout(250)  # see DOUBLE in clean.js
+    page.keyboard.press("Enter")
+    until(page, lambda: all(item.status == APPROVED for item in session.items))
+
+
+def pinch(page, before, after, steps=5):
+    """Two fingers on the screen, from two places to two others."""
+    touch = page.context.new_cdp_session(page)
+
+    def send(kind, places):
+        points = [{"x": x, "y": y, "id": finger} for finger, (x, y) in enumerate(places)]
+        touch.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": points})
+
+    send("touchStart", before)
+    for k in range(1, steps + 1):
+        send("touchMove", [(a + (c - a) * k / steps, b + (d - b) * k / steps) for (a, b), (c, d) in zip(before, after)])
+    send("touchEnd", [])
+    touch.detach()
+
+
+def test_folders_of_the_front_page(visit, clean_scans, tmp_path):
+    page = visit(StartPage(tmp_path))
+    expect(page.locator("#begin")).to_be_disabled()
+
+    # A folder that somebody typed stays when the scans change
+    page.locator("#to").fill(str(tmp_path / "results"))
+    page.locator("#from").fill(str(clean_scans))
+    page.locator("#from").press("Tab")
+    expect(page.locator("#found")).not_to_have_text("")
+    expect(page.locator("#to")).to_have_value(str(tmp_path / "results"))
+
+
+def test_a_page_of_a_program_that_has_ended_says_so(visit, session):
+    visit.expected = "Failed to load resource"
+    page = one_by_one(visit, session)
+    on_file(page, 0)
+    page.evaluate("() => { window.fetch = () => Promise.reject(new TypeError('no connection')); }")
+    page.locator("#approve").click()
+    expect(page.locator("#message")).to_contain_text(
+        "The application does not respond. Check that it is still running."
+    )
+    assert session.items[0].status == TO_REVIEW
+
+
+def test_a_video_of_a_folder_plays_on_a_browser_with_a_coarse_clock(visit, clean_scans):
+    """Two pictures of the screen can have the same time, also on a busy computer. The video once stood still then."""
+    page = visit(StartPage(clean_scans))
+    page.evaluate("""() => {
+      const real = requestAnimationFrame.bind(window);
+      window.requestAnimationFrame = f => real(now => f(100 * Math.floor(now / 100)));
+    }""")
+    page.locator("#from").fill(str(clean_scans))
+    page.locator("#from").press("Tab")
+    page.locator("#view").click()
+    page.locator("#images-there button").first.click()
+    for k in range(4):
+        expect(page.locator("#one-number")).to_have_text(f"{k + 1} of 4")
+        page.wait_for_timeout(300)
+        if page.locator("#one-playing").is_visible():
+            for _ in range(3):
+                expect(page.locator("#one-frame-number")).not_to_have_text(
+                    page.locator("#one-frame-number").text_content()
+                )
+        page.keyboard.press("ArrowRight")
+
+
+def test_the_images_of_a_folder_one_after_the_other(visit, clean_scans):
+    page = visit(StartPage(clean_scans))
+    page.locator("#from").fill(str(clean_scans))
+    page.locator("#from").press("Tab")
+    page.locator("#view").click()
+    tiles, name, number = page.locator("#images-there button"), page.locator("#one-name"), page.locator("#one-number")
+    expect(tiles).to_have_count(4)
+    tiles.first.click()
+    expect(page.locator("#one-before")).to_be_disabled()
+    seen, videos = [], 0
+    for k in range(4):
+        expect(number).to_have_text(f"{k + 1} of 4")
+        seen.append(name.text_content())
+        page.wait_for_timeout(300)
+        if page.locator("#one-playing").is_visible():
+            videos += 1
+            shown = page.locator("#one-frame-number")
+            before = shown.text_content()
+            expect(shown).not_to_have_text(before)  # it plays by itself
+            page.locator("#one-play").click()
+            page.wait_for_timeout(100)
+            before = shown.text_content()
+            page.wait_for_timeout(300)
+            expect(shown).to_have_text(before)
+            slide(page, "#one-frame", 2)
+            expect(shown).to_contain_text("Frame 3 of")
+        if k < 3:
+            page.locator("#one-after").click() if k % 2 else page.keyboard.press("ArrowRight")
+    assert len(set(seen)) == 4 and videos == 2
+    expect(page.locator("#one-after")).to_be_disabled()
+    page.locator("#one-before").click()
+    expect(name).to_have_text(seen[2])
+    page.keyboard.press("ArrowLeft")
+    expect(name).to_have_text(seen[1])
+    page.locator("#one-of-them .title button").last.click()
+    expect(page.locator("#one-of-them")).to_be_hidden()
+    expect(tiles.nth(1)).to_be_focused()
+
+
+def test_every_video_plays_however_the_browser_counts_the_time(visit, clean_scans):
+    """A browser can give two pictures in a row the same time. The next video then stayed at its first frame."""
+    page = visit(StartPage(clean_scans))
+    page.evaluate(
+        """() => {
+          const draw = window.requestAnimationFrame.bind(window);
+          window.requestAnimationFrame = does => draw(now => does(Math.floor(now / 200) * 200));
+        }"""
+    )
+    page.locator("#from").fill(str(clean_scans))
+    page.locator("#from").press("Tab")
+    page.locator("#view").click()
+    videos = 0
+    for k in range(4):
+        with page.expect_response("**/about/**") as answer:
+            page.locator("#images-there button").first.click() if k == 0 else page.keyboard.press("ArrowRight")
+        if answer.value.json()["frames"] > 1:
+            videos += 1
+            expect(page.locator("#one-playing")).to_be_visible()
+            expect(page.locator("#one-frame-number")).not_to_contain_text("Frame 1 of")
+    assert videos == 2
+
+
+def test_a_folder_from_the_terminal_opens_by_itself(visit, raw_scans, tmp_path):
+    page = visit(StartPage(shutil.copytree(raw_scans, tmp_path / "scans"), begin=True))
+    expect(page.locator("#several .picture").first).to_be_visible()

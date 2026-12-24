@@ -1,0 +1,148 @@
+"""The folder window of the operating system. No real one opens here: other commands take its place."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pytest
+
+from ultrasound_deidentification.app import folder_window
+from ultrasound_deidentification.app.folder_window import (  # `ask` as it is, before conftest.py replaces it
+    FolderWindow,
+    ask,
+)
+from ultrasound_deidentification.app.start import StartPage
+from ultrasound_deidentification.files import DataError
+
+
+def python(code: str) -> list[str]:
+    return [sys.executable, "-c", code]
+
+
+@pytest.fixture
+def computer(monkeypatch):
+    """A made-up computer: its system, its desktop, and the programs that it has."""
+
+    def set_up(system: str, desktop: str = "GNOME", programs: tuple[str, ...] = (), screen: bool = True) -> None:
+        monkeypatch.setattr(folder_window.sys, "platform", system)
+        monkeypatch.setattr(
+            folder_window.shutil, "which", lambda name: f"/usr/bin/{name}" if name in programs else None
+        )
+        monkeypatch.setenv("XDG_CURRENT_DESKTOP", desktop)
+        monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+        monkeypatch.setenv("DISPLAY", ":0") if screen else monkeypatch.delenv("DISPLAY", raising=False)
+
+    return set_up
+
+
+@pytest.mark.parametrize(
+    ("system", "desktop", "programs", "opened"),
+    [
+        ("linux", "ubuntu:GNOME", ("zenity", "kdialog"), "zenity"),
+        ("linux", "KDE", ("zenity", "kdialog"), "kdialog"),
+        ("linux", "KDE", ("zenity",), "zenity"),
+        ("linux", "XFCE", ("kdialog",), "kdialog"),
+        ("darwin", "", (), "osascript"),
+        ("win32", "", (), sys.executable),
+    ],
+)
+def test_every_system_opens_its_own_window(computer, tmp_path, system, desktop, programs, opened):
+    computer(system, desktop, programs)
+    command = folder_window._command("Original scans", tmp_path)
+    assert command[0] == opened and any("Original scans" in part for part in command)
+    assert any(str(tmp_path) in part for part in command)
+
+
+@pytest.mark.parametrize("programs", [(), ("zenity",)], ids=["no program", "no screen"])
+def test_without_a_window_the_page_shows_its_list(computer, tmp_path, programs):
+    computer("linux", programs=programs, screen=not programs)
+    assert ask("Original scans", tmp_path) is None
+
+
+def test_a_name_never_becomes_part_of_a_program(computer, tmp_path):
+    """Titles and folders are handed over as they are, also where the window is opened by a script."""
+    name = tmp_path / '"; quit; --'
+    for system in ("linux", "darwin", "win32"):
+        computer(system, programs=("zenity",))
+        command = folder_window._command("Scans", name)
+        assert str(name) in command[-1] and not any(str(name) in part for part in command[:-1])
+
+
+def test_the_chosen_folder_is_the_answer(tmp_path):
+    folder = tmp_path / "Ärzte und Bilder"
+    said = f"import sys; sys.stdout.buffer.write({str(folder)!r}.encode() + b'\\n')"
+    assert Path(FolderWindow(python(said)).answer(20)) == folder
+
+
+def test_a_window_that_somebody_closes_gives_no_folder(monkeypatch):
+    monkeypatch.setattr(folder_window, "SOON", 0)
+    failed = "import sys; sys.exit('execution error: User canceled. (-128)')"  # as on a Mac, and 1 as everywhere
+    assert FolderWindow(python(failed)).answer(20) == ""
+
+
+def test_a_window_that_never_opened_is_told_from_one_that_was_closed(monkeypatch):
+    monkeypatch.setattr(folder_window, "SOON", 60)
+    with pytest.raises(OSError, match="did not open"):
+        FolderWindow(python("import sys; sys.exit(1)")).answer(20)
+    with pytest.raises(OSError, match="did not open"):
+        FolderWindow(python("import sys; sys.exit(5)")).answer(20)
+
+
+def test_an_open_window_is_waited_for_and_can_be_closed():
+    window = FolderWindow(python("import time; time.sleep(60)"))
+    assert window.answer(0.1) is None
+    window.close()
+    assert window._process.wait(20) != 0
+    window.close()  # a second time does no harm
+
+
+@pytest.fixture
+def page(tmp_path, monkeypatch):
+    """The front page. Its window is the program in `page.program`, and `page.began` has the folders it began in."""
+    page = StartPage(tmp_path)
+    page.program, page.began = "", []
+
+    def opened(title: str, folder: Path) -> FolderWindow:
+        page.began.append(folder)
+        return FolderWindow(python(page.program))
+
+    monkeypatch.setattr(folder_window, "ask", opened)
+    monkeypatch.setattr("ultrasound_deidentification.app.folders.PATIENCE", 0.2)
+    yield page
+    page.close()
+
+
+def test_the_page_learns_what_was_chosen(page, tmp_path):
+    full = tmp_path / "full"
+    (full / "inside").mkdir(parents=True)
+    for chosen, is_empty in ((full, False), (full / "inside", True)):
+        page.program = f"import time; time.sleep(0.5); print({str(chosen)!r})"
+        assert page.open_window("Original scans", str(full / "not there" / "deeper")) == {"opens": True}
+        assert page.window() == {"waits": True}
+        while (answer := page.window()).get("waits"):
+            pass
+        assert answer == {"folder": str(chosen), "empty": is_empty}
+    assert page.began == [full, full]  # the nearest folder that exists
+
+
+def test_the_list_begins_in_a_folder_that_exists(tmp_path):
+    """Where the last folder was, there may be nothing any more: a drive that was unplugged, a home folder that is
+    on the network. The list of the page is the only way to choose where the system has no window."""
+    (tmp_path / "scans").mkdir()
+    page = StartPage(tmp_path / "unplugged" / "scans")
+    assert page.look()["folder"] == str(tmp_path.resolve())
+    assert page.look(str(tmp_path / "scans"))["folder"] == str((tmp_path / "scans").resolve())
+    with pytest.raises(DataError, match="does not exist"):
+        page.look(str(tmp_path / "unplugged"))  # what a person has typed is never replaced by another folder
+
+
+def test_no_window_stays_open_when_the_page_ends(page):
+    page.program = "import time; time.sleep(60)"
+    page.open_window("Original scans")
+    first = page._window._process
+    page.open_window("Original scans")  # a second one takes the place of the first
+    second = page._window._process
+    assert first.wait(20) != 0 and second.poll() is None
+    page.close()
+    assert second.wait(20) != 0

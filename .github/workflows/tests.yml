@@ -1,0 +1,107 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  UV_PYTHON_DOWNLOADS: automatic
+
+jobs:
+  style:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uvx ruff@0.17.8 check .
+      - run: uvx ruff@0.17.8 format --check .
+      - run: uv lock --check
+      - run: npx --yes prettier@3.10.3 --check "src/ultrasound_deidentification/app/static/*.js"
+
+  tests:
+    name: ${{ matrix.os }}, Python ${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        # Every system with the newest Python, and one also with the oldest: what differs between systems does not
+        # depend on the version of Python. In a private repository, a minute counts twice on Windows and ten times on
+        # macOS
+        include:
+          - { os: ubuntu-latest, python: "3.10" }
+          - { os: ubuntu-latest, python: "3.14" }
+          - { os: windows-latest, python: "3.14" }
+          - { os: macos-latest, python: "3.14" }
+    env:
+      UV_PYTHON: ${{ matrix.python }} # otherwise uv looks for the version in .python-version
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv venv
+      - run: uv pip install -e . --group dev
+      - run: uv run --no-sync pytest
+
+  # The wheel as a user installs it, used outside the repository: with the two networks and the pages of the app
+  package:
+    name: Wheel and sdist
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv build
+      - run: uv venv "$RUNNER_TEMP/installed"
+      - run: uv pip install --python "$RUNNER_TEMP/installed" dist/*.whl
+      - name: Open synthetic scans with the installed package
+        working-directory: ${{ runner.temp }}
+        env:
+          PYTHONPATH: ${{ github.workspace }}/tests # for synthetic.py
+        run: |
+          installed/bin/python -c "
+          from synthetic import make_scans
+          from ultrasound_deidentification.deidentify import load_files
+          session = load_files(make_scans('scans'))
+          assert len(session.items) == 4 and not session.problems, session
+          assert all(item.search == 'searched' for item in session.items)"
+      # What `uv run` installs in a clone: the versions of uv.lock, which no other job uses
+      - run: uv run --locked --no-dev ultrasound-deidentification --help
+
+  # The oldest version of every package that pyproject.toml allows
+  oldest:
+    name: Oldest packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      UV_PYTHON: "3.10"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv venv
+      - run: uv pip install -e . --group dev --resolution lowest-direct
+      - run: uv run --no-sync pytest
+
+  # The pages in a real browser, and the DICOM standard
+  full:
+    name: Browser and DICOM standard
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv venv
+      - run: uv pip install -e . --group dev --group full
+      - run: uv run --no-sync playwright install --with-deps chromium firefox
+      - run: uv run --no-sync pytest
+      - run: uv run --no-sync pytest tests/test_*_in_browser.py
+        env:
+          TEST_BROWSER: firefox

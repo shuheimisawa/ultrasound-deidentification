@@ -1,0 +1,646 @@
+"""Writes the de-identified copies of the approved files, and keeps their folder consistent with the private table.
+
+This also holds after an interruption, such as a full disk or a power failure: no copy remains whose approval was
+withdrawn, no other copy is lost, and every file in the folder can be traced back with the private table.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import errno
+import hashlib
+import json
+import math
+import os
+import re
+import secrets
+import shutil
+import tempfile
+from collections import Counter, defaultdict
+from collections.abc import Callable, Iterable, Iterator
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from itertools import count
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+import cv2
+import numpy as np
+
+from ultrasound_deidentification._slicer.dicom_header import OPTIONS, Copy, count_anew, write_clean_dicom
+from ultrasound_deidentification.files import DEFAULT_FPS, DataError, read_pixels
+from ultrasound_deidentification.geometry import FANS_FILE, read_fans, write_fans
+from ultrasound_deidentification.item import APPROVED, SKIPPED, TO_REVIEW, Item
+from ultrasound_deidentification.names import is_harmless, label, new_ending, shown_name
+from ultrasound_deidentification.originals import (
+    WORKERS,
+    FileProblem,
+    Finding,
+    alone_if_big,
+    list_files,
+    quiet,
+    reason,
+    unchanged,
+)
+from ultrasound_deidentification.privacy_check import field_report, removed_fields
+from ultrasound_deidentification.tables import locked, read_rows, write_table
+from ultrasound_deidentification.who_is_who import (
+    KEY_COLUMNS,
+    KEY_FILE,
+    PATIENTS_FILE,
+    PRIVATE_FOLDER,
+    REPORT_FILE,
+    WRITTEN,
+    as_compared,
+    copies_in,
+    counted,
+    delete_copies,
+    digest_of,
+    is_known,
+    look_at_copies,
+    new_patient,
+    new_shift,
+    read_keys,
+    uid_key,
+    write_patients,
+    written_path,
+)
+
+if TYPE_CHECKING:
+    from ultrasound_deidentification.session import Session
+
+CLEAN_FOLDER = "clean_files"
+# New files, until all of them are written and listed in the private table
+UNFINISHED = ".ultrasound_deidentification_unfinished"
+LOCK_FILE = "PRIVATE_export.lock"  # it may stay there: only the lock on it counts, and that ends with the program
+FULL = {errno.ENOSPC, errno.EDQUOT}  # no space on the disk, or none left for this user
+DISK_IS_FULL = (
+    "The disk is full, so no new file was written. Earlier de-identified files remain, except those withdrawn or "
+    "changed since. Free disk space, and repeat this step."
+)
+NO_RATE = f"The file does not specify a frame rate. A rate of {DEFAULT_FPS:g} frames per second is assumed."
+
+
+@dataclass(repr=False)
+class Summary:
+    """What an export did. Print it: it contains no identifiers and no name of a folder that the user chose."""
+
+    exported: int
+    not_reviewed: int
+    skipped: int
+    failed: list[Finding]
+    problems: list[Finding]  # files without a review, because they cannot be opened
+    patients: int
+    out_dir: Path = field(repr=False)
+    key_file: Path = field(repr=False)
+    notes: list[str]
+    source: Path = field(repr=False)
+    fields: str = ""  # what the clean files hold, read back from them
+
+    def __str__(self) -> str:
+        beside = self.out_dir.parent == self.source.parent
+        where = f"{_folder_name(self.out_dir)}, next to the input folder" if beside else "the output folder"
+        inside = self.key_file.parent.parent == self.source
+        table = f"{self.key_file.parent.name}, inside the input folder" if inside else "the private folder"
+        lines = [
+            (
+                f"{counted(self.exported, 'approved file')} of {counted(self.patients, 'patient')} "
+                f"{'was' if self.exported == 1 else 'were'} written to {where}."
+            ),
+            (
+                f"NOT written: {counted(self.skipped, 'skipped file')}, {counted(self.not_reviewed, 'file')} not yet "
+                f"reviewed, and {counted(len(self.problems), 'file')} that cannot be processed"
+                + (":" if self.problems else ".")
+            ),
+            *(f"  {each}" for each in self.problems),
+        ]
+        if self.failed:
+            lines += [
+                f"{counted(len(self.failed), 'approved file')} could not be written:",
+                *(f"  {each}" for each in self.failed),
+            ]
+        lines += [
+            *self.notes,
+            "",
+            f"KEEP PRIVATE: {self.key_file.name} in {table}.",
+            (
+                "This linkage table maps the new names to the original files and patients. Anyone with access to it "
+                "can re-identify the patients. Never share it, upload it or store it next to the new files."
+            ),
+            "",
+            "Automatic detection can miss identifiers. Inspect the new files again before sharing them.",
+        ]
+        return "\n".join(lines)
+
+    __repr__ = __str__
+
+
+def export(
+    session: Session,
+    out_dir: str | Path | None,
+    keys_dir: str | Path | None,
+    keep_names: bool,
+    progress: Callable[[int, int], None] | None,
+    options: frozenset[str],
+) -> Summary:
+    """See `Session.export`."""
+    if unknown := options - OPTIONS.keys():
+        raise DataError(f"Unknown option: {', '.join(sorted(unknown))}. Choose from: {', '.join(OPTIONS)}.")
+    if not session.folder.is_dir():
+        raise DataError(
+            "The folder with the original files no longer exists. If it was moved or renamed, choose it again."
+        )
+    keys_dir = Path(keys_dir or session.folder / PRIVATE_FOLDER).resolve()
+    if out_dir:
+        _check_folders(session.folder, Path(out_dir).resolve(), keys_dir)
+    session.make_private(keys_dir)
+    with _only_export(keys_dir):
+        try:
+            return _export(session, out_dir, keys_dir, keep_names, progress, options)
+        except OSError as error:
+            if error.errno in FULL:
+                raise DataError(DISK_IS_FULL) from None
+            raise
+
+
+def _export(
+    session: Session,
+    out_dir: str | Path | None,
+    keys_dir: Path,
+    keep_names: bool,
+    progress: Callable[[int, int], None] | None,
+    options: frozenset[str],
+) -> Summary:
+    session.read_decisions()  # a file that was withdrawn in another tab must not be written again
+    key_file = keys_dir / KEY_FILE
+    rows = read_keys(key_file)
+    out_dir = Path(out_dir).resolve() if out_dir else usual_folder(session.folder, rows)
+    _check_folders(session.folder, out_dir, keys_dir)
+    if (table := out_dir / PATIENTS_FILE).exists() and set(read_rows(table)[0]) - {"file", "patient", ""}:
+        raise DataError(
+            f"{PATIENTS_FILE} in the output folder has columns other than file and patient. This step rewrites the "
+            "table, and they would be lost. Move the table to another folder first, then repeat this step."
+        )
+    approved = [item for item in session.items if item.status == APPROVED]
+    earlier = [row for row in rows if row["clean_folder"] == out_dir.name and row["state"] == WRITTEN]
+    if not approved and not earlier:
+        raise DataError("No file is approved yet, so nothing was written. Review the files first.")
+    session.forget_frames()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    secret = uid_key(keys_dir) if any(item._place for item in approved) else b""
+    # Both tables first, as they are: if Excel has them open, they cannot be replaced, and then nothing may change
+    write_table(key_file, KEY_COLUMNS, rows)
+    others = _listed_by_others(out_dir, rows)
+    write_patients(out_dir, rows, others)
+    try:
+        (out_dir / REPORT_FILE).unlink(missing_ok=True)  # after a crash, an old report would describe other files
+    except PermissionError as error:
+        raise DataError(f"{REPORT_FILE} is open in another program. Close it there and repeat this step.") from error
+
+    mine, orphans = _split(session.items, earlier)
+    unchanged, changed, missing = look_at_copies(mine, out_dir)
+    replaceable = {row["new_file"] for row in unchanged}
+    _choose_names(session, approved, rows, out_dir, keep_names, set(others.values()), replaceable)
+
+    # Earlier copies that will look different go before anything is written: whatever happens next, none stays that
+    # a person has withdrawn. The others stay until all new ones are there, so that a full disk costs nothing.
+    approved_as = {item.new_file: _approved_as(item, options) for item in approved}
+    as_before, outdated = [], []
+    for row in unchanged:
+        before = row.get("approved_as")  # empty in tables of earlier versions
+        (as_before if before and before == approved_as.get(row["new_file"]) else outdated).append(row)
+    delete_copies(outdated, out_dir)
+    write_table(key_file, KEY_COLUMNS, rows)
+    write_patients(out_dir, rows, others)
+    for old in out_dir.glob(f"{UNFINISHED}*"):  # from a run that was cut short
+        shutil.rmtree(old, ignore_errors=True)
+    staging = out_dir / f"{UNFINISHED}_{secrets.token_hex(4)}"
+    try:
+        written, failed, unclear, refused, removed = _write_all(
+            approved, staging, progress, _dicom_copies(session, approved, secret, options)
+        )
+        new = {item.new_file: _row(item, copy, out_dir, options, session.shifts) for item, copy in written}
+        # Deleted and not only replaced: this fails if a file is open in another program, and then the rest stays
+        delete_copies([row for row in as_before if row["new_file"] in new], out_dir)
+        # The private table before the files move: after a crash, every file in the clean folder can be traced back
+        # and is known to be ours
+        rows = [row for row in rows if row["new_file"] not in new or row["clean_folder"] != out_dir.name]
+        rows += [new[name] for name in sorted(new)]
+        write_table(key_file, KEY_COLUMNS, rows)
+        for item, copy in written:
+            (out_dir / item.new_file).parent.mkdir(parents=True, exist_ok=True)
+            os.replace(copy, out_dir / item.new_file)
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+    write_patients(out_dir, rows, others)
+    _write_fans(out_dir, [item for item, _ in written])
+    fields = field_report(out_dir, removed)
+
+    notes = [*session.notes, *_export_notes([item for item, _ in written], unclear, keep_names)]
+    if session.unsaved:
+        notes.append(
+            "The review decisions could not be saved in the private folder. They are lost when this session ends."
+        )
+    if refused:
+        notes.append(
+            f"{counted(refused, 'DICOM file')}: scanner manufacturer or model omitted, because the value "
+            "resembles a name, a date or a number."
+        )
+    notes += _notes_on_the_folder(out_dir, rows, others, new, outdated, as_before, changed, missing, orphans)
+    elsewhere = [row for row in rows if row["clean_folder"] != out_dir.name and row["state"] == WRITTEN]
+    # As in the output folder: of two files with the same content, one that is approved is enough
+    if withdrawn := _split(approved, _split(session.items, elsewhere)[0])[1]:
+        notes.append(
+            f"CAUTION: another output folder, used earlier, received {counted(len(withdrawn), 'copy', 'copies')} of "
+            "files that are not approved any more. If they are still there, delete them, or save to that folder again."
+        )
+    states = Counter(item.status for item in session.items)
+    return Summary(
+        len(written),
+        states[TO_REVIEW],
+        states[SKIPPED],
+        failed,
+        list(session.problems),
+        len({item.patient for item, _ in written}),
+        out_dir,
+        key_file,
+        notes,
+        session.folder,
+        fields,
+    )
+
+
+def _notes_on_the_folder(
+    out_dir: Path,
+    rows: list[dict],
+    others: dict[str, str],
+    new: dict[str, dict],
+    outdated: list[dict],
+    as_before: list[dict],
+    changed: list[str],
+    missing: list[str],
+    orphans: list[dict],
+) -> list[str]:
+    """What became of the copies of earlier exports, and what else is in the clean folder."""
+    notes = []
+    if n := len({row["new_file"] for row in outdated} - new.keys()):
+        notes.append(
+            f"{counted(n, 'file')} of an earlier export {'was' if n == 1 else 'were'} removed from the output "
+            "folder, because the original is no longer approved or its copy has a new name."
+        )
+    if n := len({row["new_file"] for row in as_before} - new.keys()):
+        notes.append(
+            f"{counted(n, 'de-identified file')} of an earlier export {'was' if n == 1 else 'were'} retained, because "
+            "the original could not be read this time."
+        )
+    if changed:
+        notes.append(
+            f"WARNING: {counted(len(changed), 'file')} in the output folder changed after export. This program "
+            f"does not delete files modified by others. Inspect them, and delete them manually if required: "
+            f"{_some(changed)}."
+        )
+    if missing:
+        notes.append(
+            f"{counted(len(missing), 'earlier copy', 'earlier copies')} {'was' if len(missing) == 1 else 'were'} "
+            f"not found in {_folder_name(out_dir)}. If that folder was moved, delete them there manually: "
+            f"{_some(missing)}."
+        )
+    if n := len(orphans):
+        notes.append(
+            f"{counted(n, 'file')} of an earlier export {'belongs' if n == 1 else 'belong'} to an original "
+            "that is no longer in the input folder, or can no longer be opened. The de-identified copy was retained: "
+            f"{_some(row['new_file'] for row in orphans)}."
+        )
+    ours = {
+        PATIENTS_FILE,
+        REPORT_FILE,
+        FANS_FILE,
+        *others,
+        *(row["new_file"] for row in copies_in(out_dir, rows)),
+    }
+    if other := [
+        path.relative_to(out_dir).as_posix()
+        for path in list_files(out_dir)
+        if path.relative_to(out_dir).as_posix() not in ours
+    ]:
+        were = "was" if len(other) == 1 else "were"
+        notes.append(
+            f"WARNING: {counted(len(other), 'other file')} in the output folder {were} not written by this program "
+            f"and not checked: {_some(other)}."
+        )
+    return notes
+
+
+def usual_folder(folder: Path, rows: list[dict] | None = None) -> Path:
+    """Where the clean copies of a folder go unless another place is chosen: to the earlier ones, or into a new folder.
+    `rows`: of its private table."""
+    parent, rows = folder.parent, read_keys(folder / PRIVATE_FOLDER / KEY_FILE) if rows is None else rows
+    if rows:
+        return parent / rows[-1]["clean_folder"]
+    # Never the folder of other originals with the same parent: patient01 there is another person
+    names = (f"{CLEAN_FOLDER}{f'_{n}' * (n > 1)}" for n in count(1))
+    return next(
+        parent / name
+        for name in names
+        if not (parent / name).exists() or ((parent / name).is_dir() and not any((parent / name).iterdir()))
+    )
+
+
+def withdrawn_copies(session: Session, out_dir: Path | None) -> int:
+    """How many copies of earlier exports the next one only takes away, because their file is not approved any more."""
+    rows = read_keys(session.folder / PRIVATE_FOLDER / KEY_FILE)
+    out_dir = out_dir or usual_folder(session.folder, rows)
+    mine, _ = _split(session.items, copies_in(out_dir, rows))
+    _, withdrawn = _split([item for item in session.items if item.status == APPROVED], mine)
+    return sum((out_dir / row["new_file"]).is_file() for row in withdrawn)
+
+
+def check_new_folder(folder: Path, out_dir: Path) -> None:
+    """Raises DataError if the clean copies of a folder should not go there. To report it before the review of all
+    the files."""
+    _check_folders(folder, out_dir, folder / PRIVATE_FOLDER)
+
+
+def _check_folders(folder: Path, out_dir: Path, keys_dir: Path) -> None:
+    if out_dir.is_relative_to(folder) or folder.is_relative_to(out_dir):
+        raise DataError(
+            "The new files must be kept apart from the originals. Choose an output folder that is neither inside the "
+            "input folder nor contains it."
+        )
+    if keys_dir.is_relative_to(out_dir) or out_dir.is_relative_to(keys_dir):
+        raise DataError(
+            "The private linkage table and the new files require separate folders, neither inside the other, because "
+            "the table allows re-identification of the patients."
+        )
+
+
+def _split(items: list[Item], earlier: list[dict]) -> tuple[list[dict], list[dict]]:
+    # The path as well as the content: a file that was edited since is still the same original
+    known = {item._digest for item in items} | {written_path(item.source) for item in items}
+    mine, orphans = [], []
+    for row in earlier:
+        (mine if known & {row["sha256"], row["original_file"]} else orphans).append(row)
+    return mine, orphans
+
+
+def _listed_by_others(out_dir: Path, rows: list[dict]) -> dict[str, str]:
+    # Files in patients.csv that this private table does not know, such as after it was lost
+    table = out_dir / PATIENTS_FILE
+    ours = {row["new_file"] for row in rows if row["clean_folder"] == out_dir.name}
+    listed = read_rows(table)[1] if table.exists() else []
+    return {
+        row["file"]: row["patient"]
+        for row in listed
+        if row.get("patient") and row.get("file") not in {*ours, "", None} and (out_dir / row["file"]).is_file()
+    }
+
+
+def with_harmless_names(items: list[Item]) -> list[Item]:
+    """The approved files whose original names can stay: they say nothing, and no other file would get the same."""
+    # Windows and Google Drive folders treat A.dcm and a.dcm as one file
+    same = Counter((item.folder, item.source.stem.lower(), item.kind) for item in items)
+    return [
+        item
+        for item in items
+        if item.status == APPROVED
+        and is_harmless(item.source.stem)
+        and same[item.folder, item.source.stem.lower(), item.kind] == 1
+    ]
+
+
+def _choose_names(
+    session: Session,
+    approved: list[Item],
+    rows: list[dict],
+    out_dir: Path,
+    keep_names: bool,
+    others: set[str],
+    replaceable: set[str],
+) -> None:
+    # The same patient keeps the new name of earlier exports, and so does the same file. `replaceable`: copies of this
+    # program that make room for new ones.
+    new_name, endings = {}, defaultdict(list)
+    for row in rows:
+        new_name[as_compared(row["original_patient"])] = row["patient"]
+        if row.get("date_shift_days"):
+            session.shifts[as_compared(row["original_patient"])] = int(row["date_shift_days"])
+        if (stem := Path(row["new_file"]).stem).startswith(f"{row['patient']}_"):
+            endings[row["sha256"]].append(stem.split("_")[-1])
+    taken = set(new_name.values()) | others
+    for item in session.items:
+        patient = as_compared(item._patient)
+        if patient not in new_name:
+            new_name[patient] = new_patient(taken, is_known(patient)) if item.patient in taken else item.patient
+            taken.add(new_name[patient])
+        # Drawn even if dates are not kept: a later export that keeps them must move them the same for this patient
+        session.shifts.setdefault(patient, new_shift())
+        item.name = f"{new_name[patient]}_{item.name.split('_')[1]}"
+    kept = {item.source for item in with_harmless_names(session.items)} if keep_names else set()
+    given = set()  # of two equal files, each takes any of the endings that both had
+    for item in approved:
+        if known := endings[item._digest]:
+            item.name = f"{item.patient}_{known.pop(0)}"
+        item.kept_name = item.source.stem if item.source in kept else ""
+        while item.new_file in given or item.new_file not in replaceable and (out_dir / item.new_file).exists():
+            # A file of this name exists that this program did not write
+            item.kept_name, item.name = "", f"{item.patient}_{new_ending()}"
+        given.add(item.new_file)
+
+
+def _row(item: Item, copy: Path, out_dir: Path, options: frozenset[str], shifts: dict[str, int]) -> dict:
+    return dict(
+        zip(
+            KEY_COLUMNS,
+            (
+                item.new_file,
+                item.patient,
+                written_path(item.source),
+                item._patient,
+                item._digest,
+                out_dir.name,
+                digest_of(copy),
+                WRITTEN,
+                str(shifts[as_compared(item._patient)]),
+                _approved_as(item, options),
+            ),
+        )
+    )
+
+
+def _dicom_copies(session: Session, approved: list[Item], secret: bytes, options: frozenset[str]) -> dict[Path, Copy]:
+    # What the new headers have to say, by original file
+    # All files count, also those that are not approved, so that a number does not change with a later decision
+    numbers = count_anew(
+        {item.source: (as_compared(item._patient), item._place) for item in session.items if item._place}
+    )
+    text_stays = {item.source for item in approved if item._place and item.text_that_stays()}
+    patients = {item.patient for item in approved if item.source in text_stays}
+    return {
+        item.source: Copy(
+            item.patient,
+            item._digest,
+            secret,
+            numbers[item.source],
+            item.source in text_stays,
+            item.patient in patients,
+            options,
+            session.shifts[as_compared(item._patient)],
+        )
+        for item in approved
+        if item._place
+    }
+
+
+def _write_all(
+    approved: list[Item],
+    staging: Path,
+    progress: Callable[[int, int], None] | None,
+    copies: dict[Path, Copy],
+) -> tuple[list[tuple[Item, Path]], list[Finding], int, int, Counter]:
+    written, failed, unclear, refused, removed = [], [], 0, 0, Counter()
+
+    def write(number: int, item: Item) -> tuple[Path, tuple[bool, list[str], set[str]] | Exception]:
+        copy = staging / f"{number}{Path(item.new_file).suffix}"
+        try:
+            return copy, _write(item, copy, copies.get(item.source))
+        except Exception as error:  # noqa: BLE001 - one bad file must not stop the others
+            return copy, error
+
+    # In random order, because the times of the new files would show the order of the old names
+    in_turn = secrets.SystemRandom().sample(approved, len(approved))
+    if in_turn:
+        staging.mkdir(exist_ok=True)
+    with quiet, ThreadPoolExecutor(WORKERS) as pool, contextlib.closing(pool.map(write, count(1), in_turn)) as results:
+        for done, (item, (copy, result)) in enumerate(zip(in_turn, results), 1):
+            if isinstance(result, Exception):
+                if _is_full(result, staging):
+                    raise DataError(DISK_IS_FULL) from None
+                failed.append(Finding(label(item.source, item.number), reason(result), path=item.source))
+            else:
+                clear, left_out, gone = result
+                written.append((item, copy))
+                unclear, refused = unclear + (not clear), refused + bool(left_out)
+                removed.update(gone)
+            if progress:
+                progress(done, len(approved))
+    return written, failed, unclear, refused, removed
+
+
+def _write(item: Item, path: Path, about: Copy | None) -> tuple[bool, list[str], set[str]]:
+    # Returns False if a size in mm had to be left out, the chosen fields that were refused, and the removed fields
+    keep, clear, refused, removed = item.keep, True, [], set()
+    with unchanged(item.source, item.kind, item._digest) as picture:
+        frames = picture.frames
+        frames[:, ~keep] = 0
+        shape = frames.shape
+        if item.kind == "DICOM":
+            fps = picture.fps if picture.fps_known else None
+            clear, refused = write_clean_dicom(path, frames, picture.header, keep, fps, about)
+            removed = removed_fields(picture.header, path)
+        elif item.kind == "video":
+            write_video(path, frames, picture.fps)
+        else:
+            cv2.imencode(".png", cv2.cvtColor(frames[0], cv2.COLOR_RGB2BGR) if frames.ndim == 4 else frames[0])[
+                1
+            ].tofile(path)
+        del frames
+    _verify(path, shape, keep)
+    return clear, refused, removed
+
+
+def _write_fans(out_dir: Path, written: list[Item]) -> None:
+    # The approved area says where the beams start and end, for outlining and training
+    now = {item.new_file: item.fan for item in written}
+    earlier = {name: fan for name, fan in read_fans(out_dir / FANS_FILE).items() if (out_dir / name).is_file()}
+    fans = {name: fan for name, fan in (earlier | now).items() if fan}
+    if fans or (out_dir / FANS_FILE).exists():
+        write_fans(out_dir / FANS_FILE, fans)
+
+
+def _export_notes(written: list[Item], unclear: int, keep_names: bool) -> list[str]:
+    notes = []
+    if keep_names:
+        kept = sum(bool(item.kept_name) for item in written)
+        notes.append(
+            f"{kept} original file names were retained and {len(written) - kept} were replaced, because they were not "
+            "unique or did not consist only of known generic words and at most one short number. Anyone with access to "
+            "the originals can match the retained names. Check them before sharing."
+        )
+    if n := sum(NO_RATE in item._notes for item in written):
+        notes.append(
+            f"{counted(n, 'cine loop')} without a specified frame rate: {DEFAULT_FPS:g} frames per second were "
+            "assumed. Do not measure times in them."
+        )
+    if unclear:
+        notes.append(
+            f"{counted(unclear, 'DICOM file')} with regions of different scale: the pixel size was "
+            "omitted, so distances cannot be measured. Retain a single region if measurements are required."
+        )
+    return notes
+
+
+def _approved_as(item: Item, options: frozenset[str]) -> str:
+    """A fingerprint of what was approved and how it is written. Another area or another option gives another one."""
+    text = [sorted(boxes) for boxes in (item.text, item.dark_text, item.kept_text)]
+    what = [item._digest, item.corners, *text, item._found.marked if item._found else "", sorted(options)]
+    return hashlib.sha256(json.dumps(what, default=float).encode()).hexdigest()[:16]
+
+
+@contextlib.contextmanager
+def _only_export(keys_dir: Path) -> Iterator[None]:
+    """Two exports of one folder at the same time could give the picture of one patient the name of another."""
+    with locked(keys_dir / LOCK_FILE) as is_mine:
+        if not is_mine:
+            raise DataError(
+                "An export of this folder is already in progress, possibly in another tab. Wait until it is complete, "
+                "and repeat this step."
+            )
+        yield
+
+
+def _is_full(error: Exception, folder: Path) -> bool:
+    # Whether nothing could be written because the disk is full. OpenCV does not say why it failed, so this tries again.
+    if isinstance(error, OSError) and error.errno in FULL:
+        return True
+    try:
+        with tempfile.TemporaryFile(dir=folder) as file:
+            file.write(bytes(1 << 20))
+    except OSError as problem:
+        return problem.errno in FULL
+    return False
+
+
+def _folder_name(out_dir: Path) -> str:
+    # A name that the person chose could say too much
+    return out_dir.name if re.fullmatch(rf"{CLEAN_FOLDER}(_[0-9]+)?", out_dir.name) else "the output folder"
+
+
+def _some(names: Iterable[str]) -> str:
+    # Clean copies have random names; other names are shown with every word hidden that might name a person
+    names = [shown_name(Path(name)) for name in names]
+    return ", ".join(names[:6]) + (f" and {len(names) - 6} more" if len(names) > 6 else "")
+
+
+def write_video(path: Path, frames: np.ndarray, fps: float) -> None:
+    """Write RGB frames (T, H, W, 3) as AVI."""
+    # OpenCV cuts off the last row or column if a side is odd, so a black one is added instead
+    _, h, w, _ = frames.shape
+    video = cv2.VideoWriter(str(path), cv2.CAP_FFMPEG, cv2.VideoWriter_fourcc(*"MJPG"), fps, (w + w % 2, h + h % 2))
+    if not video.isOpened():
+        raise FileProblem("it could not be written as a video")
+    for frame in frames:
+        video.write(cv2.cvtColor(np.pad(frame, ((0, h % 2), (0, w % 2), (0, 0))), cv2.COLOR_RGB2BGR))
+    video.release()
+
+
+def _verify(path: Path, shape: tuple[int, ...], keep: np.ndarray) -> None:
+    """Read a copy again, and refuse it if frames are missing or anything is left outside the approved region."""
+    with alone_if_big(math.prod(shape)):
+        frames = read_pixels(path).frames
+        if len(frames) != shape[0] or any(not 0 <= new - old <= 1 for new, old in zip(frames.shape[1:], shape[1:3])):
+            raise FileProblem("it was not written completely")
+        # JPEG works on blocks of 16 pixels, and smears what stays over all of a block. PNG keeps every pixel as it is.
+        reach, level = (0, 0) if path.suffix == ".png" else (16, 8)
+        beyond = cv2.dilate(keep.astype(np.uint8), np.ones((2 * reach + 1, 2 * reach + 1), np.uint8)) == 0
+        if any(frame[: shape[1], : shape[2]][beyond].max(initial=0) > level for frame in frames):
+            raise FileProblem("the area outside the retained region is not completely black")

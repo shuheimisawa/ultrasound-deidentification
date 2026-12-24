@@ -1,0 +1,39 @@
+/* Many small images on one screen, and one of them alone. Gap, heading, sides and shape are also in grid.js, which works out
+   the size at which all of them fit */
+#all-of-them { width: 100vw; max-width: none; height: 100vh; max-height: none; margin: 0; padding: 0; border: 0; border-radius: 0; }
+#all-of-them[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); }
+:is(#all-of-them, #one-of-them) > .title { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; }
+#all-of-them > .title { min-height: 64px; margin: 0; padding: 10px 24px; border-bottom: 1px solid var(--line); }
+#all-of-them h2 { margin: 0; font-size: 17px; font-weight: 600; }
+#all-of-them > .title p { font-size: 14px; }
+:is(#all-of-them, #one-of-them) .buttons { flex-wrap: wrap; align-items: center; gap: 8px 22px; margin: 0; }
+:is(#all-of-them, #one-of-them) .buttons > button:not(.icon) { padding: 9px 20px; }
+:is(#all-of-them, #one-of-them) .check { display: flex; align-items: center; gap: 9px; margin: 0; font-size: 14px; cursor: pointer; }
+#image-size { width: 150px; }
+#images-there { overflow-y: auto; padding: 0 24px 24px; background: var(--panel); }
+#images-there h3 { position: sticky; top: 0; z-index: 1; background: var(--panel); display: flex; align-items: center; gap: 12px; height: 52px; margin: 0; padding-top: 10px; font-size: 15px; white-space: nowrap; overflow: hidden; }
+#images-there h3 .quiet { font-weight: 400; font-variant-numeric: tabular-nums; }
+#images-there section:first-child:not(:has(h3)) { padding-top: 16px; }
+.images { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--size), 1fr)); gap: 6px; }
+.images button { position: relative; padding: 0; background: #000; border: 0; border-radius: 4px; aspect-ratio: 4 / 3; overflow: hidden; }
+.images button:hover { background: #000; outline: 3px solid var(--main); outline-offset: -1px; }
+.images button:focus-visible { outline: 3px solid var(--word); outline-offset: 1px; }
+.images img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.mark { position: absolute; right: 4px; top: 4px; padding: 1px 6px; border-radius: 9px; background: rgb(12 15 18 / 78%); color: #fff; font-size: 11px; }
+.mark:has(.icon) { padding: 1px; background: var(--good); }
+.mark .icon { width: 15px; height: 15px; stroke-width: 2.4; }
+[data-status=skipped] img { opacity: 0.35; }
+.unreadable img { visibility: hidden; }
+.unreadable::after { content: "Not readable"; position: absolute; inset: 0; display: grid; place-items: center; color: #c9d0d6; font-size: 12px; white-space: normal; }
+
+#one-of-them { width: min(1180px, 96vw); max-height: 96vh; }
+#one-of-them > .title { margin-bottom: 14px; }
+#one-of-them h2 { flex: 1; min-width: 0; margin: 0; font-size: 17px; overflow-wrap: anywhere; }
+#one-of-them .buttons button.icon { padding: 8px; }
+#one-of-them .buttons { gap: 8px 14px; }
+#one-image { display: block; width: 100%; height: min(74vh, 820px); object-fit: contain; background: #000; border-radius: 10px; }
+#one-number { min-width: 96px; text-align: center; font-variant-numeric: tabular-nums; }
+#one-playing { display: flex; align-items: center; gap: 12px; margin-top: 12px; }
+#one-playing[hidden] { display: none; }
+#one-playing input { flex: 1; }
+#one-frame-number { min-width: 118px; text-align: right; font-variant-numeric: tabular-nums; }

@@ -1,0 +1,687 @@
+"""The app: its server lets nobody else in, and its pages do what their buttons say."""
+
+import http.client
+import json
+import math
+import os
+import re
+import shutil
+import socket
+import struct
+import sys
+import threading
+import time
+from collections.abc import Callable, Iterator
+
+import cv2
+import numpy as np
+import pydicom
+import pytest
+
+import synthetic
+from test_trouble import needs_rights
+from ultrasound_deidentification import __main__ as command
+from ultrasound_deidentification import privacy_check
+from ultrasound_deidentification.app import run, server, start
+from ultrasound_deidentification.app.clean import CleanPage
+from ultrasound_deidentification.app.last_search import LastSearch
+from ultrasound_deidentification.app.server import Page, Server, changes, reads
+from ultrasound_deidentification.app.start import StartPage
+from ultrasound_deidentification.deidentify import (
+    APPROVED,
+    FAN,
+    POINTED,
+    RECTANGLE,
+    SKIPPED,
+    TO_REVIEW,
+    WHOLE,
+    load_files,
+)
+from ultrasound_deidentification.files import DataError
+from ultrasound_deidentification.item import BRIGHTEST, GLANCE, MOVING, SHAPES, overview
+
+SECRET = "Testcase_Anna_1950"
+
+
+class Browser:
+    """Asks a server like the browser does."""
+
+    def __init__(self, server: Server):
+        self.server = server
+        self.load()
+
+    def load(self) -> None:
+        """Open the page, or load it again. Its addresses begin with the number of this visit."""
+        page = self.raw("GET", self.server.path)[2].decode()
+        self.path = self.server.path + re.search(r'<base href="(\d+/)">', page)[1]
+
+    def raw(
+        self, method: str, path: str, body: bytes | None = None, headers: dict | None = None
+    ) -> tuple[int, dict, bytes]:
+        connection = http.client.HTTPConnection("127.0.0.1", self.server.port, timeout=30)
+        connection.request(method, path, body, headers or {})
+        answer = connection.getresponse()
+        content = answer.read()
+        connection.close()
+        return answer.status, dict(answer.getheaders()), content
+
+    def get(self, name: str) -> object:
+        status, headers, content = self.raw("GET", self.path + name)
+        assert status == 200, content
+        return json.loads(content) if headers["Content-Type"] == "application/json" else content
+
+    def send(self, address: str, /, **values: object) -> dict:
+        status, _, answer = self.raw(
+            "POST", self.path + address, json.dumps(values).encode(), {"Content-Type": "application/json"}
+        )
+        assert status in (200, 400), answer
+        return json.loads(answer)
+
+
+def when(happened: Callable[[], bool], seconds: float = 60) -> None:
+    """Waits for something that goes on in the background."""
+    end = time.monotonic() + seconds
+    while not happened():
+        assert time.monotonic() < end, "This did not happen"
+        time.sleep(0.01)
+
+
+def test_no_page_replaces_a_private_function_of_the_page_it_builds_on():
+    """Two functions with the same name by chance: the first one would be gone, and nothing says so."""
+
+    def below(page: type) -> list[type]:
+        return [each for one in page.__subclasses__() for each in (one, *below(one)) if one.__module__ != __name__]
+
+    pages = below(Page)
+    assert {StartPage, CleanPage} <= set(pages)
+    for page in pages:
+        for above in page.__mro__[1:]:
+            shared = {name for name in vars(page).keys() & vars(above).keys() if re.match("_[a-z]", name)}
+            assert not shared, (page, above)
+
+
+class Small(Page):
+    """A page with one method of each kind."""
+
+    html = "start.html"
+
+    @reads
+    def number(self, i: int) -> dict:
+        """Something to get."""
+        return {"i": i}
+
+    @changes
+    def store(self, word: str) -> dict:
+        """Something to change."""
+        return {"word": word}
+
+    @reads
+    def broken(self, i: int) -> None:
+        """An error whose text names a patient."""
+        raise (RuntimeError, KeyError, FileNotFoundError)[i](f"cannot open /scans/{SECRET}.dcm")
+
+    def hidden(self) -> dict:
+        """Not marked, so the browser must not reach it."""
+        return {"secret": SECRET}
+
+
+@pytest.fixture
+def small():
+    with Server(Small()) as server:
+        yield Browser(server)
+
+
+def test_only_the_right_key_and_name_open_the_app(small):
+    path = small.server.path
+    assert small.raw("GET", path)[0] == 200
+    for wrong in ("/", "/wrong/1/number/1", f"{path[:-2]}/1/number/1", "/1/number/1"):
+        assert small.raw("GET", wrong)[0] == 403
+    # A page on the internet can make the browser ask under its own name (DNS rebinding), but not under ours
+    assert small.raw("GET", path, headers={"Host": "example.org"})[0] == 403
+    assert small.raw("GET", path, headers={"Host": f"localhost:{small.server.port}"})[0] == 200
+    assert small.server._http.server_address[0] == "127.0.0.1"
+
+
+def test_the_address_for_the_browser_works_once(small, monkeypatch):
+    opened = []
+    monkeypatch.setenv("DISPLAY", ":0")  # a computer with a desktop
+    monkeypatch.setattr("webbrowser.open", lambda address: opened.append(address) or True)
+    assert small.server.open_browser()
+    once = opened[0].partition(str(small.server.port))[2]
+    assert small.server.key not in opened[0]
+    status, headers, _ = small.raw("GET", once)
+    assert (status, headers["Location"]) == (302, small.server.path)
+    assert small.raw("GET", once)[0] == 403
+    assert small.raw("GET", "/open/%C3%A9")[0] == small.raw("GET", "/open/")[0] == 403
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="only Linux shows the address to other users")
+def test_the_address_for_the_browser_is_only_for_us(small, monkeypatch):
+    # Another user of the computer can see it in the list of programs, and could be faster than the browser
+    opened = []
+    monkeypatch.setenv("DISPLAY", ":0")  # a computer with a desktop
+    monkeypatch.setattr("webbrowser.open", lambda address: opened.append(address) or True)
+    small.server.open_browser()
+    once = opened[0].partition(str(small.server.port))[2]
+    with socket.create_connection(("127.0.0.1", small.server.port)) as line:
+        assert server._user_at(line.getsockname()[1], small.server.port) == os.getuid()
+        assert server._user_at(line.getsockname()[1], small.server.port + 1) is None
+    monkeypatch.setattr(server, "_user_at", lambda *_: os.getuid() + 1)
+    assert small.raw("GET", once)[0] == 403
+    monkeypatch.setattr(server, "_user_at", lambda *_: None)
+    assert small.raw("GET", once)[0] == 302  # the attempt has not used it up
+
+
+def test_only_the_newest_copy_of_a_page_is_listened_to(small):
+    first = small.path
+    assert small.get("number/3") == {"i": 3}
+    small.load()  # as in a second tab
+    assert small.get("number/3") == {"i": 3} and small.path != first
+    for method, name in (("GET", "number/3"), ("POST", "store")):
+        status, _, answer = small.raw(method, first + name, b'{"word": "x"}', {"Content-Type": "application/json"})
+        assert status == 409 and b"another tab" in answer
+    assert small.raw("GET", first + "app.css")[0] == 200  # it can still show why
+    small.server.show(Small())  # another page at the same address
+    assert small.raw("GET", small.path + "number/3")[0] == 409
+    small.load()
+    assert small.get("number/3") == {"i": 3}
+
+
+def test_a_step_that_took_long_does_not_push_away_what_was_opened_since(small):
+    late, page = small.server.page, Small()
+    small.server.show(page, after=late)
+    assert small.server.page is page
+    small.load()
+    with pytest.raises(server.OldPage):
+        small.server.show(Small(), after=late)
+    assert small.server.page is page and small.get("number/3") == {"i": 3}
+
+
+def test_nothing_is_read_from_somebody_without_the_key(small):
+    with socket.create_connection(("127.0.0.1", small.server.port), timeout=5) as line:
+        line.sendall(b"POST /wrong/1/store HTTP/1.1\r\nHost: 127.0.0.1:%d\r\n" % small.server.port)
+        line.sendall(b"Content-Length: 60000000\r\n\r\n")  # and nothing after it
+        answer = line.recv(4000)
+        assert b" 403 " in answer and b"Connection: close" in answer
+
+
+def test_a_port_that_is_taken(small):
+    for port in (small.server.port, 70000):
+        with pytest.raises(DataError, match="Choose another, or omit"):
+            Server(Small(), port)
+
+
+def test_only_marked_methods_can_be_called(small):
+    assert small.get("number/3") == {"i": 3}
+    assert small.send("store", word="x") == {"word": "x"}
+    for method, name in (
+        ("GET", "hidden"),
+        ("GET", "store"),
+        ("POST", "number/3"),
+        ("GET", "number"),
+        ("GET", "number/3/4"),
+        ("GET", "number/x"),
+        ("GET", "__init__"),
+        ("GET", "answer"),
+        ("GET", "../server.py"),
+        ("GET", "..%2fserver.py"),
+        ("GET", "app.css/1"),
+        ("GET", "nothing.js"),
+        ("GET", "nothing"),
+        ("GET", "start.html"),
+        ("GET", ""),
+        ("GET", "../x/number/3"),
+    ):
+        status, _, content = small.raw(method, small.path + name)
+        assert status == 404, name
+        assert SECRET.encode() not in content
+    assert small.raw("POST", small.path + "store", b"[1]", {"Content-Type": "application/json"})[0] == 404
+    assert small.raw("POST", small.path + "store", b"{", {"Content-Type": "application/json"})[0] == 404
+    assert small.raw("POST", small.path + "store", b'{"word": "x"}', {"Content-Type": "text/plain"})[0] == 404
+    assert small.raw("POST", small.path + "store", headers={"Content-Length": str(1 << 40)})[0] == 400
+    for odd in ({"Content-Length": "many"}, {"Content-Length": "-1"}, {"Transfer-Encoding": "chunked"}):
+        assert small.raw("POST", small.path + "store", headers=odd)[0] == 404
+
+
+def test_unexpected_errors_reveal_nothing(small, capsys):
+    for number, kind in enumerate((b"RuntimeError", b"KeyError", b"FileNotFoundError")):
+        status, _, content = small.raw("GET", f"{small.path}broken/{number}")
+        assert status == 500 and kind in content and SECRET.encode() not in content
+    said = capsys.readouterr()
+    assert SECRET not in content.decode() + said.out + said.err
+
+
+def test_a_browser_that_hangs_up_is_no_error(small, capsys):
+    line = socket.create_connection(("127.0.0.1", small.server.port), timeout=5)
+    line.sendall(b"GET / HTTP/1.1\r\n")
+    line.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))  # hang up at once
+    line.close()
+    time.sleep(0.3)
+    assert small.get("number/3") == {"i": 3}
+    assert capsys.readouterr().err == ""
+
+
+def test_the_browser_keeps_and_loads_nothing(small):
+    for address in (small.server.path, *(small.path + n for n in ("app.css", "start.js", "icons.svg", "number/1"))):
+        headers = small.raw("GET", address)[1]
+        assert headers["Cache-Control"] == "no-store" and headers["Referrer-Policy"] == "no-referrer"
+        assert "default-src 'none'" in headers["Content-Security-Policy"]
+
+
+def test_every_page_finds_its_files_and_loads_nothing_from_elsewhere():
+    from importlib import resources
+
+    folder = resources.files("ultrasound_deidentification.app").joinpath("static")
+    icons = folder.joinpath("icons.svg").read_text(encoding="utf-8")
+    for page in ("start.html", "clean.html"):
+        text = folder.joinpath(page).read_text(encoding="utf-8")
+        script = folder.joinpath(page.replace(".html", ".js")).read_text(encoding="utf-8")
+        assert "http" not in text.replace("http://www.w3.org/2000/svg", "") and "http" not in script
+        used = [part.split('"')[0] for part in text.split('href="icons.svg#')[1:]]
+        assert used and all(f'id="{name}"' in icons for name in used)
+        ids = [part.split('"')[0] for part in text.split(' id="')[1:]]
+        assert len(ids) == len(set(ids))
+        assert not [name for name in (part.split('"')[0] for part in script.split('get("')[1:]) if name not in ids]
+
+
+def test_several_files_at_once(cleaning):
+    page, session = cleaning
+    for i, item in enumerate(session.items):
+        small = cv2.imdecode(np.frombuffer(page.get(f"glance/{i}"), np.uint8), cv2.IMREAD_UNCHANGED)
+        height, width = small.shape[:2]
+        assert max(small.shape) <= GLANCE and width / height == pytest.approx(item.shape[1] / item.shape[0], rel=0.02)
+        brightest = cv2.resize(overview(session.frames(i), BRIGHTEST), (width, height), interpolation=cv2.INTER_AREA)
+        assert np.abs(small.astype(float) - brightest).mean() < 4  # of a video, all frames in one picture
+    seen = {i: {"corners": page.get(f"facts/{i}")["corners"], "stays": []} for i in range(len(session.items))}
+    wrong = {**seen, 1: {"corners": {**seen[0]["corners"], "upper_left": [0, 0]}, "stays": []}}
+    assert "changed elsewhere" in page.send("approve_all", files=wrong)["error"]
+    assert {item.status for item in session.items} == {TO_REVIEW}  # all of them, or none
+    answer = page.send("approve_all", files={i: seen[i] for i in (0, 2)})
+    assert {i: each["status"] for i, each in answer.items()} == {"0": APPROVED, "2": APPROVED}
+    assert page.send("back").keys() == {"0", "2"} and {item.status for item in session.items} == {TO_REVIEW}
+    for files in ({}, {"-1": None}, {"x": None}, {"99": None}, {"0": None}):
+        sent = json.dumps({"files": files}).encode(), {"Content-Type": "application/json"}
+        assert page.raw("POST", page.path + "approve_all", *sent)[0] == 404
+
+
+def test_a_video_among_several_files_plays_with_every_frame(cleaning):
+    page, session = cleaning
+    i = next(i for i, item in enumerate(session.items) if item.n_frames > 1)
+    item = session.items[i]
+
+    def small():
+        about, pictures = page.get(f"moving/{i}").split(b"\n", 1)
+        about, at, seen = json.loads(about), 0, []
+        for size in about["sizes"]:
+            seen.append(cv2.imdecode(np.frombuffer(pictures[at : at + size], np.uint8), cv2.IMREAD_UNCHANGED))
+            at += size
+        assert at == len(pictures)
+        return about["pace"], seen
+
+    frames = session.frames(i)
+    for fps, together in ((20, 1), (30, 2)):
+        item.fps = fps
+        pace, seen = small()
+        assert pace == pytest.approx(fps / together) and len(seen) == math.ceil(len(frames) / together)
+        for n in (0, len(seen) - 1):
+            expected = frames[n * together : (n + 1) * together].max(axis=0)
+            expected = cv2.resize(expected, seen[n].shape[1::-1], interpolation=cv2.INTER_AREA)
+            assert max(seen[n].shape) <= MOVING and np.abs(seen[n].astype(float) - expected).mean() < 5
+    # It comes although somebody holds the session, and says in plain words when the file is gone
+    with session.lock:
+        small()
+    session.forget_frames()
+    item._open = lambda: None
+    item.source.rename(item.source.with_suffix(".away"))
+    status, _, answer = page.raw("GET", page.path + f"moving/{i}")
+    assert status == 400 and b"This file cannot be displayed" in answer
+
+
+@pytest.fixture
+def cleaning(raw_scans, tmp_path):
+    folder = shutil.copytree(raw_scans, tmp_path / "scans")
+    (folder / "report.dcm").write_bytes(b"not a scan")
+    with Server(CleanPage(load_files(folder))) as server:
+        yield Browser(server), server.page.session
+
+
+def test_approving_and_taking_it_back(cleaning):
+    page, session = cleaning
+    state = page.get("state")
+    assert len(state["files"]) == 4 and len(state["problems"]) == 1
+    assert not any(word in json.dumps(state) for word in ("Anna", "Testcase", "TESTCASE", "4711-0815"))
+    assert page.send("back") == {}
+    i = next(i for i, item in enumerate(session.items) if item.n_frames == 32)
+    session.items[i].text[480, 400, 560, 420] = [3]  # as if a word was found over the tissue
+    words = [text for text in page.get(f"open/{i}")["text"] if text["inside"]]
+    assert words and not any(text["stays"] for text in words)
+    file = page.send(f"text/{i}", boxes=[text["box"] for text in words], keep=True)
+    assert all(text["stays"] for text in file["text"] if text["inside"]) and 5 <= file["fps"] <= 30
+    assert "changed elsewhere" in page.send(f"approve/{i}", corners=None, stays=[])["error"]
+    assert session.items[i].status == TO_REVIEW
+    stays = [text["box"] for text in file["text"] if text["stays"]]
+    assert page.send(f"approve/{i}", corners=file["corners"], stays=stays)["status"] == APPROVED
+    # A change of the area takes the approval back
+    assert page.send(f"text/{i}", boxes=[words[0]["box"]], keep=False)["status"] == TO_REVIEW
+    assert "No text was detected" in page.send(f"text/{i}", boxes=[[1, 2, 3, 4]], keep=True)["error"]
+    # Going back takes the newest decision back, and then the one before
+    other = (i + 1) % 4
+    page.send(f"approve/{i}", corners=file["corners"], stays=stays)
+    assert page.send(f"skip/{other}")["status"] == SKIPPED
+    for expected in (other, i):
+        [(number, answer)] = page.send("back").items()
+        assert (int(number), answer["status"]) == (expected, TO_REVIEW)
+    assert page.send("back") == {}
+
+
+def test_the_page_shows_the_area_that_will_be_kept(cleaning):
+    page, session = cleaning
+    for i, item in enumerate(session.items):
+        file = page.get(f"open/{i}")
+        shown = np.zeros(item.shape, np.uint8)
+        # Pixel centres are at .5 on the page
+        lines = [np.round((np.array(line) - 0.5) * 16).astype(np.int32) for line in file["area"]]
+        cv2.fillPoly(shown, lines, 1, shift=4)
+        assert (shown != item.keep).mean() < 0.004
+    fan = next(i for i, item in enumerate(session.items) if item.area_shape == FAN)
+    x, y = session.items[fan].corners["lower_right"]
+    look = page.send(f"look/{fan}", corner="lower_right", x=x - 50, y=y - 30)
+    assert session.items[fan].corners["lower_right"] == (x, y)  # looking changes nothing
+    moved = page.send(f"move/{fan}", corner="lower_right", x=x - 50, y=y - 30)
+    assert moved["corners"] == look["corners"] and moved["corners"]["lower_right"] == [x - 50, y - 30]
+    assert page.send(f"shape/{fan}", shape=RECTANGLE)["shape"] == RECTANGLE
+    corners = page.send(f"move/{fan}", corner="upper_left", x=20, y=30)["corners"]
+    assert corners["upper_left"] == [20, 30] and corners["lower_left"][0] == 20 and corners["upper_right"][1] == 30
+    assert page.send(f"shape/{fan}", shape=WHOLE)["corners"] is None
+    heart = next(i for i, item in enumerate(session.items) if item.area_shape == POINTED)
+    corners = page.send(f"move/{heart}", corner="upper_right", x=500, y=90)["corners"]
+    assert corners["upper_left"] == corners["upper_right"] == [500, 90]
+    assert page.send(f"shape/{heart}", shape=FAN)["shape"] == FAN and page.get("state")["shapes"] == list(SHAPES)
+    star = b'{"shape": "Star"}', {"Content-Type": "application/json"}
+    assert page.raw("POST", f"{page.path}shape/{fan}", *star)[0] == 404
+
+
+def test_overviews_show_letters_of_a_single_frame(cleaning):
+    page, session = cleaning
+    i = next(i for i, item in enumerate(session.items) if item.n_frames == 32)
+    frames = session.frames(i)
+    brightest = cv2.imdecode(np.frombuffer(page.get(f"brightest/{i}"), np.uint8), cv2.IMREAD_UNCHANGED)
+    assert np.array_equal(brightest, frames.max(axis=0))
+    assert (
+        cv2.imdecode(np.frombuffer(page.get(f"darkest/{i}"), np.uint8), cv2.IMREAD_UNCHANGED).shape == frames.shape[1:]
+    )
+    assert page.raw("GET", f"{page.path}frame/{i}/32")[0] == 404
+
+
+@pytest.mark.parametrize("gone", [False, True])
+def test_a_file_that_was_damaged_after_loading_is_not_named(gone, cleaning, capfd):
+    page, session = cleaning
+    page.get(f"open/{len(session.items) - 1}")  # the pictures of this file are in memory, those of the others are not
+    for item in session.items:
+        item.source.write_bytes(f"broken {SECRET}".encode())
+        if gone:
+            item.source.unlink()
+    for i, item in enumerate(session.items[:-1]):
+        for address in ("open/{}", "frame/{}/0", "brightest/{}", "preview/{}"):
+            status, _, answer = page.raw("GET", page.path + address.format(i))
+            assert status == 400 and b"This file cannot be displayed" in answer
+            assert not any(word in answer.decode() for word in (item.source.name, str(item.source.parent), SECRET))
+    printed = "".join(capfd.readouterr())
+    assert not any(word in printed for word in ("Anna", "Testcase", "TESTCASE"))
+
+
+def test_a_change_waits_for_the_approval_before_it(cleaning, monkeypatch):
+    # Both can be under way at once. The approval was meant for the area before the change, so it must not outlast it
+    page, session = cleaning
+    i = next(i for i, item in enumerate(session.items) if item.n_frames == 1 and item.area_shape == FAN)
+    file, really_approve, changes = page.get(f"open/{i}"), session.approve, []
+
+    def approve(i):
+        changes.append(threading.Thread(target=page.send, args=(f"shape/{i}",), kwargs={"shape": WHOLE}))
+        changes[0].start()
+        changes[0].join(1)
+        really_approve(i)
+
+    monkeypatch.setattr(session, "approve", approve)
+    page.send(f"approve/{i}", corners=file["corners"], stays=[])
+    changes[0].join(30)
+    assert (session.items[i].area_shape, session.items[i].status) == (WHOLE, TO_REVIEW)
+
+
+def test_no_warning_of_a_library_quotes_a_header(tmp_path, recwarn, caplog):
+    (tmp_path / "scans").mkdir()
+    path = tmp_path / "scans" / "a.dcm"
+    synthetic.write_dicom(path, synthetic.gallbladder().frames, "A", "1", "19500201", "F")
+    file = pydicom.dcmread(path)
+    file.SpecificCharacterSet = "ISO_IR 100"
+    file.save_as(path)
+    path.write_bytes(path.read_bytes().replace(b"ISO_IR 100", b"Testcase A"))
+    session = load_files(tmp_path / "scans")
+    assert len(session.items) == 1
+    with Server(CleanPage(session)) as here:
+        Browser(here).get("preview/0")
+    assert not any("Testcase" in str(warning.message) for warning in recwarn) and "Testcase" not in caplog.text
+
+
+def test_saving(cleaning):
+    page, session = cleaning
+    assert "error" in page.send("save")
+    for i in range(len(session.items)):
+        file = page.get(f"open/{i}")
+        page.send(f"approve/{i}", corners=file["corners"], stays=[])
+    before = page.get("before_saving")
+    assert before["scanners"] == ["Made-up Scanners Model 7"]
+    assert (before["approved"], before["waiting"], before["problems"], before["dicom"]) == (4, 0, 1, True)
+    saved = page.send("save", keep_scanner=True)
+    assert saved["written"] == 4 and "KEEP PRIVATE" in saved["summary"]
+    found = follow_the_last_search(page)
+    assert not any(word in json.dumps([saved["summary"], found]) for word in ("Anna", "Testcase", "4711-0815"))
+    assert page.get("before_saving")["withdrawn"] == 0
+    for i in range(len(session.items)):
+        page.send(f"skip/{i}")
+    before = page.get("before_saving")
+    assert (before["approved"], before["withdrawn"]) == (0, 4)
+    assert page.send("save")["written"] == 0 and page.get("before_saving")["withdrawn"] == 0
+
+
+def follow_the_last_search(page: Browser) -> str:
+    when(lambda: page.get("searched")["over"])
+    said = page.get("searched")
+    assert said["done"] == said["total"] > 0
+    return said["found"]
+
+
+@pytest.fixture
+def saved(cleaning, monkeypatch) -> Iterator[tuple[Browser, threading.Event]]:
+    """A page whose clean files are written. The last search in them waits for the event."""
+    page, session = cleaning
+    go_on, really = threading.Event(), privacy_check._details
+    monkeypatch.setattr(privacy_check, "_details", lambda path: go_on.wait(60) and really(path))
+    for i in range(len(session.items)):
+        session.approve(i)
+    page.send("save")
+    yield page, go_on
+    go_on.set()
+
+
+def test_the_last_search_ends_with_the_app(saved):
+    page, go_on = saved
+    search = page.server.page.last_search
+    page.server.stop()
+    go_on.set()
+    when(lambda: not any(thread.name == "ultrasound_deidentification last search" for thread in threading.enumerate()))
+    assert not search.state()["over"]
+
+
+def test_saving_again_begins_a_new_last_search(saved):
+    page, go_on = saved
+    first = page.server.page.last_search
+    page.send("save")
+    go_on.set()
+    follow_the_last_search(page)
+    assert page.server.page.last_search is not first and not first.state()["over"]
+
+
+def test_a_last_search_that_fails_says_so(clean_scans, monkeypatch):
+    def broken(*_):
+        raise OSError("Testcase_Anna.dcm")
+
+    monkeypatch.setattr("ultrasound_deidentification.app.last_search.find_patient_details", broken)
+    search = LastSearch(clean_scans)
+    when(lambda: search.state()["over"])
+    said = search.state()
+    assert not said["clean"] and "ended early" in said["found"] and "Testcase" not in said["found"]
+
+
+def test_the_front_page_leads_to_the_files(raw_scans, tmp_path):
+    with Server(StartPage(raw_scans)) as server:
+        page = Browser(server)
+        assert page.get("state") == {"begin": False, "folders": [], "folder": str(raw_scans)}
+        look = page.send("look", folder=str(raw_scans.parent))
+        assert "scans" in look["inside"] and look["above"] == str(raw_scans.parent.parent)
+        assert "2 DICOM files, 1 image and 1 video" in look["scans"]
+        assert "does not exist" in page.send("look", folder=str(tmp_path / "nowhere"))["error"]
+        (tmp_path / "empty").mkdir()
+        assert page.send("look", folder=str(tmp_path / "empty"))["scans"] == "No scans found"
+        assert "no image or video" in page.send("clean", folder=str(tmp_path / "empty"))["error"]
+        scans = shutil.copytree(raw_scans, tmp_path / "scans")
+        assert page.send("usual", folder=str(scans))["to"] == str(tmp_path / "clean_files")
+        page.send("clean", folder=str(scans))
+        assert isinstance(server.page, CleanPage)
+        page.load()
+        assert page.get("steps") is True
+        page.send("leave")
+        assert server.page.folders == (scans, tmp_path / "clean_files")
+
+
+@needs_rights
+def test_what_counts_is_the_place_that_was_chosen_for_the_copies(raw_scans, tmp_path):
+    """An output folder without write permission was noticed only after all files were reviewed, and a good one was
+    refused if the place next to the scans was closed."""
+    folder, other = shutil.copytree(raw_scans, tmp_path / "ward/scans"), tmp_path / "other"
+    other.mkdir()
+    for shut, out, said in (
+        (other, other / "new", "The output folder is read-only"),
+        (other, other, "The output folder is read-only"),
+        (other, folder.parent / "new", ""),
+        (folder.parent, other / "new", ""),
+        (folder.parent, folder.parent / "new", "The new files are saved next to this folder"),
+    ):
+        shut.chmod(0o555)
+        try:
+            with Server(StartPage()) as server:
+                page = Browser(server)
+                assert page.send("clean", folder=str(folder), to=str(out)).get("error", "").startswith(said)
+                assert isinstance(server.page, CleanPage) == (not said)
+        finally:
+            shut.chmod(0o755)
+
+
+def test_two_folders_are_opened_at_once(raw_scans, tmp_path, monkeypatch):
+    folders = [shutil.copytree(raw_scans, tmp_path / name) for name in ("slow", "fast")]
+    has_begun, go_on, really_load = threading.Event(), threading.Event(), start.load_in_background
+
+    def load(folder, *args):
+        if folder.name == "slow":
+            has_begun.set()
+            assert go_on.wait(60)
+        return really_load(folder, *args)
+
+    monkeypatch.setattr(start, "load_in_background", load)
+    with Server(StartPage()) as here:
+        first = Browser(here)
+        slow = threading.Thread(
+            target=first.raw,
+            args=(
+                "POST",
+                f"{first.path}clean",
+                json.dumps({"folder": str(folders[0])}).encode(),
+                {"Content-Type": "application/json"},
+            ),
+        )
+        slow.start()
+        assert has_begun.wait(60)
+        second = Browser(here)
+        second.send("clean", folder=str(folders[1]))
+        second.load()
+        go_on.set()
+        slow.join(60)
+        when(lambda: second.get("state")["complete"])
+        assert here.page.session.folder == folders[1] and len(second.get("state")["files"]) == 4
+
+
+def test_ending_the_app_ends_the_opening_of_files(raw_scans, tmp_path, monkeypatch):
+    folder, go_on, sessions = shutil.copytree(raw_scans, tmp_path / "scans"), threading.Event(), []
+    monkeypatch.setattr("ultrasound_deidentification.deidentify.kind_of", lambda path: go_on.wait(60) and "")
+    really = start.load_in_background
+    monkeypatch.setattr(start, "load_in_background", lambda *a: sessions.append(really(*a)) or sessions[-1])
+    here = Server(StartPage())
+    asks = threading.Thread(target=Browser(here).send, args=("clean",), kwargs={"folder": str(folder)})
+    asks.start()
+    when(lambda: here.page._opening)
+    here.stop()
+    assert sessions[0].stopped
+    asks.join(10)  # the answer comes although no file is open yet
+    assert not asks.is_alive()
+    go_on.set()
+
+
+def test_the_app_runs_until_it_is_ended(tmp_path, capsys):
+    page = StartPage(tmp_path)
+    running = threading.Thread(target=run, args=(page, False))
+    running.start()
+    said = ""
+    while "Ctrl+C" not in said:
+        time.sleep(0.01)
+        said += capsys.readouterr().out
+    assert running.is_alive() and page.server.url in said
+    assert Browser(page.server).get("state")["folder"] == str(tmp_path)
+    page.server.stop()
+    running.join(5)
+    assert not running.is_alive()
+
+
+def test_the_home_folder_is_refused(monkeypatch, tmp_path):
+    monkeypatch.setattr("pathlib.Path.home", lambda: tmp_path)
+    with Server(StartPage()) as server:
+        assert "more than scans" in Browser(server).send("clean", folder=str(tmp_path))["error"]
+
+
+def test_the_command_starts_and_ends_the_app(raw_scans, monkeypatch, capsys):
+    started = []
+    monkeypatch.setattr(Server, "wait", lambda server: started.append(server.page) or threading.Event().wait(0))
+    assert command.main(["clean", str(raw_scans), "--classes", "healthy, disease", "--no-browser"]) == 0
+    assert (started[0].begin, started[0].classes) == (True, ("healthy", "disease"))
+    assert command.main(["--no-browser", "--port", "0"]) == 0
+    assert "http://127.0.0.1:" in capsys.readouterr().out
+
+
+def test_a_command_can_be_stopped(tmp_path, capsys, monkeypatch):
+    """Ctrl+C gave twenty lines about threads."""
+
+    def interrupted(*_: object) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("ultrasound_deidentification.privacy_check.find_patient_details", interrupted)
+    assert command.main(["check", str(tmp_path)]) == 130
+    assert capsys.readouterr().err == "\nStopped before the end.\n"
+
+
+def test_the_command(raw_scans, tmp_path, capsys, monkeypatch):
+    assert command.main(["check", str(raw_scans)]) == 2
+    assert command.main(["clean", str(tmp_path / "nowhere")]) == 1
+    capsys.readouterr()
+    (tmp_path / "empty").mkdir()
+    assert command.main(["check", str(tmp_path / "empty")]) == 1
+    assert capsys.readouterr().err == "The folder contains no files, so nothing was checked.\n"
+    for word in ("clean", "check"):  # it said that the folder does not exist
+        assert command.main([word, str(raw_scans / "IM_0001")]) == 1
+        assert capsys.readouterr().err == "This is a file. Choose the folder that contains it.\n"
+    with pytest.raises(SystemExit):
+        command.main(["--nonsense"])
+    capsys.readouterr()
+    monkeypatch.setattr(
+        "ultrasound_deidentification.privacy_check.find_patient_details", lambda *_: (tmp_path / SECRET).read_bytes()
+    )
+    assert command.main(["check", str(tmp_path)]) == 1
+    assert (said := capsys.readouterr().err) and SECRET not in said

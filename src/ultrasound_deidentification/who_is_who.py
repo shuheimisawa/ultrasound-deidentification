@@ -1,0 +1,312 @@
+"""The patients of the original files, and the private table that links their new names to the original ones."""
+
+from __future__ import annotations
+
+import hashlib
+import re
+import secrets
+from collections import Counter, defaultdict
+from collections.abc import Iterable
+from pathlib import Path
+
+from ultrasound_deidentification.files import DataError
+from ultrasound_deidentification.names import NEW_PATIENT, patient_in_name, same_person
+from ultrasound_deidentification.tables import listed_as, read_rows, table_key, whole_or_nothing, write_table
+
+PATIENTS_FILE = "patients.csv"
+REPORT_FILE = "fields_report.csv"
+PRIVATE_FOLDER = "PRIVATE_do_not_share"  # inside the folder with the originals
+KEY_FILE = "PRIVATE_who_is_who.csv"
+UID_KEY_FILE = "PRIVATE_uid_key.txt"
+UID_KEY_TEXT = (
+    "Never share this file. From this key and the old identity numbers (UIDs) of your DICOM files, the new ones are "
+    "made, so that they are the same in every export."
+)
+KEY_COLUMNS = (
+    "new_file",
+    "patient",
+    "original_file",
+    "original_patient",
+    "sha256",
+    "clean_folder",
+    "clean_sha256",
+    "state",
+    "date_shift_days",
+    "approved_as",  # tells whether the area or an option was changed since
+)
+OTHERWISE = "otherwise, a later evaluation on these files will overestimate the performance of a model."
+SHIFT = (365, 3650)  # days back by which kept dates move: never close to the real ones, and the year stays unknown
+WRITTEN, REMOVED, NOT_OURS = "written", "removed", "changed by someone"  # states of a clean file
+
+# Patient IDs and names that stand for no person
+NOBODY = re.compile(
+    r"(anon[a-z]*|unknown|none|no ?name|no ?id|test|patient|default|dummy|de-?identified|removed|0+|x+|n/?a)"
+    r"[\W_]*",
+    re.IGNORECASE,
+)
+KNOWN_ID = re.compile(r"(DICOM patient ID|named|listed) (.*)", re.DOTALL)
+NAME_ONLY = re.compile(r"DICOM patient name (.*?)( [0-9]{8})?", re.DOTALL)
+
+
+def counted(n: int, one: str, many: str = "") -> str:
+    """1 file, 2 files."""
+    return f"{n} {one if n == 1 else many or one + 's'}"
+
+
+def digest_of(path: Path) -> str:
+    """SHA-256 of a file."""
+    digest = hashlib.sha256()
+    with path.open("rb") as file:
+        while block := file.read(1 << 20):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def written_path(path: Path) -> str:
+    """A path as the private table holds it: a name in an old encoding has bytes that cannot be written as text."""
+    return str(path).encode("utf-8", "backslashreplace").decode("utf-8")
+
+
+def look_at_copies(rows: list[dict], out_dir: Path) -> tuple[list[dict], list[str], list[str]]:
+    """Look for earlier clean copies. Returns the rows of those that are as this tool wrote them, and the names of those
+    that were changed and of those that are gone. The rows of these say so afterwards."""
+    unchanged, changed, missing = [], [], []
+    for row in rows:
+        path = out_dir / row["new_file"]
+        if not path.is_file():
+            row["state"] = REMOVED
+            missing.append(row["new_file"])
+        elif digest_of(path) != row["clean_sha256"]:
+            row["state"] = NOT_OURS
+            changed.append(row["new_file"])
+        else:
+            unchanged.append(row)
+    return unchanged, changed, missing
+
+
+def delete_copies(rows: list[dict], out_dir: Path) -> None:
+    """Delete clean copies. Their rows stay and say so, because copies of them may have been passed on already."""
+    for row in rows:
+        try:
+            (out_dir / row["new_file"]).unlink(missing_ok=True)
+        except PermissionError as error:
+            raise DataError(
+                "An earlier de-identified file is open in another program. Close it there and repeat this step."
+            ) from error
+        row["state"] = REMOVED
+
+
+def copies_in(out_dir: Path, rows: list[dict]) -> list[dict]:
+    """The rows of the files that this tool wrote to a clean folder and that are still there."""
+    return [row for row in rows if row["clean_folder"] == out_dir.name and row["state"] == WRITTEN]
+
+
+def new_patient(taken: set[str], known: bool = True) -> str:
+    """A random name. One computed from the patient ID could be undone by trying out all possible IDs."""
+    while (name := f"{'patient' if known else 'unknown'}{secrets.randbelow(10**6):06d}") in taken:
+        pass
+    taken.add(name)
+    return name
+
+
+def new_shift() -> int:
+    """Days by which the dates of one patient move. Random, for the same reason as `new_patient`."""
+    return -(SHIFT[0] + secrets.randbelow(SHIFT[1] - SHIFT[0] + 1))
+
+
+def _is_shift(text: str) -> bool:
+    return text == "" or bool(re.fullmatch(r"-[0-9]{1,5}", text)) and SHIFT[0] <= -int(text) <= SHIFT[1]
+
+
+def patient_notes(files_of: list[tuple[str, str, str]]) -> list[str]:
+    """Doubts about who is who. `files_of`: for each file its patient, the person's name and birth date if known, and
+    who gave out the patient ID if known."""
+    files, people, issuers = Counter(patient for patient, *_ in files_of), defaultdict(set), defaultdict(set)
+    spellings = defaultdict(set)
+    for patient, person, issuer in files_of:
+        people[patient].add(person)
+        issuers[patient].add(issuer)
+        if known := KNOWN_ID.fullmatch(patient):
+            number = "".join(re.findall(r"\d", known[2])).lstrip("0")
+            spellings[known[1], number, "".join(re.findall(r"[^\W\d_]", known[2])).lower()].add(known[2])
+    mixed = {
+        patient
+        for patient in files
+        if not patient.startswith(("listed", "named"))
+        and max(len(people[patient] - {""}), len(issuers[patient] - {""})) > 1
+    }
+    shared = sum(
+        n
+        for patient, n in files.items()
+        if n > 1 and patient not in mixed and _names_nobody(patient, only_one=len(files) == 1)
+    )
+    apart = any(patient.startswith("named ") for patient in files) and any(
+        patient.startswith("DICOM ") for patient in files
+    )
+    with_letters = {(source, number) for source, number, letters in spellings if letters}
+    unsure = sum(
+        len(written) > 1 or (not letters and (source, number) in with_letters)
+        for (source, number, letters), written in spellings.items()
+        if number
+    )
+    unknown = sum(not is_known(patient) for patient in files.elements())
+    patients = defaultdict(set)
+    for patient, person, _ in files_of:
+        if re.fullmatch(r".*[^\W\d].* [0-9]{8}", person) and not patient.startswith(
+            "listed"
+        ):  # a name alone can be two people
+            patients[person].add(patient)
+    doubled = sum(len(each) > 1 for each in patients.values())
+    table = "a patients.csv (columns file and patient) to the input folder and load it again"
+    notes = []
+    if shared:
+        notes.append(
+            f"{shared} files share a placeholder patient ID or name, such as ANONYMOUS or 000, and are treated as one "
+            f"patient. If they show several patients, add {table}."
+        )
+    if mixed:
+        notes.append(
+            f"{counted(len(mixed), 'patient ID')} with different names, birth dates or institutions: files with the "
+            f"same ID are treated as one patient. If they show several patients, add {table}."
+        )
+    if doubled:
+        notes.append(
+            f"{counted(doubled, 'person', 'people')} with the same name and birth date but different or missing "
+            f"patient IDs: treated as separate patients. If the files show one patient, add {table}; {OTHERWISE}"
+        )
+    if apart:
+        notes.append(
+            "Some patients are identified by DICOM headers and others by file names, without a link between the two: "
+            f"they are treated as different patients. If some are identical, add {table}."
+        )
+    if unsure:
+        notes.append(
+            f"{counted(unsure, 'patient number')} in different spellings, for example with and without zeros, "
+            "dashes or letters: each spelling is treated as a separate patient. If they denote one patient, add "
+            f"{table}; {OTHERWISE}"
+        )
+    if unknown:
+        notes.append(
+            f"{counted(unknown, 'file')} without a patient name or number: each is treated as a separate patient. "
+            f"If some show the same patient, add {table}; {OTHERWISE}"
+        )
+    return notes
+
+
+def _names_nobody(patient: str, only_one: bool) -> bool:
+    known, name = KNOWN_ID.fullmatch(patient), NAME_ONLY.fullmatch(patient)
+    text = (known[2] if known else name[1] if name else "").strip()
+    # The number 1 for all files is more often what a scanner fills in than a patient
+    return bool(NOBODY.fullmatch(text)) or only_one and bool(re.fullmatch(r"0*1", text))
+
+
+def is_known(patient: str) -> bool:
+    """Whether the originals say whose a file is. Otherwise its patient is called by the checksum of the file."""
+    return not patient.startswith("file ")
+
+
+def named_patient(path: Path, root: Path, short: bool = False) -> str:
+    """The patient named in a path, or "". `short`: see `patient_in_name`."""
+    patient = patient_in_name(path.relative_to(root).with_suffix("").as_posix(), short)
+    return f"named {same_person(patient)}" if patient else ""
+
+
+def as_compared(patient: str) -> str:
+    """A patient as the private table names them, in the form in which two are compared. Only what people typed can have
+    several spellings, so the patient IDs of DICOM files stay as they are."""
+    kind, _, name = patient.partition(" ")
+    return f"{kind} {same_person(name)}" if kind in ("listed", "named") else patient
+
+
+def patient_table(root: Path) -> dict[str, str]:
+    """The table patients.csv of the originals: file as `table_key` gives it -> patient, spelled as in the first row."""
+    path = next((path for path in root.iterdir() if path.name.lower() == PATIENTS_FILE), None)
+    if path is None:
+        return {}
+    header, rows = read_rows(path)
+    if not rows or not {"file", "patient"} <= set(header):
+        raise DataError(
+            "patients.csv requires a header row with the columns file and patient, followed by one row per file. "
+            "Correct the table, or remove it from the folder."
+        )
+    table, spelling = {}, {}
+    for row in rows:
+        patient = f"listed {spelling.setdefault(same_person(row['patient']), row['patient'])}"
+        if row["file"] and row["patient"] and table.setdefault(table_key(row["file"]), patient) != patient:
+            raise DataError(
+                "patients.csv assigns one file to several patients. If different folders contain the same file name, "
+                "include the folder: healthy/scan_01.png."
+            )
+    return table
+
+
+def table_notes(table: dict[str, str], paths: Iterable[Path]) -> list[str]:
+    """Rows of patients.csv that do something else than expected. `paths`: all files, inside the folder."""
+    found = defaultdict(set)
+    for path in paths:
+        found[listed_as(table, path)].add(path.parent)
+    notes = []
+    if unused := len(table.keys() - found.keys()):
+        notes.append(
+            f"{counted(unused, 'row')} of patients.csv {'matches' if unused == 1 else 'match'} no file in this "
+            "folder. Check the spelling of the file names in the table."
+        )
+    if several := sum(len(folders) > 1 for key, folders in found.items() if key):
+        notes.append(
+            f"{counted(several, 'row')} of patients.csv {'contains' if several == 1 else 'contain'} only a file name "
+            "that occurs in several folders, and all these files are treated as one patient. If they show several "
+            "patients, include the folder: healthy/scan_01.png."
+        )
+    return notes
+
+
+def read_keys(path: Path) -> list[dict]:
+    """The rows of the private table, if there is one."""
+    if not path.exists():
+        return []
+    header, rows = read_rows(path)
+    # Tables of earlier versions lack the last two columns
+    if not set(KEY_COLUMNS[:-2]) <= set(header) or not all(
+        NEW_PATIENT.fullmatch(row["patient"])
+        and Path(row["clean_folder"]).name == row["clean_folder"] != ""
+        and _is_shift(row.get("date_shift_days", ""))
+        for row in rows
+    ):
+        raise DataError(
+            f"{KEY_FILE} was modified and cannot be used. Restore it, or move its folder to a safe place; "
+            "the patients then receive new names."
+        )
+    return rows
+
+
+def write_patients(out_dir: Path, rows: list[dict], others: dict[str, str]) -> None:
+    """Write patients.csv for the clean folder. `others`: files that the private table does not know."""
+    patient_of = others | {row["new_file"]: row["patient"] for row in copies_in(out_dir, rows)}
+    # Sorted by the new name: the order of the originals would say more than it should
+    write_table(
+        out_dir / PATIENTS_FILE,
+        ("file", "patient"),
+        [{"file": name, "patient": patient_of[name]} for name in sorted(patient_of)],
+    )
+
+
+def uid_key(keys_dir: Path) -> bytes:
+    """The secret from which the UIDs of new DICOM files are made. Drawn once, and kept in the private folder.
+
+    With it, a later export gives a picture the same UIDs again. Without it, a guessed UID cannot be checked against the
+    new files.
+    """
+    path = keys_dir / UID_KEY_FILE
+    if not path.exists():
+        with whole_or_nothing(path) as file:
+            file.write(f"{UID_KEY_TEXT}\n{secrets.token_hex(32)}\n")
+    try:
+        key = bytes.fromhex(path.read_text(encoding="ascii").split()[-1])
+    except (IndexError, ValueError):
+        key = b""
+    if len(key) != 32:
+        raise DataError(
+            f"{UID_KEY_FILE} in the private folder is damaged. Restore a backup copy, or delete the file: the "
+            "new DICOM files then receive different UIDs than before."
+        )
+    return key

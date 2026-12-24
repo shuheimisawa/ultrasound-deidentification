@@ -1,0 +1,112 @@
+// Many small images on one screen: a dialog as large as the window. At first, they are as large as they can be while
+// all of them are visible at once.
+import { get, make } from "./common.js";
+
+const SMALLEST = 56,
+  LARGEST = 420,
+  USUAL = 260; // pixels, width of an image
+const FEWEST = 100; // the same if they do not all fit: smaller ones show nothing
+const GAP = 6,
+  HEADING = 52,
+  SIDE = 24,
+  ABOVE = 16,
+  SHAPE = 3 / 4; // pixels, and height to width. As in grid.css
+
+export const isOpen = () => Boolean(get("all-of-them")?.open);
+export const close = () => get("all-of-them").close();
+
+function build(controls, closed) {
+  const size = make("input", {
+    id: "image-size",
+    type: "range",
+    min: SMALLEST,
+    max: LARGEST,
+    oninput: () => resize(Number(size.value)),
+  });
+  size.setAttribute("aria-label", "Image size");
+  const box = make(
+    "dialog",
+    {
+      id: "all-of-them",
+      onclose: () => {
+        get("images-there").replaceChildren();
+        closed();
+      },
+    },
+    make(
+      "div",
+      { className: "title" },
+      make(
+        "div",
+        {},
+        make("h2", { id: "grid-name" }),
+        make("p", { id: "grid-count", className: "quiet", role: "status" }),
+      ),
+      make(
+        "div",
+        { className: "buttons" },
+        ...controls,
+        make("label", { className: "check" }, "Size", size),
+        make("button", { type: "button", onclick: close }, "Close"),
+      ),
+    ),
+    make("div", { id: "images-there" }),
+  );
+  box.setAttribute("aria-labelledby", "grid-name");
+  document.body.append(box);
+}
+
+function resize(size) {
+  get("image-size").value = size;
+  get("images-there").style.setProperty("--size", `${size}px`);
+}
+
+/** The largest size at which all images are on the screen at once. */
+function fitting(groups) {
+  const box = get("images-there"),
+    width = box.clientWidth - 2 * SIDE,
+    height = box.clientHeight - SIDE;
+  const needed = size => {
+    const columns = Math.max(1, Math.floor((width + GAP) / (size + GAP))),
+      row = (width + GAP) / columns - GAP; // a row is filled to its end
+    return groups.reduce(
+      (sum, { heading, tiles }) =>
+        sum + (heading.length ? HEADING : ABOVE) + Math.ceil(tiles.length / columns) * (row * SHAPE + GAP),
+      0,
+    );
+  };
+  for (let size = USUAL; size > FEWEST; size -= 4) if (needed(size) <= height) return size;
+  return FEWEST;
+}
+
+/**
+ * Show the images. `groups`: [{ heading: what stands above them, tiles }], each tile made with `tileOf`. `controls`:
+ * what stands beside the slider, and `closed`: what to do when it is closed. These two count only for the first
+ * time on a page.
+ */
+export function showGrid({ name, about, groups, controls = [], closed = () => {} }) {
+  if (!get("all-of-them")) build(controls, closed);
+  get("grid-name").textContent = name;
+  get("grid-count").textContent = about;
+  get("all-of-them").showModal();
+  resize(fitting(groups));
+  get("images-there").replaceChildren(
+    ...groups.map(({ heading, tiles }) =>
+      make(
+        "section",
+        {},
+        heading.length ? make("h3", {}, ...heading) : "",
+        make("div", { className: "images" }, ...tiles),
+      ),
+    ),
+  );
+  get("images-there").scrollTop = 0;
+}
+
+/** One of the images. `address`: where its picture is. It is loaded once it is visible. */
+export function tileOf(address, name, onclick) {
+  const image = make("img", { loading: "lazy", alt: name, onerror: () => tile.classList.add("unreadable") });
+  const tile = make("button", { type: "button", title: name, onclick }, image);
+  image.src = address;
+  return tile;
+}

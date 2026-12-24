@@ -1,0 +1,361 @@
+"""The page for de-identification: the requests it sends, answered with `session.Session`.
+
+The shape of the retained region is computed in the session, so the page shows exactly what will be written.
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+import zlib
+from collections import Counter
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+from ultrasound_deidentification._slicer.dicom_header import KEEP_DATES, KEEP_SCANNER, NO_AGE_SEX
+from ultrasound_deidentification._slicer.image_area import CORNERS, SECOND, Corners, area_pixels, resized
+from ultrasound_deidentification.app.last_search import LastSearch
+from ultrasound_deidentification.app.server import PREVIEW, File, Page, changes, picture, reads
+from ultrasound_deidentification.clean_copies import NO_RATE, withdrawn_copies
+from ultrasound_deidentification.deidentify import APPROVED, SKIPPED, TO_REVIEW, UNEVEN_RATE, Session
+from ultrasound_deidentification.files import DataError, preview
+from ultrasound_deidentification.item import BRIGHTEST, DARKEST, SHAPES, Item, borders, overview
+from ultrasound_deidentification.names import label
+from ultrasound_deidentification.originals import reason
+from ultrasound_deidentification.pictures import draw_outlines
+
+SMALL = 420  # pixels: the longer side of a file among all others
+YELLOW = "#ffd84d"  # of the border around what is kept, as `--keep` in app.css
+SLOWEST, FASTEST = 5, 30  # frames per second in which a video plays, whatever its header says
+
+
+class CleanPage(Page):
+    """Look at every file of a session, adjust the area to keep, approve or skip, and write the clean copies.
+
+    The files may still be arriving, see `Session`. The page asks for `news` until all are there.
+    """
+
+    html = "clean.html"
+
+    def __init__(self, session: Session, out_dir: Path | None = None):
+        super().__init__()
+        self.session, self.out_dir = session, out_dir  # `out_dir`: for the clean copies, None for the usual place
+        # The session holds the pictures of one file, and an approval is about the area as it was when it was checked
+        self._one_at_a_time = session.lock
+        self._overviews: dict[tuple[int, str], File] = {}
+        self._one_video_at_a_time = threading.Lock()
+
+    def close(self) -> None:
+        """Open no more files, and search no more."""
+        super().close()
+        self.session.stop()
+
+    @reads
+    def state(self) -> dict:
+        """Everything but the pictures."""
+        return self.news(0) | {"shapes": SHAPES}
+
+    @reads
+    def news(self, known: int) -> dict:
+        """What has happened in the background since the page knew of `known` events: files that arrived, or whose
+        search for text has ended."""
+        with self._one_at_a_time:
+            session = self.session
+            return {
+                "files": {i: self._short(i) for i in sorted({*session.news[known:]})},
+                "known": len(session.news),
+                "to_come": session.to_come,
+                "complete": session.is_complete,
+                "problems": [str(problem) for problem in session.problems],
+                "notes": session.notes,
+            }
+
+    @reads
+    def facts(self, i: int) -> dict:
+        """The same as `open` for a file that is open already."""
+        self._known(i)
+        with self._one_at_a_time:
+            return self._file(i)
+
+    @reads
+    def open(self, i: int) -> dict:
+        """A file with its area and the text that was found."""
+        with self._one_at_a_time:
+            self._overviews.clear()
+            self._frames(i)
+        return self._file(i)
+
+    @reads
+    def frame(self, i: int, t: int) -> File:
+        """One original picture."""
+        with self._one_at_a_time:
+            frames = self._frames(i)
+        if not 0 <= t < len(frames):
+            raise LookupError
+        return picture(frames[t])
+
+    @reads
+    def brightest(self, i: int) -> File:
+        """The brightest value of every pixel in all frames: shows bright letters that are visible for a moment."""
+        return self._overview(i, BRIGHTEST)
+
+    @reads
+    def darkest(self, i: int) -> File:
+        """The same for dark letters."""
+        return self._overview(i, DARKEST)
+
+    @reads
+    def preview(self, i: int) -> File:
+        """A small picture for the list."""
+        source = self._known(i).source
+        with _in_our_words():
+            return picture(preview(source), PREVIEW)
+
+    @reads
+    def glance(self, i: int) -> File:
+        """A file in one small picture, for looking at several files at once. Of a video, it shows the brightest value
+        of all frames, so that no bright letter and no part of the scan is missing in it."""
+        return File(self._known(i)._glance, "image/jpeg")
+
+    @reads
+    def small(self, i: int, drawn: int) -> File:
+        """The same with the border of its area, among all other files. `drawn`: see `_short`."""
+        item = self._known(i)
+        glance = cv2.imdecode(np.frombuffer(item._glance, np.uint8), cv2.IMREAD_COLOR_RGB)
+        scale = SMALL / max(glance.shape[:2])
+        small = cv2.resize(glance, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA) if scale < 1 else glance
+        if not item.undecided:
+            shape = small.shape[:2]
+            corners = item.corners and resized(item.corners, item.shape, shape)
+            small = draw_outlines(small, area_pixels(corners, shape), YELLOW)
+        return File(cv2.imencode(".jpg", small[..., ::-1], [cv2.IMWRITE_JPEG_QUALITY, 84])[1].tobytes(), "image/jpeg")
+
+    @reads
+    def moving(self, i: int) -> File:
+        """The same video as it plays: a line of JSON with the number of pictures per second and the size of each in
+        bytes, and then the pictures."""
+        item = self._known(i)
+        # One after the other, to save memory. Not with the lock of the session: an approval must not wait for a video
+        with self._one_video_at_a_time, _in_our_words():
+            pictures, pace = self.session.small_video(i, _pace(item))
+        about = json.dumps({"pace": pace, "sizes": [len(each) for each in pictures]})
+        return File(b"\n".join([about.encode(), b"".join(pictures)]))
+
+    @changes
+    def look(self, i: int, corner: str, x: float, y: float) -> dict:
+        """What the area would be with a corner at another place. Changes nothing."""
+        item, corners = self._known(i), self._moved(i, corner, x, y)
+        return {"corners": corners, "area": _lines(item.kept_with(corners))}
+
+    @changes
+    def move(self, i: int, corner: str, x: float, y: float) -> dict:
+        """Move a corner of the area."""
+        with self._one_at_a_time:
+            self.session.set_corners(i, self._moved(i, corner, x, y))
+        return self._file(i)
+
+    @changes
+    def shape(self, i: int, shape: str) -> dict:
+        """Keep one of the two kinds of fans, a rectangle, or the whole image."""
+        self._known(i)
+        if shape not in SHAPES:
+            raise LookupError
+        with self._one_at_a_time:
+            self.session.set_shape(i, shape)
+        return self._file(i)
+
+    @changes
+    def layout(self, i: int, upside_down: bool, two: bool) -> dict:
+        """The probe is at the lower end, or two pictures are beside each other: look for the best area of this kind."""
+        self._known(i)
+        with self._one_at_a_time:
+            self.session.set_layout(i, upside_down is True, two is True)
+        return self._file(i)
+
+    @changes
+    def text(self, i: int, boxes: list, keep: bool) -> dict:
+        """Keep the text in these boxes, or make it black again."""
+        self._known(i)
+        if not all(isinstance(box, list) and all(type(edge) is int for edge in box) for box in boxes):
+            raise LookupError
+        with self._one_at_a_time:
+            self.session.keep_text(i, map(tuple, boxes), keep is True)
+        return self._file(i)
+
+    @changes
+    def approve(self, i: int, corners: dict | None, stays: list) -> dict:
+        """A person reviewed the file and found no identifiers in the region with these corners.
+
+        `stays`: the boxes of the text that was marked as retained.
+        """
+        return self._approve({i: {"corners": corners, "stays": stays}})[i]
+
+    @changes
+    def approve_all(self, files: dict) -> dict:
+        """The same for several files that were on the screen at once: number -> corners and stays. All of them, or
+        none."""
+        if not files or not all(i.isdecimal() for i in files):
+            raise LookupError
+        return self._approve({int(i): seen for i, seen in files.items()})
+
+    @changes
+    def skip(self, i: int) -> dict:
+        """Leave the file out."""
+        self._known(i)
+        with self._one_at_a_time:
+            self.session.skip(i)
+        return self._short(i)
+
+    @changes
+    def back(self) -> dict:
+        """Take back the newest decision. The page then shows its files again."""
+        with self._one_at_a_time:
+            return {i: self._short(i) for i in self.session.take_back()}
+
+    @reads
+    def before_saving(self) -> dict:
+        """What would be written, and how many earlier copies would only be removed."""
+        states = Counter(item.status for item in self.session.items)
+        approved = [item for item in self.session.items if item.status == APPROVED]
+        return {
+            "approved": states[APPROVED],
+            "skipped": states[SKIPPED],
+            "waiting": states[TO_REVIEW],
+            "problems": len(self.session.problems),
+            "withdrawn": withdrawn_copies(self.session, self.out_dir),
+            "to": self.out_dir and str(self.out_dir),
+            "names": self.session.names_to_keep(),
+            "scanners": self.session.scanners_to_keep(),
+            "dicom": any(item.kind == "DICOM" for item in approved),
+        }
+
+    @changes
+    def save(
+        self,
+        keep_names: bool = False,
+        keep_scanner: bool = False,
+        keep_dates: bool = False,
+        no_age_and_sex: bool = False,
+    ) -> dict:
+        """Write the approved files. The page then follows the last search in them, see `searched`."""
+        choices = {KEEP_SCANNER: keep_scanner, KEEP_DATES: keep_dates, NO_AGE_SEX: no_age_and_sex}
+        options = [name for name, chosen in choices.items() if chosen is True]
+        with self._one_at_a_time:
+            if self.last_search:
+                self.last_search.stop()
+            self.report(0, 0)
+            summary = self.session.export(
+                self.out_dir, keep_names=keep_names is True, progress=self.report, options=options
+            )
+            self.last_search = LastSearch(summary.out_dir)
+        return {
+            "summary": str(summary),
+            "fields": summary.fields,
+            "written": summary.exported,
+            "folder": str(summary.out_dir),
+            "table": str(summary.key_file),
+        }
+
+    def _approve(self, files: dict[int, dict]) -> dict[int, dict]:
+        with self._one_at_a_time:
+            for i, seen in files.items():
+                item = self._known(i)
+                if not isinstance(seen, dict) or not isinstance(seen.get("stays"), list):
+                    raise LookupError
+                # Less text may stay than was seen, as after a search that has ended meanwhile, but not more
+                if seen.get("corners") == _plain(item.corners) and all(
+                    list(box) in seen["stays"] for box in item.text_that_stays()
+                ):
+                    continue
+                raise DataError(
+                    "The retained region was changed elsewhere, for example in another tab. Review the file again."
+                )
+            self.session.approve(*files)
+            self.session.now = self.session.items[max(files)].number + 1  # what is looked at next is searched first
+        return {i: self._short(i) for i in files}
+
+    def _known(self, i: int) -> Item:
+        if not 0 <= i < len(self.session.items):
+            raise LookupError
+        return self.session.items[i]
+
+    def _frames(self, i: int) -> np.ndarray:
+        self._known(i)
+        with _in_our_words():
+            return self.session.frames(i)
+
+    def _overview(self, i: int, view: str) -> File:
+        with self._one_at_a_time:
+            if (i, view) not in self._overviews:
+                self._overviews[i, view] = picture(overview(self._frames(i), view))
+            return self._overviews[i, view]
+
+    def _moved(self, i: int, corner: str, x: float, y: float) -> Corners:
+        item = self._known(i)
+        if (
+            item.corners is None
+            or corner not in (*CORNERS, *((SECOND,) if item.has_two else ()))
+            or not all(type(value) in (int, float) and abs(value) < 1e5 for value in (x, y))
+        ):
+            raise LookupError
+        return item.moved(corner, float(x), float(y))
+
+    def _short(self, i: int) -> dict:
+        item = self.session.items[i]
+        # The number and the harmless words of the old name, as everywhere: a screenshot must not give a patient away
+        return {
+            "name": item.name,
+            "old": label(item.source, item.number),
+            "kind": item.kind,
+            "frames": item.n_frames,
+            "status": item.status,
+            "search": item.search,
+            "shape": item.area_shape,
+            # Another number for every other area, as a part of the address of `small`: a browser keeps what it has seen
+            "drawn": zlib.crc32(repr(item.corners).encode()) % 10**9,
+        }
+
+    def _file(self, i: int) -> dict:
+        item = self.session.items[i]
+        inside, staying = set(item.text_inside()), set(item.text_that_stays())
+        return self._short(i) | {
+            "height": item.shape[0],
+            "width": item.shape[1],
+            "corners": _plain(item.corners),
+            "upside_down": item.upside_down,
+            "two": item.has_two,
+            "area": _lines(item.keep),
+            "notes": item.notes,
+            # Among several files, only what bears on the decision about them
+            "warnings": [note for note in item.notes if note not in (NO_RATE, UNEVEN_RATE)],
+            "fps": _pace(item),
+            "text": [
+                {"box": box, "frames": frames, "inside": box in inside, "stays": box in staying}
+                for box, frames in item.text.items()
+            ],
+        }
+
+
+def _pace(item: Item) -> float:
+    return min(FASTEST, max(SLOWEST, item.fps))
+
+
+@contextmanager
+def _in_our_words() -> Iterator[None]:
+    # The text of an error could quote the file or its name, so only `reason` speaks of it
+    try:
+        yield
+    except Exception as error:  # noqa: BLE001 - damaged files fail in many ways
+        raise DataError(f"This file cannot be displayed: {reason(error)}. It cannot be approved at present.") from None
+
+
+def _plain(corners: Corners | None) -> dict[str, list[float]] | None:
+    return None if corners is None else {name: [float(value) for value in point] for name, point in corners.items()}
+
+
+def _lines(keep: np.ndarray) -> list[list[list[float]]]:
+    return [line.tolist() for line in borders(keep)]

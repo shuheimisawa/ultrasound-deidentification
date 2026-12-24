@@ -1,0 +1,154 @@
+# Networks in this package
+
+The networks are part of the package, so it works without an internet connection and no image leaves the computer.
+
+## Text detection
+
+`burned_in_text.onnx` marks the lines of burned-in text in an ultrasound image. It does not read the text.
+
+| | |
+|---|---|
+| Architecture | Fully convolutional encoder-decoder with 0.52 million parameters (2.1 MB), one score for 4 x 4 pixels |
+| Authors | This project, see [training procedure](#training-procedure-of-the-text-detection) |
+| Training data | 8,138 public ultrasound images from the sources below, with synthetic text and with the settings that scanners write into the image. No real identifiers |
+| Performance | See [measurements.md](../../../docs/measurements.md#detection-of-burned-in-text) |
+| SHA-256 | `059c409a1ff17bb8760dc4d6aaf3e90ac0dacee6180db3d94a7a8235fd93ece7` |
+| License | Apache 2.0, as the rest of the project |
+
+| Source | Images | Authors | License |
+|---|---:|---|---|
+| [A Pulmonary Ultrasound Dataset for Tumor Segmentation and Classification](https://doi.org/10.6084/m9.figshare.32672274) | 2,756 | Wang, 2026 | CC BY 4.0 |
+| [PSFHS](https://doi.org/10.5281/zenodo.10969427) | 1,358 | Bai, 2024 | CC BY 4.0 |
+| [Ultrasound Benchmark Dataset for Automatic Segmentation of Endometriotic Lesions](https://doi.org/10.6084/m9.figshare.31927908) | 781 | Liu et al., 2026 | CC0 1.0 |
+| [GastricUS-Seg](https://doi.org/10.6084/m9.figshare.34033485) | 616 | Zhao et al., 2026 | CC BY 4.0 |
+| [Lung Ultrasound Imaging Dataset](https://doi.org/10.17632/h923m366sf.2) | 401 | Katumba et al., 2025 | CC BY 4.0 |
+| [FOCUS](https://doi.org/10.5281/zenodo.14597550) | 300 | Wu et al., 2025 | CC BY 4.0 |
+| [Common Carotid Artery Ultrasound Images](https://doi.org/10.17632/d4xt63mgjm.1) | 268 | Momot, 2022 | CC BY 4.0 |
+| [BiElast-CTS](https://doi.org/10.6084/m9.figshare.32316171) | 147 | Mohebbi, 2026 | CC BY 4.0 |
+| [CMB-LCA](https://doi.org/10.7937/3CX3-S132), [CMB-MEL](https://doi.org/10.7937/GWSP-WH72), [CMB-CRC](https://doi.org/10.7937/DJG7-GZ87), [CMB-BRCA](https://doi.org/10.7937/dx22-8j71), [CPTAC-PDA](https://doi.org/10.7937/K9/TCIA.2018.SC20FO18), [CPTAC-UCEC](https://doi.org/10.7937/K9/TCIA.2018.3R3JUISW), [CPTAC-AML](https://doi.org/10.7937/TCIA.2019.B6FOE619), [CPTAC-STAD](https://doi.org/10.7937/jw9a-8k71), [VAREPOP-APOLLO](https://doi.org/10.7937/ghkn-md15): color Doppler, spectral Doppler and B-mode images of 35 patients, and combined frames of 39 cine loops | 1,408 | See [region detection](#region-detection) | CC BY 4.0 |
+| [NInFEA](https://doi.org/10.13026/c4n5-3b04), fetal spectral Doppler | 60 | Pani et al., 2020, PhysioNet | Open Data Commons Attribution License 1.0 |
+| [Impact of pulsed-wave-Doppler velocity-envelope extraction techniques](https://doi.org/10.17632/pg2djw3sjc.1), fetal spectral Doppler | 43 | Sulas et al., 2021 | CC BY 4.0 |
+
+### Training procedure of the text detection
+
+The scripts are not in the repository; the settings are listed here. Training took 174,000 steps in six stages (40,000,
+36,000, 8,000, 40,000, 20,000 and 30,000), about 3 hours on an RTX 5080. Each stage continued with the weights of the
+one before. The first stage had neither Doppler images nor real text; the settings below are those of the last one.
+
+1. **Existing text** in the images was located with the text detector of PP-OCRv3
+   ([arXiv:2206.03001](https://arxiv.org/abs/2206.03001)) and with the network of the first stage. 24,873 lines of
+   scanner settings in 4,783 images serve as examples of text. Places where it is uncertain whether they are text are
+   excluded from the loss.
+2. **Backgrounds** of 512 x 512 pixels, generated anew for every second step and mirrored or transposed for the next:
+
+   | Share | Background |
+   |---:|---|
+   | 56% | Sections of B-mode images, enlarged 0.6 to 1.9 times from a long side of at least 800 pixels; a quarter of them around real text or around places that an earlier stage took for text |
+   | 16% | Sections of images with color or spectral Doppler |
+   | 3% | The darkest or brightest value of 8 frames of a real cine loop |
+   | 5% | Spectral Doppler curves on black, real or synthetic |
+   | 10% | Synthetic speckle |
+   | 6% | The darkest or brightest value of 3 to 8 frames of synthetic, moving tissue |
+   | 4% | Empty screens with bars |
+
+   Random mirroring, brightness, contrast and tint, synthetic color Doppler, and very bright echoes. In 22%, the darkest
+   or brightest value of 3 to 8 shifted and noisy copies, as in the search of a cine loop.
+3. **Text.** 78% of the images contain 1 to 7 synthetic texts: names, dates, numbers, scanner settings and anatomical
+   terms in 85 Latin font files, and 22% in one of 24 other scripts. 22% of the texts are blocks of 2 to 5 lines, some
+   with a frame or with lines between the rows. The height is 6 to 64 pixels. 60% are horizontal, 16% vertical, 4%
+   upside down, and the others are rotated by random angles. The text is white, gray, colored, of the same brightness as
+   the tissue, dark, or nearly black on black; opaque or transparent; with an outline, a shadow, a box or without;
+   smooth or pixelated. Lines without a visible contrast are excluded from the loss.
+4. **Marks without text** in half of the images: calipers, dotted lines, rulers, arrows, frames, ellipses, ECG curves
+   and black boxes.
+5. **Degradation:** resampling, blur, noise and JPEG compression (quality 25 to 96). Nearly black areas are raised as in
+   `text_search.py`.
+6. **Network.** Two 3 x 3 convolutions, the first with stride 2, then four stages of 2, 3, 4 and 2 inverted residual
+   blocks (32, 56, 96 and 144 channels, expansion 3, each stage with stride 2). The decoder adds the stages from coarse
+   to fine with 40 channels and separable convolutions. Batch normalization and ReLU throughout.
+7. **Optimization.** Batch size 32, AdamW (weight decay 0.01) and a one-cycle learning rate of at most 0.003 in the
+   first stage and 0.0012 to 0.0015 in the others. The target is the filled box of each line. The loss is binary
+   cross-entropy, weighted by the inverse area of the line (0.6 to 5) and fourfold for pixels that are still incorrect,
+   plus half the Dice loss. Gradients are clipped at a norm of 2. The final weights are the exponential moving average
+   (0.999).
+
+## Region detection
+
+`ultrasound_area.onnx` segments the ultrasound image within a screenshot. `find_area.py` fits a curvilinear region, a
+sector or a rectangle to the result. The app proposes this retained region, and a person reviews and approves it.
+
+| | |
+|---|---|
+| Architecture | U-Net with a [ConvNeXt](https://arxiv.org/abs/2201.03545) nano encoder, 17.1 million parameters (18 MB, weights stored with 8 bits), input size 256 pixels, square |
+| Authors | This project, see [training procedure](#training-procedure-of-the-region-detection) |
+| Initial weights | Encoder: [`convnext_nano.in12k_ft_in1k`](https://huggingface.co/timm/convnext_nano.in12k_ft_in1k) by Ross Wightman, Apache 2.0, trained on ImageNet-12k and ImageNet-1k. The images of ImageNet were released for non-commercial research |
+| Training data | 3,523 images from the 23 sources below, and synthetic screenshots composed of their parts. The true regions were marked by AI models, not by clinicians |
+| Performance | See [measurements.md](../../../docs/measurements.md#retained-region) |
+| SHA-256 | `8165f250e10bc698751d9d97f348314c3a45743e65126e984b0d0e951bad4d81` |
+| License | Apache 2.0, as the rest of the project |
+
+All of these images are public. The license is [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) unless stated
+otherwise:
+
+| Source | Images | Authors |
+|---|---:|---|
+| [A Pulmonary Ultrasound Dataset for Tumor Segmentation and Classification](https://doi.org/10.6084/m9.figshare.32672274) | 858 | Wang, 2026 |
+| [PSFHS](https://doi.org/10.5281/zenodo.10969427) | 497 | Bai, 2024 |
+| [Ultrasound Benchmark Dataset for Automatic Segmentation of Endometriotic Lesions](https://doi.org/10.6084/m9.figshare.31927908) | 465 | Liu et al., 2026, CC0 1.0 |
+| [Fetal Ultrasound Grand Challenge: Cervical Segmentation](https://doi.org/10.5281/zenodo.16893174) | 382 | Bai, 2025 |
+| [GastricUS-Seg](https://doi.org/10.6084/m9.figshare.34033485) | 279 | Zhao et al., 2026 |
+| [Lung Ultrasound Imaging Dataset](https://doi.org/10.17632/h923m366sf.2) | 193 | Katumba et al., 2025 |
+| [FOCUS](https://doi.org/10.5281/zenodo.14597550) | 177 | Wu et al., 2025 |
+| [Common Carotid Artery Ultrasound Images](https://doi.org/10.17632/d4xt63mgjm.1) | 137 | Momot, 2022 |
+| [BiElast-CTS](https://doi.org/10.6084/m9.figshare.32316171) | 75 | Mohebbi, 2026 |
+| [Transverse musculoskeletal ultrasound images](https://doi.org/10.17632/3jykz7wz8d.1) | 63 | Meiburger, 2021 |
+| [CMB-LCA](https://doi.org/10.7937/3CX3-S132), [CMB-MEL](https://doi.org/10.7937/GWSP-WH72), [CMB-CRC](https://doi.org/10.7937/DJG7-GZ87), [CMB-BRCA](https://doi.org/10.7937/dx22-8j71), [CPTAC-PDA](https://doi.org/10.7937/K9/TCIA.2018.SC20FO18), [CPTAC-UCEC](https://doi.org/10.7937/K9/TCIA.2018.3R3JUISW), [CPTAC-AML](https://doi.org/10.7937/TCIA.2019.B6FOE619), [CPTAC-STAD](https://doi.org/10.7937/jw9a-8k71), [VAREPOP-APOLLO](https://doi.org/10.7937/ghkn-md15) | 58 | Cancer Moonshot Biobank; National Cancer Institute Clinical Proteomic Tumor Analysis Consortium (CPTAC); APOLLO Research Network, 2018 to 2026, The Cancer Imaging Archive |
+| [FETAL_PLANES_DB](https://doi.org/10.5281/zenodo.3904280) | 54 | Burgos-Artizzu et al., 2020 |
+| [Fetal Abdominal Structures Segmentation Dataset](https://doi.org/10.17632/4gcpm9dsc3.1) | 54 | Santos, 2023 |
+| [PFUS1](https://doi.org/10.5281/zenodo.10800787) | 42 | David et al., 2024 |
+| [B-mode-and-CEUS-Liver](https://doi.org/10.7937/TCIA.2021.v4z7-tc39) | 31 | Eisenbrey, Lyshchik and Wessner, 2021, The Cancer Imaging Archive |
+| [Maternal fetal planes, five African countries](https://doi.org/10.5281/zenodo.7540448) | 30 | Sendra-Balcells et al., 2023 |
+| [Dataset of B-mode fatty liver ultrasound images](https://doi.org/10.5281/zenodo.1009146) | 30 | Byra et al., 2018 |
+| [LUS-7Seg](https://doi.org/10.17632/cwc37g672d.1) | 25 | Chen and Zhou, 2026 |
+| [HC18](https://doi.org/10.5281/zenodo.1327317) | 20 | van den Heuvel et al., 2018 |
+| [ThrombUS+ Ultrasound Dataset #1](https://doi.org/10.5281/zenodo.17664207) | 20 | Didaskalou, Portokallidis and Kaldoudi, 2025 |
+| [Breast-Lesions-USG](https://doi.org/10.7937/9WKK-Q141) | 15 | Pawłowska et al., 2024, The Cancer Imaging Archive |
+| [Point-of-Care Gastric Ultrasound in Healthy Volunteers](https://doi.org/10.13026/xpj0-mv11) | 12 | Singleton and Wall, 2026, PhysioNet |
+| Wikimedia Commons | 6 | schomynv (2) and Kjetil Lenes (3), public domain; A. A. Hagege, from Germain, Orphanet J Rare Dis 2010 (1), CC BY 2.0 |
+
+### Training procedure of the region detection
+
+The scripts are not in the repository; all of their settings are listed here. Training took 21 minutes on an RTX 5080.
+
+1. **Annotation.** The region is marked in each image by the corners of a curvilinear region, a sector or a rectangle.
+   `ultrasound-deidentification clean` supports this: the approved corners are stored in
+   `PRIVATE_do_not_share/PRIVATE_review_decisions.json`. Uncertain pixels are excluded. AI models marked 523 images. For
+   the other 3,000, they reviewed and corrected the proposals of an earlier network; as a control, 48 incorrect regions
+   were inserted, and all 48 were detected.
+2. **Training examples** of 256 x 256 pixels, generated anew for every step:
+   - 48% are the annotated images, with equal weight for every source and random augmentation: cropping, padding,
+     mirroring, shading at the sides and in the depth, brightness, and overlaid text, scales, bars and black boxes.
+   - 48% are synthetic screenshots: the tissue of one image, resampled to scan lines, is drawn as a curvilinear region,
+     sector or rectangle of random shape on the menus and scales of another image. The true region is known exactly. In
+     10% of them, the tissue is synthetic speckle.
+   - 4% are screenshots without an ultrasound image, for which the correct result is empty.
+   - In both kinds, 35% receive a title bar, rows of text, a column of settings or blackened boxes around the image, 8%
+     a Doppler or M-mode strip below it, and 20% are resized to 0.55 to 1.25 of their width.
+3. **Network.** A U-Net with a ConvNeXt nano encoder. Each of the decoder's levels, with 160, 96 and 64 channels, has
+   two 3 x 3 convolutions with batch normalization and ReLU, and two more with 40 channels follow at the full
+   resolution. The input is the square root of the brightness (0 to 1) minus 0.4, the part of the square that the image
+   covers, and the horizontal and vertical position of each pixel (-1 to 1).
+4. **Optimization.** 18,000 steps with a batch size of 32, AdamW (weight decay 0.01) and a one-cycle learning rate of at
+   most 0.001, and 0.0003 for the encoder, with 10% of the steps as warm-up. The loss is binary cross-entropy, weighted
+   fivefold within 4 pixels of the border, plus Dice loss. Gradients are clipped at a norm of 1. The final weights are
+   the exponential moving average (0.998).
+5. **Export** to ONNX. The weights are stored with 8 bits, which reduces the file from 68 to 18 MB and changes 0.006% of
+   the pixels.
+
+The pretrained weights are essential: with random initial weights, 50.0 instead of 6.5% of the regions were incorrect in
+278 images from unseen sources. The shading at the sides and in the depth also improves the result. This was tested with
+an earlier network and 523 training images: without it, 14.0 instead of 10.8% were incorrect in 171 images from unseen
+sources (difference 3.2 percentage points, 95% CI 0.6 to 6.1).
+
+Some of the data were generated by the National Cancer Institute's Cancer Moonshot Biobank, and some by the National
+Cancer Institute Clinical Proteomic Tumor Analysis Consortium (CPTAC).

@@ -1,0 +1,284 @@
+# Measurements
+
+Each section names the script or test behind its numbers, or states how they were obtained otherwise. System:
+Ryzen 9 9900X (12 cores), RTX 5080, Ubuntu 26.04, Python 3.12, December 2026.
+
+*CI* is the confidence interval.
+
+## Retained region
+
+The *retained region* is the part of the image that remains after de-identification. The program proposes a curvilinear
+region (four corners), a sector (three corners), a rectangle or the full image, and a person reviews it. The region can
+be upside down, and it can consist of two images of the same shape side by side. It is *incorrect* if its border
+deviates at any point by more than 2% of the image width, or 16 pixels of 800.
+
+**Final test: 151 images from 16 sources, used for neither training nor development.** The images were collected and
+marked, and the criteria for the replacement of the previous network defined, before either network was applied to them.
+The test was performed once.
+
+| | Previous network | Present network (95% CI) |
+|---|---:|---:|
+| Incorrect | 23.8% | **15.9%** (11.9 to 19.9) |
+| Too large at any point | 12.6% | 4.6% |
+| Too small at any point | 17.9% | 11.9% |
+| Border deviates by more than 10% | 11.9% | 7.3% |
+| Burned-in text outside the true region included, before text removal | 2.0% | 0% |
+| No region proposed | 0.7% | 0% |
+| Dice / IoU of the region | 0.959 / 0.939 | 0.981 / 0.966 |
+| Corner error, median / mean, percent of the image width | 0.33 / 2.64 | 0.25 / 0.58 |
+| Corners within 2% (428 corners of 132 images) | 88.1% | 96.5% |
+
+- The difference in incorrect regions is -7.9 percentage points (95% CI -12.6 to -3.3).
+- In 13 of the 24 incorrect regions, only a black part without visible tissue is omitted, mostly below the deepest
+  tissue. This distinction was made after the test. Without these 13, 7.3% are incorrect (11 of 151).
+- The result depends on the source: 0% in seven sources, and 9 of 9 images of one source of ovarian images, whose depth
+  scale extends far below the visible tissue.
+- Images of other layouts are not included above. Incorrect with the previous and the present network: 12 and 7 of 14
+  images of other shapes, 7 and 4 of 9 screens with several images, 5 and 2 of 14 inverted images.
+- AI annotators marked the true regions, not clinicians.
+- After the test, the fitting of the shape was corrected for two causes of error that these images revealed: a sector
+  steered to one side, and a single image at the border of the file that was taken for two. The table shows the result
+  before this correction. It changed 2 of 507 test images, both from incorrect to correct, and none of 616 others.
+
+**Complete DICOM files: 1,980 patients of one hospital network.** One file of each patient, 992 cine loops and 988
+single images, drawn at random from the
+[Clinical Ultrasound Image Repository](https://registry.opendata.aws/clinical-ultrasound-image-data/) of the University
+of Iowa. None of its images was used for training. The plan was fixed before the files were downloaded. The tables show
+the present version. An earlier version, applied once, had the same share of incorrect regions; its errors led to the
+changes named below the tables, so the present numbers are not those of an independent test.
+
+| Files with one ultrasound image | All | Single images | Cine loops |
+|---|---:|---:|---:|
+| Files | 1,902 | 975 | 927 |
+| Region proposed | 1,901 | 974 | 927 |
+| Incorrect: border deviates by more than 2% of the image width (95% CI) | **11.1%** (9.7 to 12.5) | 7.0% (5.4 to 8.6) | 15.4% (13.2 to 17.8) |
+| By more than 4% | 3.5% | 3.4% | 3.7% |
+| By more than 10% | 0.8% | 0.6% | 1.1% |
+| Too large at any point / too small at any point | 5.3% / 6.4% | 3.8% / 3.9% | 6.8% / 9.0% |
+| Dice / IoU of the region | 0.991 / 0.983 | 0.989 / 0.981 | 0.993 / 0.986 |
+
+| Whole program | Result |
+|---|---|
+| Files opened | 1,980 of 1,980 |
+| De-identified copies written | 1,977. In three files no region was proposed |
+| Part of the region that was removed as text | 0.6% on average; more than 10% in 10 files |
+| Residual-identifier check of the copies | nothing in the headers; 68 places in the images, all inspected: ECG curves, focus and depth marks, calipers, single characters and speckle |
+| Text left in the copies of the earlier version, searched by AI reviewers | no name, date or number of a patient. 12 of 12 names inserted as a control were found |
+
+- The names had been removed from the images before their publication, so this test cannot show how many are found.
+- 75% of the files are from Philips scanners. AI annotators marked the true regions, two for each file and a third where
+  they disagreed.
+- Incorrect by discipline: abdomen 8.7%, obstetrics and gynecology 5.4%, heart 20.1%.
+- Changes after the earlier version: where the region network is uncertain, a region that omits more than 15% of what
+  the network has marked is replaced. In four files whose image had been omitted entirely, 12 to 30% of it are omitted
+  now. The text network was replaced, and the shape of the text becomes black instead of a box around it.
+
+**Partly dark images.** In 63 marked images from the sources of tests 3 and 4 (listed below) and of the final test, the
+scan lines at one side were darkened, as where the transducer loses contact with the skin:
+
+| Darkened part | Incorrect, previous network | Incorrect, present network |
+|---|---:|---:|
+| None | 17% | 8% |
+| 20% of the scan lines, gradual | 27% | 10% |
+| 35% of the scan lines, gradual | 24% | 10% |
+| 20%, black with a sharp edge | 97% | 86% |
+| 35%, black with a sharp edge | 94% | 73% |
+
+A black part with a sharp edge cannot be distinguished from the background of the screen and requires a manual
+correction.
+
+**Development.** Earlier tests of the previous network, a U-Net with 0.95 million parameters that was trained on 225
+images:
+
+| Test | Images | Incorrect (95% CI) |
+|---|---:|---:|
+| 1. Difficult images, ten sources; each tested with a network that was trained without it | 317 | 16% |
+| 2. 16 further sources | 240 | 20% (15 to 24) |
+| 3. 14 further sources | 164 | 20% (15 to 26) |
+| 4. 12 further sources | 114 | 17% (11 to 22) |
+
+Tests 3 and 4 were used for development afterward. On their 278 images, which none of the networks was trained on, the
+candidates were compared, always with the same fitting of the shape:
+
+| Network | Training images | Incorrect |
+|---|---:|---:|
+| U-Net, 0.95 million parameters (previous) | 225 | 18.7% |
+| The same | 3,523 | 14.4% |
+| ConvNeXt nano encoder, 17.1 million parameters, pretrained on ImageNet, 18,000 steps (**present**) | 3,523 | **6.5%** |
+| The same, 36,000 steps | 3,523 | 6.5% |
+| The same, without pretraining | 3,523 | 50.0% |
+| ResNet-34 encoder, without pretraining | 3,523 | 15.5% |
+
+- The present network was selected on these images, so its 6.5% are optimistic; the final test is not affected.
+- Two earlier candidates with the same encoder and fewer training images did not meet the criteria for a replacement.
+- The simple rules that are used without a network were incorrect in 39% of test 1.
+
+**Two images side by side.** The program also fits the output of the network to the same shape twice, and searches the
+line between two images. In tests 3 and 4 and the final test, none of 491 single images was taken for two, and 7 of 16
+screens with several images were recognized as two. If more than two images are on the screen, a person has to set the
+region. If the second image is black and the line between them is not visible, the distance is estimated and often
+incorrect.
+
+The scripts of these studies and the marked regions are not in the repository; the
+[model card](../src/ultrasound_deidentification/_models/README.md) describes the training. To repeat the measurement on
+other files, review a folder in the app, correct the regions, and run
+
+```bash
+uv run python scripts/measure_area.py FOLDER
+```
+
+**Shape of the sector.** The scan lines of a phased-array transducer originate from one point, so its image has three
+corners; that of a curvilinear transducer has four. The shapes that the program proposed for public files of known
+transducer types:
+
+| Transducer | Files | Three corners | Four corners | Rectangle |
+|---|---:|---:|---:|---:|
+| Phased array, heart | 1,000 cine loops | **1,000** | 0 | 0 |
+| Curvilinear, liver | 733 images | 0 | **732** | 1 |
+| Linear, breast | 256 images | 0 | 31 | 225 |
+
+A linear transducer can steer its beams outward, so four corners can be correct. The training set of the network
+included 25 of these liver images and 15 of these breast images.
+
+## Detection of burned-in text
+
+An identifier is *missed* if more than 10% of its strokes are visible in any frame of the copy, although every proposed
+region was approved unchanged. The detection supports the reviewer and does not replace the review.
+
+**Synthetic screens.** 1,998 files in imitated layouts of 35 scanners, from Aloka to Toshiba, and in 21 file formats,
+two of which are unsupported (24 files, all rejected). They contain synthetic identifiers in the header, around the scan
+and on the tissue, drawn by software. The images are public. The text networks were trained with neither their sources
+nor their 54 fonts; the region network was trained on images from six of the seven sources. Two earlier sets of the same
+kind were used for development. This one was opened once, when the program was finished, to compare the present text
+network with the previous one in the same program. The generator is not in the repository.
+
+| Identifiers | Number | Missed, previous network | Missed, present network (95% CI) |
+|---|---:|---:|---:|
+| Within the scan, typical: at least 10 pixels high, horizontal, clear contrast | 1,700 | 1 | **0 (0.0%, 0.0 to 0.2)** |
+| Within the scan, difficult: at least one of the properties below | 1,549 | 16 | **10 (0.6%, 0.4 to 1.2)** |
+| Around the scan | 3,637 | 0 | **0 (0.0%, 0.0 to 0.1)** |
+| In the header, the metadata or the file name | 1,974 files | 0 | **0 (0.0%, 0.0 to 0.2)** |
+
+| Difficult property (an identifier can have two) | Number | Missed, previous network | Missed, present network |
+|---|---:|---:|---:|
+| Faint: contrast of 12 to 56 of 255 gray levels, median 31 | 245 | 12 | 9 (3.7%) |
+| Upside down | 121 | 0 | 2 (1.7%) |
+| Visible in a few frames of a cine loop | 86 | 1 | 1 (1.2%) |
+| Slanted | 243 | 3 | 1 (0.4%) |
+| Vertical | 270 | 6 | 1 (0.4%) |
+| Very small: 5 to 9 pixels high | 246 | 2 | 0 |
+| Arabic, Cyrillic, Devanagari, Greek, Hebrew, Chinese, Japanese, Korean or Thai script | 133 | 1 | 0 |
+| Moving with the image | 89 | 1 | 0 |
+| On the brightest tissue | 105 | 0 | 0 |
+| At the border of the scan | 135 | 0 | 0 |
+| Visible in one frame of a cine loop | 94 | 0 | 0 |
+
+- Nine of the ten missed identifiers are faint. The tenth has a clear contrast: the slanted name *Al*, two letters, in 4
+  of 30 frames.
+- In 350 files without identifiers, the detection removed 0.1% of the scan on average, and 6.7% at most.
+- The criteria for replacing the network were written down before the set was opened. The present network met those on
+  missed identifiers, but not the one on the image: in the files without identifiers, 0.5437 instead of 0.5413% of the
+  scan became black, together with what the proposed region omits (difference 0.002 percentage points, 95% CI -0.060 to
+  0.065). The maintainer decided to use it nevertheless, because it misses fewer identifiers.
+
+**MIDI-B**, the public benchmark for the de-identification of DICOM files
+([doi:10.7937/cf2p-aw56](https://doi.org/10.7937/cf2p-aw56)). Its files contain synthetic identifiers, and The Cancer
+Imaging Archive (TCIA) published its own de-identified versions of them. Every word that TCIA removed must be missing
+in the copy of this program.
+
+```bash
+uv run python scripts/measure_midi_b.py SYNTHETIC CURATED MIDI-B-UID-Mapping-Test.csv
+```
+
+| Part of MIDI-B | Files | Fields with identifiers | Words retained |
+|---|---:|---:|---:|
+| All ultrasound images, GE LOGIQ E9 and Siemens S2000 | 210 | 4,537 | **0** |
+| All 3D ultrasound volumes, one slice of each with the original header | 59 | 968 | **0** |
+| X-ray images (CR and DX) with their original headers | 158 | 4,143 | **0** |
+
+The program rejects the 3D volumes and the X-ray images. For this test they were converted to single ultrasound images
+with their original headers. 56 of the X-ray images contain burned-in synthetic identifiers, in 60 legible places: all
+were removed. The official answer key was not used: it also requires fields that this program omits on purpose, such as
+shifted dates. Two of the patients in the ultrasound images are from the collection CPTAC-PDA, with which the networks
+were also trained. This does not affect the table, which counts words in the header.
+
+**Breast images.** Synthetic names, dates and numbers were drawn on 256 breast images, 10 to 40 pixels high, in fonts
+that were also used for the training.
+
+```bash
+uv run python scripts/measure_text_search.py FOLDER
+```
+
+| Color of the text | Identifiers | Missed |
+|---|---:|---:|
+| White | 400 | 0 |
+| White, less than 40 of 255 gray levels brighter than the tissue (part of the above) | 27 | 0 |
+| Yellow, green, cyan, orange, blue and magenta, 300 of each (`--colour`) | 1,800 | 0 |
+| Red | 300 | 3 (1.0%, 95% CI 0.3 to 2.9) |
+| No text | 400 images | 0 detections |
+
+Of the three missed red identifiers, two were 10 pixels high and nearly illegible after JPEG compression. Of the third,
+28 pixels high, two of nine letters remained visible.
+
+## Processing time and memory
+
+**De-identification** of a cine loop of 200 frames with 1024 x 768 pixels, on the CPU only: 13 ms per frame to read the
+file and to detect the region and the text, and 7 ms to write and check the de-identified file.
+
+**The app on a low-performance computer.** App and browser were limited to a third of one core and 2 GB of memory, which
+by its PassMark single-core score corresponds to a laptop with an Intel Celeron N4020. This is an emulation; no such
+device was tested. A script, not in the repository, operated the pages in Chromium with 5 cine loops of 100 frames and
+15 images of 1024 x 768 pixels, and approved six files every 6 seconds. One run each:
+
+| Step | Computer above | Low-performance computer |
+|---|---:|---:|
+| Open the folder, until the first six files are displayed | 1.6 s | 9.8 s |
+| From Enter until the next six files are displayed, longest | 0.1 s | 2.4 s |
+| After the last approval, until the files can be saved | 0.0 s | 64 s |
+| Save 20 de-identified copies | 2.3 s | 17 s |
+
+The 64 seconds are the text detection, which accounts for most of the computation and continues during the review.
+
+**Memory for thousands of files.** 10,000 different images, made of 3,000 public ultrasound images at four sizes, were
+opened, searched, approved, written and checked in one run on the computer above. A script, not in the repository, did
+this without the browser:
+
+| Step | Highest memory of the program during this step |
+|---|---:|
+| Open and search, files 1 to 1,000 | 1.2 GB |
+| Open and search, files 4,001 to 5,000 | 1.3 GB |
+| Open and search, files 9,001 to 10,000 | 1.5 GB |
+| Write 10,000 copies | 0.8 GB |
+| Check 10,000 copies | 1.3 GB |
+
+A preview of each file stays in memory, 33 KB on average, or 0.3 GB for 10,000 files. Cine loops need more: 24 loops of
+100 frames with 1024 x 768 pixels took up to 1.9 GB, because several are open at the same time. One long recording takes
+about twice the size of its frames in addition to the networks. It is refused if its frames alone would fill more than a
+third of the memory of the computer. In a separate run with 10,000 files, the browser took up to 0.9 GB with all of them
+in one view.
+
+## Not yet measured
+
+- Detection of handwriting.
+- Region detection on handheld devices, and on images marked by a clinician.
+
+## Data
+
+All datasets are public. The [model card](../src/ultrasound_deidentification/_models/README.md) lists the training
+images of the two networks.
+
+| Used as | Source | License |
+|---|---|---|
+| Breast lesion, linear transducer | Pawłowska et al. (2024), Breast-Lesions-USG, [doi:10.7937/9WKK-Q141](https://doi.org/10.7937/9WKK-Q141) | CC BY 4.0 |
+| Liver and gallbladder, curvilinear transducer | LUS-7Seg, patients 2093 to 2255, [doi:10.17632/cwc37g672d.1](https://doi.org/10.17632/cwc37g672d.1) | CC BY 4.0 |
+| Echocardiography, phased-array transducer | Leclerc et al. (2019), [CAMUS](https://www.creatis.insa-lyon.fr/Challenge/camus/), [doi:10.1109/TMI.2019.2900516](https://doi.org/10.1109/TMI.2019.2900516) | CC BY-NC-SA 4.0, non-commercial use only |
+| Complete DICOM files | [Clinical Ultrasound Image Repository](https://registry.opendata.aws/clinical-ultrasound-image-data/), University of Iowa, managed by the MONAI Development Team | CC BY-NC 4.0, non-commercial use only |
+| De-identification benchmark | [MIDI-B](https://doi.org/10.7937/cf2p-aw56), The Cancer Imaging Archive | CC BY 4.0 |
+| Tissue of the synthetic screens: liver mass | Xu et al. (2022), [doi:10.5281/zenodo.7272660](https://doi.org/10.5281/zenodo.7272660) | CC BY 4.0 |
+| Leg veins | Didaskalou et al. (2025), ThrombUS+, [doi:10.5281/zenodo.17664207](https://doi.org/10.5281/zenodo.17664207) | CC BY 4.0 |
+| Stomach | Singleton and Wall (2026), PhysioNet, [doi:10.13026/xpj0-mv11](https://doi.org/10.13026/xpj0-mv11) | CC BY 4.0 |
+| Fetal abdomen | Santos (2023), [doi:10.17632/4gcpm9dsc3.1](https://doi.org/10.17632/4gcpm9dsc3.1) | CC BY 4.0 |
+| Muscle | Meiburger (2021), [doi:10.17632/3jykz7wz8d.1](https://doi.org/10.17632/3jykz7wz8d.1) | CC BY 4.0 |
+| Cervix | Bai (2025), FUGC, [doi:10.5281/zenodo.16893174](https://doi.org/10.5281/zenodo.16893174) | CC BY 4.0 |
+| Fatty liver | Byra et al. (2018), [doi:10.5281/zenodo.1009146](https://doi.org/10.5281/zenodo.1009146) | CC BY 4.0 |
+| Simulated echocardiography | generated by `tests/synthetic.py` | Apache 2.0 |

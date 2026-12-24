@@ -1,0 +1,272 @@
+"""Opens the original files of a folder, and reports what cannot be opened without revealing a name."""
+
+from __future__ import annotations
+
+import contextlib
+import logging
+import math
+import os
+import threading
+import warnings
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+import cv2
+import numpy as np
+from PIL import Image
+
+from ultrasound_deidentification.config import CORES, MEMORY
+from ultrasound_deidentification.files import (
+    DEFAULT_FPS,
+    DICOM_TYPES,
+    IMAGE_TYPES,
+    VIDEO_TYPES,
+    DataError,
+    UnreadableDicom,
+    as_shown,
+    compression_problem,
+    file_type,
+    read_dicom,
+    read_pixels,
+)
+from ultrasound_deidentification.who_is_who import digest_of
+
+if TYPE_CHECKING:
+    from pydicom.dataset import Dataset
+
+# Files that are opened at once. A computer with few cores has little memory, too
+WORKERS = min(4, max(2, int(CORES) // 2))
+BIG_PICTURE = 100_000_000  # bytes when it is open; of these, only one at a time
+# Bytes of the longest recording that is opened at all. While it is read, searched and written, it takes twice as much.
+# Without this limit, the system would end the program in the middle of the work
+LONGEST = MEMORY / 3
+CHANGING = "it changed while being read. If it is still being copied, wait, and then load the folder again"
+
+
+class FileProblem(DataError):
+    """One file cannot be used. Its message is safe to show, unlike those of other libraries, which quote the file."""
+
+
+@dataclass(frozen=True)
+class Finding:
+    """Something about one file. `path` is the real file; it is left out of every printed form."""
+
+    file: str
+    what: str
+    where: str = ""
+    path: Path = field(default=Path(), repr=False)
+
+    def __str__(self) -> str:
+        return f"{self.file}: {self.what}" + (f" ({self.where})" if self.where else "")
+
+
+@dataclass
+class Picture:
+    """An opened file."""
+
+    frames: np.ndarray  # uint8, (T, H, W) grey or (T, H, W, 3) RGB
+    fps: float = DEFAULT_FPS
+    fps_known: bool = True
+    header: Dataset | None = None  # of a DICOM file, without the pixels
+    warning: str = ""  # that these are not all frames
+
+
+class _Quiet:
+    """For `with quiet`: pydicom quotes odd header values in its warnings, and a notebook or a terminal would keep them.
+
+    Python has one setting for all threads. So the first one that needs silence begins it, and the last one ends it.
+    """
+
+    def __init__(self):
+        self._users, self._lock, self._log = 0, threading.Lock(), logging.getLogger("pydicom")
+
+    def __enter__(self) -> None:
+        with self._lock:
+            if not self._users:
+                self._level, self._warnings = self._log.level, warnings.catch_warnings()
+                self._warnings.__enter__()
+                warnings.simplefilter("ignore")
+                self._log.setLevel(logging.CRITICAL + 1)
+            self._users += 1
+
+    def __exit__(self, *_: object) -> None:
+        with self._lock:
+            self._users -= 1
+            if not self._users:
+                self._log.setLevel(self._level)
+                self._warnings.__exit__(None, None, None)
+
+
+quiet = _Quiet()
+
+
+@dataclass(frozen=True)
+class Listing:
+    """All there is in a folder and in the folders inside it, in a fixed order, hidden ones included."""
+
+    files: list[Path]
+    folders: list[Path]
+    closed: list[Path]  # folders that this user may not open
+    others: list[Path]  # links to a file that is not there, and what is no ordinary file
+
+
+def no_folder(path: Path) -> DataError:
+    """What to say about a typed path that is no folder."""
+    return DataError(
+        "This is a file. Choose the folder that contains it."
+        if path.is_file()
+        else "The folder does not exist. Check the path, and that the drive is connected."
+    )
+
+
+def look_into(folder: Path) -> Listing:
+    """List a folder. Linked folders are named, but not opened."""
+    if not folder.is_dir():
+        raise no_folder(folder)
+    files, folders, closed, others = [], [], [], []
+    for place, inside, names in os.walk(folder, onerror=lambda error: closed.append(Path(error.filename))):
+        if not os.access(place, os.X_OK):  # its list can be read, but nothing that is in it
+            closed.append(Path(place))
+            inside.clear()
+            continue
+        folders += [Path(place, name) for name in inside]
+        for path in (Path(place, name) for name in names):
+            (files if os.path.isfile(path) else others).append(path)
+    if folder in closed:
+        raise DataError("Access to this folder is denied.")
+    return Listing(sorted(files), sorted(folders), sorted(closed), sorted(others))
+
+
+def list_files(folder: Path) -> list[Path]:
+    """All files of a folder in a fixed order, hidden ones included."""
+    return look_into(folder).files
+
+
+def is_hidden(path: Path) -> bool:
+    """For a path inside the folder: hidden, or written by macOS into a zip file."""
+    return any(part.startswith(".") or part == "__MACOSX" for part in path.parts)
+
+
+def kind_of(path: Path) -> str:
+    """DICOM, photo, video, or "" for anything else."""
+    kind = file_type(path)
+    if kind in DICOM_TYPES:
+        return "DICOM"
+    if kind in VIDEO_TYPES:
+        return "video"
+    if kind in IMAGE_TYPES and not kind.startswith(".nii"):
+        return "photo"
+    with path.open("rb") as file:  # scanners often write DICOM files without an extension
+        return "DICOM" if file.read(132)[128:] == b"DICM" else ""
+
+
+_big_picture = threading.Lock()
+
+
+def alone_if_big(size: float) -> contextlib.AbstractContextManager:
+    """Of the pictures with more than BIG_PICTURE bytes, only one is open at a time, or a few would fill the memory."""
+    return _big_picture if size > BIG_PICTURE else contextlib.nullcontext()
+
+
+@contextlib.contextmanager
+def opened(path: Path, kind: str, waits: bool = True) -> Iterator[Picture]:
+    """The frames of a file. Of the big ones, only one is open at a time.
+
+    `waits`: False for a file that a person wants to see now. It is opened next to the one that is searched.
+    """
+    header = header_of(path) if kind == "DICOM" else None
+    if (size := size_when_open(path, kind)) > LONGEST:
+        raise FileProblem(
+            f"it is too long for the memory of this computer: its images take {size / 1e9:.1f} GB when open, and the "
+            f"limit here is {LONGEST / 1e9:.1f} GB. Export it as several shorter recordings"
+        )
+    with alone_if_big(size if waits else 0):
+        if kind == "DICOM":
+            pixels = read_dicom(path, colour=True)
+        else:
+            if kind == "photo" and file_type(path) in (".tif", ".tiff", ".png"):
+                with Image.open(path) as file:
+                    if getattr(file, "n_frames", 1) > 1:
+                        raise FileProblem("it contains several images. Save each image as a separate file")
+            pixels = read_pixels(path, colour=True)
+        known = pixels.fps_known or len(pixels.frames) == 1
+        picture = Picture(as_shown(pixels), pixels.fps, known, header, pixels.warning)
+        del pixels
+        try:
+            yield picture
+        finally:
+            picture.frames = None  # frees the memory before the next big one is opened, if the caller keeps no frames
+
+
+@contextlib.contextmanager
+def unchanged(path: Path, kind: str, digest: str, waits: bool = True) -> Iterator[Picture]:
+    """The same for a file that has to be as it was at the review: `digest` is its SHA-256."""
+    before = stamp(path)
+    if digest_of(path) != digest:
+        raise FileProblem("it was changed after loading. Load the folder again and review the file")
+    with opened(path, kind, waits) as picture:
+        if stamp(path) != before:
+            raise FileProblem(CHANGING)
+        yield picture
+
+
+def header_of(path: Path) -> Dataset:
+    import pydicom
+
+    try:
+        header = pydicom.dcmread(path, stop_before_pixels=True)
+    except pydicom.errors.InvalidDicomError:
+        with path.open("rb") as file:
+            starts_with_a_field = file.read(4)[:2] in (b"\x02\x00", b"\x08\x00")  # group 0002 or 0008
+        raise FileProblem(
+            "it is DICOM data without the file header that the standard requires (PS3.10). Export it again as a "
+            "DICOM file, or convert it, for example with dcmconv of DCMTK"
+            if starts_with_a_field
+            else "it has the name of a DICOM file but no DICOM header"
+        ) from None
+    if "Rows" not in header:
+        raise FileProblem("it contains no image (possibly a report or a measurement file)")
+    if problem := compression_problem(header.file_meta.TransferSyntaxUID):
+        raise FileProblem(problem)
+    return header
+
+
+def size_when_open(path: Path, kind: str) -> float:
+    """How many bytes the pictures of a DICOM file or a video take, roughly. 0 for anything else."""
+    if kind == "DICOM":
+        header = header_of(path)
+        depth = 1 if header.BitsAllocated <= 8 else 4
+        # int: of a damaged file, a field can hold a list, and that times the other numbers would fill the memory
+        sizes = (header.Rows, header.Columns, header.SamplesPerPixel, header.get("NumberOfFrames") or 1)
+        return math.prod(map(int, sizes)) * depth
+    if kind != "video":
+        return 0
+    video = cv2.VideoCapture(str(path), cv2.CAP_FFMPEG)
+    size = np.prod(
+        [video.get(prop) for prop in (cv2.CAP_PROP_FRAME_WIDTH, cv2.CAP_PROP_FRAME_HEIGHT, cv2.CAP_PROP_FRAME_COUNT)]
+    )
+    video.release()
+    return 3 * size
+
+
+def reason(error: Exception) -> str:
+    """Why a file cannot be used, without anything that could name a patient."""
+    if isinstance(error, UnreadableDicom):
+        return error.reason
+    if isinstance(error, FileProblem):
+        return str(error)
+    if isinstance(error, PermissionError):
+        return "access denied"
+    if isinstance(error, FileNotFoundError):
+        return "it no longer exists"
+    if isinstance(error, MemoryError):
+        return "this computer has too little free memory for it. Close other programs, and load the folder again"
+    return "it could not be opened. The file may be damaged"
+
+
+def stamp(path: Path) -> tuple[int, ...]:
+    """Another one if anything was written to the file, or if another file took its place."""
+    facts = path.stat()
+    return facts.st_ino, facts.st_size, facts.st_mtime_ns, facts.st_ctime_ns

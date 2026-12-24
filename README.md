@@ -1,0 +1,102 @@
+# Ultrasound de-identification
+
+[![License: Apache 2.0](https://img.shields.io/badge/license-Apache_2.0-blue.svg)](LICENSE)
+[![Python 3.10 to 3.14](https://img.shields.io/badge/Python-3.10_to_3.14-blue.svg)](pyproject.toml)
+
+**De-identification of B-mode ultrasound images and cine loops.** A local web application that requires no programming,
+and a Python package. The program proposes what to retain of each file, a person approves every file, and only then is
+a copy written.
+
+> For research use only. Not a medical device, and not intended for diagnosis.
+
+| Location of identifiers | Performed by the program | Decided by a person |
+|---|---|---|
+| Burned-in text | Detects the scan region and the text in it; sets everything outside the region and every detected text to black | Approval of every file; correction of the region; a click retains a text |
+| DICOM header | Writes a new header from an allowlist, with random identifiers | Three options: scanner name, shifted dates, age and sex |
+| File names, hidden parts of a file | New names; the copy is created from the pixels alone | |
+| After writing | Searches the copies for residual identifiers | Review of the result before sharing |
+
+## Quick start
+
+Requires [uv](https://docs.astral.sh/uv/getting-started/installation/), on Linux, Windows, or macOS (13 and later on
+Apple silicon, 14 and later on Intel). No GPU is required.
+
+```bash
+uv tool install https://github.com/shuheimisawa/ultrasound-deidentification/archive/main.zip    # once
+ultrasound-deidentification                      # opens in the browser
+```
+
+Two commands start with a folder:
+
+```bash
+ultrasound-deidentification clean my_scans       # review and approval in the browser; writes clean_files
+ultrasound-deidentification check clean_files    # searches any folder for residual identifiers, and changes nothing
+```
+
+## Output
+
+The copies are written to `clean_files` next to the folder with the originals, or to a folder of your choice. Original
+files are never modified.
+
+| Written | Content |
+|---|---|
+| A copy of each approved file | DICOM remains DICOM; single images become PNG; videos become AVI. All at the original resolution, with names such as `patient482913_1f0c9a7e.dcm` |
+| `patients.csv` | Which copies belong to the same patient, by random patient names |
+| `fans.csv` | For each copy with a sector or curvilinear region: apex, angles and radii in pixels |
+| `fields_report.csv` | What the new files contain, field by field |
+| `PRIVATE_do_not_share/`, inside the folder with the originals | The table that links copies to originals, and the decisions of the review. It keeps the new names the same in a later run. Never share it |
+
+**Further use.** The copies are ordinary DICOM, PNG and AVI files, to be opened with annotation and training software of
+your choice. The DICOM files conform to the standard as checked by
+[dicom-validator](https://github.com/pydicom/dicom-validator) (`tests/test_dicom_standard.py`) and by `dciodvfy`
+([De-identification](docs/safety.md#verification)). No specific annotation software was tested with them.
+
+## Use from Python
+
+```python
+from ultrasound_deidentification.deidentify import load_files
+
+session = load_files("my_scans")  # detects the region and the text of each file
+for i, item in enumerate(session.items):
+    ...  # a person has to see each file with its retained region, as `clean my_scans` shows them
+    session.approve(i)
+summary = session.export()  # writes the approved files to clean_files
+print(summary, summary.fields)
+```
+
+## Performance
+
+| Component | Test | Result |
+|---|---|---|
+| New DICOM header | A synthetic identifier in each of about 3,700 attributes, in sequences, and in private attributes | none was transferred |
+| Text detection | Synthetic identifiers on the tissue, imitated layouts of 35 scanners: 1,700 typical ones; 1,549 difficult ones, such as faint or slanted text | **none missed; 0.6% missed** |
+| Public benchmark | Ultrasound files of [MIDI-B](https://doi.org/10.7937/cf2p-aw56), 4,537 header fields with synthetic identifiers | none was retained |
+| Scan region | 151 images from 16 sources that were used for neither training nor development; border at any point more than 2% of the image width off | **outline incorrect in 16%, or 7% without those that only omit black background**; Dice 0.98 |
+| Speed | Cine loop of 1024 × 768 pixels, on the CPU | 13 ms per frame to read and detect, 7 ms to write and check |
+
+[Measurements](docs/measurements.md) describes the methods and how to repeat them.
+
+## Limitations
+
+- **No algorithm detects all burned-in text.** For this reason, a person approves every file before a copy is written.
+  [De-identification](docs/safety.md) lists what is retained, and what can be missed.
+- Whether data count as anonymous is determined by local regulations and the institution, not by software.
+- 2D images and cine loops only, no 3D volumes.
+- Region detection covers a sector, a curvilinear region and a rectangle, also upside down or twice side by side. Other
+  shapes are set manually.
+
+## Contributing
+
+[CONTRIBUTING.md](CONTRIBUTING.md) describes the setup and the tests, and
+[How it works](docs/how_it_works.md) the code. Report an identifier that remains in a de-identified file as described in
+[SECURITY.md](SECURITY.md), and never attach patient data.
+
+## License and acknowledgments
+
+[Apache License 2.0](LICENSE). `src/ultrasound_deidentification/_slicer/` is adapted from
+[SlicerUltrasound](https://github.com/SlicerUltrasound/SlicerUltrasound)
+([MIT](src/ultrasound_deidentification/_slicer/LICENSE)), with a stricter DICOM header. The networks for text and region
+detection were trained for this project; [their model card](src/ultrasound_deidentification/_models/README.md) lists the
+public training images and their authors.
+
+For citation, see [CITATION.cff](CITATION.cff).

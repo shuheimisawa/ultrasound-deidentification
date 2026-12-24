@@ -1,0 +1,45 @@
+# Contributing
+
+Reports, questions and changes are welcome. **Never attach patient files**, not even de-identified ones.
+
+## Setup
+
+```bash
+uv sync
+uv run pytest                 # all tests without further requirements
+uv run ruff check .           # style
+uv run ruff format .
+npx prettier --write "src/ultrasound_deidentification/app/static/*.js"   # only after a change to these files; requires Node.js
+```
+
+Some tests require a browser or dicom-validator. They are skipped if these are missing:
+
+```bash
+uv run --group full playwright install chromium firefox
+uv run --group full pytest
+TEST_BROWSER=firefox uv run --group full pytest tests/test_*_in_browser.py
+```
+
+## Code structure
+
+[docs/how_it_works.md](docs/how_it_works.md) follows one file through the program: the functions, the two networks, the
+work in the background, the rules that the code enforces with their tests, and the list of modules.
+
+**Dependencies point one way.** No module imports itself through others, and `config.py` imports no other module. The
+program needs numpy, OpenCV, Pillow, pydicom, python-gdcm and nibabel, and nothing else. `tests/test_structure.py`
+checks all three.
+
+**Module paths are part of the interface.** The README and the command line name modules by their path. The names in
+use are listed in `tests/test_structure.py`. Names with a leading underscore, and the modules `_slicer` and `_models`,
+can change at any time.
+
+## Principles
+
+- **Nothing is copied by default.** A new field in a de-identified DICOM file requires a reason, a check of its content
+  and a test: see [the five places](docs/how_it_works.md#three-frequent-questions).
+- **A rule about what may be written has one place.** Add it to the
+  [table of rules](docs/how_it_works.md#rules-that-the-code-enforces), with the test that fails without it.
+- **Messages contain no identifiers**: no header value, no original file name.
+- **Claims require measurements.** [docs/measurements.md](docs/measurements.md) names the script or test behind each
+  number. If a change affects a number, update it there.
+- **Texts use the terms of the literature**, are concise and impersonal, and define a term where it first appears.

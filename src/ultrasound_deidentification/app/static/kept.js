@@ -1,0 +1,52 @@
+// How the part of a picture that is kept is drawn, for one large picture and for several small ones. What is removed is
+// shown as it is: people want to see where the picture is cut off, and that nothing is missing.
+
+const YELLOW = getComputedStyle(document.documentElement).getPropertyValue("--keep").trim();
+
+/**
+ * Draws the border `area` of the kept part and the text in it. `scale`: screen pixels for one of the picture.
+ * `pointedAt`: the text under the mouse, which a click would keep.
+ */
+export function drawKept(context, scale, { shape, text }, area, pointedAt = undefined) {
+  if (shape)
+    for (const [width, colour] of [
+      [3.5, "rgb(0 0 0 / 55%)"],
+      [1.8, YELLOW],
+    ]) {
+      context.lineWidth = width / scale;
+      context.strokeStyle = colour;
+      context.stroke(area);
+    }
+  // The border leads around text that is removed. Text that stays has brackets, in all frames of a video, as it stays in
+  // all of them. There is no line above or below, which would cover letters of the next line.
+  context.strokeStyle = "#ff5a48";
+  for (const {
+    box: [left, top, right, bottom],
+    stays,
+  } of text.filter(place => place === pointedAt || (place.inside && place.stays)))
+    for (const [x, inward] of [
+      [left - 4 / scale, 5 / scale],
+      [right + 4 / scale, -5 / scale],
+    ]) {
+      context.lineWidth = (stays ? 2.8 : 1.4) / scale;
+      context.beginPath();
+      context.moveTo(x + inward, top);
+      for (const [across, down] of [
+        [x, top],
+        [x, bottom],
+        [x + inward, bottom],
+      ])
+        context.lineTo(across, down);
+      context.stroke();
+    }
+}
+
+/** Closed lines, each a list of points [x, y], as something a canvas can stroke. */
+export function asPath(lines) {
+  const path = new Path2D();
+  for (const line of lines) {
+    line.forEach(([x, y], i) => (i ? path.lineTo(x, y) : path.moveTo(x, y)));
+    path.closePath();
+  }
+  return path;
+}

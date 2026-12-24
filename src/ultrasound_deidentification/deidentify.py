@@ -1,0 +1,535 @@
+"""De-identification of ultrasound files: proposes what to retain, a person approves it, and copies are written.
+
+    session = load_files("my_scans")
+    session.approve(0)               # after a person has seen file 0 with its retained region; `skip` leaves it out
+    summary = session.export()       # the approved files are written to clean_files, next to my_scans
+    print(summary, summary.fields)   # what was done, and what the new files contain
+
+The app (`ultrasound-deidentification clean my_scans`) shows every file for this decision.
+
+Automatic detection misses identifiers. The safety of the result depends on the person who reviews each file, and no
+result of this module guarantees that a file cannot be traced to a patient.
+
+Messages never contain identifiers. File names are masked, and folders are described instead of named, because
+notebooks save their output.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import re
+import tempfile
+import threading
+import unicodedata
+import weakref
+from collections.abc import Callable, Iterable
+from concurrent.futures import Future, ThreadPoolExecutor
+from functools import partial
+from pathlib import Path
+
+import numpy as np
+
+from ultrasound_deidentification import find_area, search, text_search
+from ultrasound_deidentification._slicer.annotation_file import read_area
+from ultrasound_deidentification._slicer.dicom_header import is_rendered, place_of, scanner_names
+from ultrasound_deidentification._slicer.image_area import Corners, area_pixels
+from ultrasound_deidentification.clean_copies import NO_RATE, Summary
+from ultrasound_deidentification.config import MEMORY
+from ultrasound_deidentification.files import DataError, header_words, runs_unevenly
+from ultrasound_deidentification.item import (
+    APPROVED,
+    BRIGHTEST,
+    FAN,
+    FANS,
+    POINTED,
+    RECTANGLE,
+    SEARCHING,
+    SKIPPED,
+    TO_REVIEW,
+    WHOLE,
+    Item,
+    at_a_glance,
+    overview,
+)
+from ultrasound_deidentification.names import (
+    STRUCTURES_FILE,
+    counts_patients,
+    is_outline,
+    label,
+    new_ending,
+    shown_name,
+)
+from ultrasound_deidentification.originals import (
+    BIG_PICTURE,
+    CHANGING,
+    WORKERS,
+    FileProblem,
+    Finding,
+    Listing,
+    Picture,
+    header_of,
+    is_hidden,
+    kind_of,
+    look_into,
+    opened,
+    quiet,
+    reason,
+    size_when_open,
+    stamp,
+)
+from ultrasound_deidentification.search import Found, packed
+from ultrasound_deidentification.session import Session
+from ultrasound_deidentification.tables import listed_as
+from ultrasound_deidentification.text_search import DARK, Box, Due, Stopped, is_dark, networks, places, text_in_frames
+from ultrasound_deidentification.who_is_who import (
+    PATIENTS_FILE,
+    PRIVATE_FOLDER,
+    counted,
+    digest_of,
+    is_known,
+    named_patient,
+    new_patient,
+    patient_notes,
+    patient_table,
+    table_notes,
+)
+
+# Scripts and notebooks find here all they need for the de-identification
+__all__ = [
+    "APPROVED",
+    "FAN",
+    "POINTED",
+    "RECTANGLE",
+    "SKIPPED",
+    "TO_REVIEW",
+    "WHOLE",
+    "Session",
+    "Summary",
+    "check_folder",
+    "load_files",
+    "load_in_background",
+]
+
+AHEAD = 11  # files that are open before they are needed: with six on the screen, also the next six
+# Files that are open at the same time, and the bytes for their pictures, not counting the largest file. Most only wait
+# for the search for text. If no place is left, the next pictures wait for that search as well, and so does the person:
+# with an eighth of 2 GB in place of a quarter, once for 23 s
+FILES = 32
+ROOM = min(3 * WORKERS * BIG_PICTURE, MEMORY // 4)
+A_PHOTO = 30_000_000  # bytes: a picture of 10 million pixels in colour, for files that do not say their size
+
+# DICOM kinds of pictures that can be ultrasound: also from inside vessels or the eye, old names, and photos of a screen
+ULTRASOUND = {"US", "IVUS", "BMUS", "BDUS", "EC", "CD", "DD", "OT", "SC", ""}
+
+# Folders that a cloud copies
+SYNCHRONISED = re.compile(
+    r"onedrive|dropbox|google ?drive|my drive|icloud|mobile documents|nextcloud|owncloud", re.IGNORECASE
+)
+
+UNEVEN_RATE = (
+    "The frame interval of this cine loop varies. The new file has a constant frame rate: do not measure times in it."
+)
+SCREENSHOT = (
+    "The header describes a photograph or screenshot, not a scan. Such images often show names in unusual positions."
+)
+RENDERED = "The header describes a 3D rendering. Skip the file if a face is visible: a face can identify the patient."
+ALMOST_BLACK = (
+    "This image is almost black, so burned-in identifiers cannot be ruled out visually. Skip it, or export it from the "
+    "scanner with higher brightness."
+)
+DARK_TEXT = "Text with almost no contrast to its background was detected. It is redacted in the new file."
+CLOSED = "access denied, so its contents are missing here"
+NO_TEXT_NETWORK = (
+    "The network for text detection is missing or damaged, so no file can be approved. Install the program again."
+)
+NO_REGION_NETWORK = (
+    "The network for region detection is missing or damaged. The regions were proposed by simpler rules, which are "
+    "incorrect more often. Install the program again."
+)
+
+
+def load_files(
+    folder: str | Path, keep_folders: Iterable[str] = (), progress: Callable[[int, int], None] | None = None
+) -> Session:
+    """Open every DICOM file, photo and video in a folder and propose what to keep of each.
+
+    Files that cannot be used are in `session.problems`, and so are folders that cannot be opened. The private table
+    is passed over, and so are hidden files: a note says how many of them are scans.
+    `keep_folders`: names of class folders, such as healthy and disease, to have again in the export. Other folder names
+    are dropped, because they are often patient names. A `patients.csv` (columns file and patient) in the folder says
+    who is who where the files do not. `progress(done, total)` is called after each file.
+    """
+    opening = _Opening(folder, keep_folders)
+    opening.run(progress or (lambda done, total: None))
+    return opening.session
+
+
+def load_in_background(folder: str | Path, keep_folders: Iterable[str] = ()) -> Session:
+    """The same, but the session is there at once, and its first files can be reviewed while the others arrive.
+
+    A file arrives as soon as the area of its scan is known. The search for text takes much longer and goes on while the
+    person looks at the files, and `Item.search` says whether it is over. Files can already be approved: what is found
+    later becomes black. `Session.stop` ends it early.
+
+    The next AHEAD files are opened first, so that the next pictures are there without a wait. Then the files on the
+    screen are searched and those that follow, and at last those that were passed already.
+    """
+    opening = _Opening(folder, keep_folders)
+    session = opening.session
+
+    def run() -> None:
+        try:
+            opening.run(None)
+        except Exception as error:  # noqa: BLE001 - otherwise it is not reported, and the app waits forever
+            session.complete([Finding("the remaining files", reason(error), path=session.folder)], [])
+
+    threading.Thread(target=run, name="ultrasound_deidentification opens files", daemon=True).start()
+    return session
+
+
+class _Room:
+    """The memory for the files that are open at the same time. First come, first served."""
+
+    def __init__(self):
+        self._sizes, self._changed = [], threading.Condition()
+
+    def enter(self, size: float) -> None:
+        """Wait until there is room for one more. The largest one does not count, or it could never be opened."""
+        with self._changed:
+            self._changed.wait_for(lambda: sum(both := [*self._sizes, size]) - max(both) <= ROOM)
+            self._sizes.append(size)
+
+    def leave(self, size: float) -> None:
+        with self._changed:
+            self._sizes.remove(size)
+            self._changed.notify_all()
+
+
+def _memory(path: Path) -> float:
+    """How many bytes the pictures of a file take, roughly."""
+    try:
+        return size_when_open(path, kind_of(path)) or A_PHOTO
+    except Exception:  # noqa: BLE001 - opening it reports what is wrong with it
+        return A_PHOTO
+
+
+class _Opening:
+    """Opens the files of one folder for a session: which files, in which order, and within which limits."""
+
+    def __init__(self, folder: str | Path, keep_folders: Iterable[str]):
+        self.root = Path(folder).resolve()
+        self.classes = {_folded(name): name for name in keep_folders}
+        self.listing = look_into(self.root)
+        # Segmentation masks are no scans: they are counted for a note, and not opened
+        self.outlines = {path for path in self.listing.files if self._belongs(path) and is_outline(self._inside(path))}
+        known = {PATIENTS_FILE} | ({STRUCTURES_FILE} if self.outlines else set())
+        scans = (
+            path
+            for path in sorted(self.listing.files + self.listing.others)
+            if self._belongs(path) and path not in self.outlines
+        )
+        # Every file keeps its number in the sorted folder, also in messages about files that cannot be used
+        self.numbered = [
+            (number, path) for number, path in enumerate(scans, 1) if self._inside(path).as_posix().lower() not in known
+        ]
+        self.table = patient_table(self.root)
+        self.short = counts_patients(self._inside(path).as_posix() for _, path in self.numbered)
+        self.found_before = search.found_before(self.root / PRIVATE_FOLDER)
+        self.session = Session(self.root, len(self.numbered), self.found_before)
+        self.room = _Room()
+
+    def _inside(self, path: Path) -> Path:
+        return path.relative_to(self.root)
+
+    def _belongs(self, path: Path) -> bool:
+        return not is_hidden(self._inside(path)) and PRIVATE_FOLDER not in self._inside(path).parts
+
+    def run(self, progress: Callable[[int, int], None] | None) -> None:
+        """Fill the session, and return when all files are searched. With `progress`, it goes file by file: the next
+        one arrives only when the search for text in this one is over."""
+        session = self.session
+        names, taken, coming = {}, set(), [(Future(), threading.Event()) for _ in self.numbered]
+        with quiet, networks, ThreadPoolExecutor(FILES) as pool:
+            pool.submit(self._let_in, pool, coming)
+            # In the order of the folder, whichever file is ready first: the new names follow this order
+            for n, (arrives, is_over) in enumerate(coming, 1):
+                result = arrives.result()
+                if session.stopped:
+                    return
+                if isinstance(result, Item):
+                    if result._patient not in names:
+                        names[result._patient] = new_patient(taken, is_known(result._patient))
+                    result.name = f"{names[result._patient]}_{new_ending()}"
+                session.arrived(result)
+                if progress:
+                    is_over.wait()
+                    progress(n, len(self.numbered))
+        if session.stopped:
+            return
+        session.complete(
+            [
+                Finding(f"folder {shown_name(path)}", CLOSED, path=path)
+                for path in self.listing.closed
+                if self._belongs(path)
+            ],
+            [
+                *_notes_on_networks(),
+                *_folder_notes(self.root, self.listing, self.classes),
+                *_note_on_outlines(len(self.outlines)),
+                *table_notes(self.table, (self._inside(path) for _, path in self.numbered)),
+                *patient_notes([(item._patient, item._person, item._issuer) for item in session.items]),
+            ],
+        )
+
+    def _let_in(self, pool: ThreadPoolExecutor, coming: list[tuple[Future, threading.Event]]) -> None:
+        # A thread of its own, because it waits for memory while `run` waits for files
+        for (number, path), each in zip(self.numbered, coming):
+            self.room.enter(size := _memory(path))
+            pool.submit(self._open_one, number, path, size, *each)
+
+    def _open_one(self, number: int, path: Path, size: float, arrives: Future, is_over: threading.Event) -> None:
+        """Open one file. `arrives` gets the file as soon as a person can look at it, or what is wrong with it.
+        `is_over` is set when its text is searched as well."""
+        session = self.session
+        try:
+            if session.stopped:
+                raise Stopped
+            if path in self.listing.others:
+                raise FileProblem("it is a link to a missing file" if path.is_symlink() else "it is not a regular file")
+            if not (kind := kind_of(path)):
+                raise FileProblem("this file format is not supported. Export the examination as DICOM, PNG or MP4")
+            _open(path, kind, number, session, self.found_before, partial(self._arrive, number, arrives))
+        except Exception as error:  # noqa: BLE001 - damaged files fail in many ways; every one is listed
+            if not arrives.done():
+                arrives.set_result(Finding(label(path, number), reason(error), path=path))
+            elif not session.stopped:  # it is in the list already, and says there why it cannot be approved
+                session.not_searched(arrives.result())
+        finally:
+            self.room.leave(size)
+            is_over.set()
+
+    def _arrive(self, number: int, arrives: Future, item: Item) -> None:
+        """A person can look at this file. It gets what the folder says about it: number, class folders and patient."""
+        inside = self._inside(item.source)
+        item.number = number
+        item.folder = "/".join(
+            self.classes[_folded(part)] for part in inside.parts[:-1] if _folded(part) in self.classes
+        )
+        item._patient = (
+            self.table.get(listed_as(self.table, inside))
+            or item._patient
+            or named_patient(item.source, self.root, self.short)
+            or f"file {item._digest}"
+        )
+        arrives.set_result(item)
+
+
+def _open(
+    path: Path, kind: str, number: int, session: Session, found_before: dict[str, Found], here: Callable[[Item], None]
+) -> None:
+    """The path of one file, from its bytes to a proposal that a person reviews.
+
+    1. Decoding: `originals.opened` gives all frames as 8-bit gray levels or RGB, whatever the format (`files.py`).
+    2. Brightest picture: the highest value of every pixel in all frames (`item.overview`). The region is searched in
+       this one picture, and a small copy of it is kept for the overview of all files.
+    3. Region: a network marks the pixels of the scan, and a sector or a rectangle is fitted to them
+       (`find_area.by_network`, `fit_area.py`). Where it sees no scan, rules propose a region from the frames and from
+       the places with text (`find_area.by_both`), so there the text is searched first.
+    4. Arrival: `here` hands the file to the session. From then on, a person can look at it and approve it.
+    5. Text: a second network searches the frames (`text_search.text_in_frames`). `session.searched` records what it
+       found, which becomes black in the copy.
+
+    Steps 1 to 3 and every part of step 5 wait for one of the search threads (`text_search.networks`), which take first
+    what a person needs first. What an earlier session found in the same file (`found_before`) is not searched again.
+    """
+    with contextlib.ExitStack() as files:
+
+        def first_look() -> tuple[str, Picture, np.ndarray, bytes, Found | None, Corners | None]:  # steps 1 to 3
+            before, digest = stamp(path), digest_of(path)
+            if kind == "DICOM" and (modality := str(header_of(path).get("Modality") or "")) not in ULTRASOUND:
+                # The clean copy says that it is ultrasound, which must be true
+                what = f" ({modality})" if modality in ("CR", "CT", "DX", "MG", "MR", "NM", "PT", "RF", "XA") else ""
+                raise FileProblem(f"its header specifies another modality{what}, not ultrasound")
+            picture = files.enter_context(opened(path, kind, waits=False))
+            if stamp(path) != before:
+                raise FileProblem(CHANGING)
+            brightest = overview(picture.frames, BRIGHTEST)
+            glance, brightest = at_a_glance(brightest), brightest.max(axis=2) if brightest.ndim == 3 else brightest
+            found = found_before.get(digest)
+            area = found.area if found else find_area.by_network(brightest)
+            return digest, picture, brightest, glance, found, area
+
+        def soon() -> tuple[bool, float]:  # is it one that was passed, and how far is it
+            return False, number - AHEAD - 0.5
+
+        def in_turn() -> tuple[bool, float]:
+            return number < session.now, number
+
+        def text_there(due: Due) -> tuple[dict[Box, list[int]], str]:  # step 5
+            marked = np.zeros(picture.frames.shape[1:3], bool)
+            boxes = text_in_frames(picture.frames, due, lambda: session.stopped, marked)
+            return places(boxes), packed(marked)
+
+        digest, picture, brightest, glance, found, area = networks.do(soon, first_look)
+        text, marked = (found.text, found.marked) if found else (None, "")
+        if area:
+            corners, is_proposed = None if area_pixels(area, brightest.shape).all() else area, True
+        else:  # the rules need to know where there is text
+            text, marked = text_there(soon) if text is None else (text, marked)
+            # In a search thread, too: every thread that uses a network keeps one of its own
+            corners, is_proposed = networks.do(soon, lambda: find_area.by_both(picture.frames, brightest, text))
+        item = _item(path, kind, picture, brightest, digest, corners, is_proposed)
+        item._glance = glance
+        item._found_is_saved, is_shown = found is not None, text is None
+        if is_shown:  # step 4, before the text is known
+            item._open = weakref.ref(picture.frames)
+            here(item)
+            text, marked = text_there(in_turn)
+    dark = [box for box in text if is_dark(brightest, box)]
+    item._found = Found(text, area, marked)
+    session.searched(
+        item,
+        {box: shown_in for box, shown_in in text.items() if box not in dark},
+        dark,
+        [DARK_TEXT] * bool(dark),
+    )
+    if not is_shown:
+        here(item)
+
+
+def _item(
+    path: Path,
+    kind: str,
+    picture: Picture,
+    brightest: np.ndarray,
+    digest: str,
+    corners: Corners | None,
+    is_proposed: bool,
+) -> Item:
+    """A file with all that is known without its text."""
+    if set_before := read_area(path, brightest.shape):  # by a person, in SlicerUltrasound
+        corners, is_proposed = set_before, True
+    n_frames, header = len(picture.frames), picture.header
+    item = Item(
+        path,
+        "",
+        kind,
+        brightest.shape,
+        n_frames,
+        corners,
+        {},
+        search=SEARCHING,
+        fps=picture.fps,
+        undecided=not is_proposed,
+        _digest=digest,
+        _notes=[picture.warning] * bool(picture.warning) + [NO_RATE] * (not picture.fps_known),
+    )
+    item._notes += [ALMOST_BLACK] * int(brightest.max() < DARK)
+    item._fan = corners if item.area_shape in FANS else None
+    if header is not None:
+        item._notes += [UNEVEN_RATE] * (n_frames > 1 and runs_unevenly(header))
+        item._notes += [SCREENSHOT] * (header_words(header, "Modality") in (["OT"], ["SC"]))
+        item._notes += [RENDERED] * is_rendered(header)
+        item._place = place_of(header)
+        # split and join: a line break inside a name would break the private table
+        name, born, number, item._issuer = (
+            " ".join(str(header.get(keyword) or "").split()).strip("^ ")
+            for keyword in ("PatientName", "PatientBirthDate", "PatientID", "IssuerOfPatientID")
+        )
+        item.scanner = " ".join(scanner_names(header)[0].values())
+        item._person = " ".join(re.findall(r"\w+", f"{name} {born}".casefold()))
+        if number:
+            item._patient = f"DICOM patient ID {number}"
+        elif name:
+            item._patient = f"DICOM patient name {name} {born}".strip()  # tables are read without spaces at the end
+    return item
+
+
+def _folded(name: str) -> str:
+    # macOS stores accents as separate characters
+    return unicodedata.normalize("NFC", name).lower()
+
+
+def _folder_notes(root: Path, listing: Listing, classes: dict[str, str]) -> list[str]:
+    notes = []
+    if absent := sorted(classes[key] for key in classes.keys() - {_folded(path.name) for path in listing.folders}):
+        notes.append(
+            f"No folder is named {' or '.join(absent)}. Check the spelling: otherwise, the new files carry no class "
+            "information."
+        )
+    if links := sum(path.is_symlink() for path in listing.folders):
+        notes.append(
+            f"{counted(links, 'linked folder')} {'was' if links == 1 else 'were'} not opened. If the dataset includes "
+            "these files, copy them into this folder."
+        )
+    hidden = (path for path in listing.files if is_hidden(path.relative_to(root)))
+    if n := sum(map(_looks_like_a_scan, hidden)):
+        notes.append(
+            f"{counted(n, 'hidden scan')} {'was' if n == 1 else 'were'} excluded. If the dataset includes them, "
+            "remove the leading dot from the name of the file or of its folder."
+        )
+    return notes
+
+
+def _notes_on_networks() -> list[str]:
+    return [NO_TEXT_NETWORK] * (not text_search.is_usable()) + [NO_REGION_NETWORK] * (not find_area.is_usable())
+
+
+def _note_on_outlines(n: int) -> list[str]:
+    return [
+        f"{counted(n, 'file')} {'is' if n == 1 else 'are'} named as segmentation masks. They are not copied."
+    ] * bool(n)
+
+
+def _looks_like_a_scan(hidden: Path) -> bool:
+    if hidden.name.startswith("._") or "__MACOSX" in hidden.parts:  # what a Mac knows about another file
+        return False
+    try:
+        return bool(kind_of(hidden))
+    except OSError:
+        return False
+
+
+def check_folder(folder: Path, out_dir: Path | None = None) -> str:
+    """Refuse a folder that holds other things than scans, or where nothing can be saved. Better now than after hours
+    of looking at pictures. Returns a warning if a cloud copies the folder, or "".
+
+    `out_dir`: for the copies, if they do not go next to the folder. It need not exist."""
+    folder = folder.resolve()
+    place = next(each for each in (out_dir, *out_dir.parents) if each.is_dir()) if out_dir else folder.parent
+    if folder in (Path.home().resolve(), Path(folder.anchor)):
+        raise DataError(
+            "This folder contains more than scans. Move the scans to a dedicated folder, and choose that folder."
+        )
+    if not _can_write(folder):
+        raise DataError(
+            "This folder is read-only, but the private linkage table has to be saved in it. Copy the folder to a local "
+            "drive, for example into Documents, and choose the copy."
+        )
+    if not _can_write(place):
+        raise DataError(
+            "The new files are saved next to this folder, and that location is read-only. Choose another output "
+            "folder, or move the scans to a new folder inside this one, and choose that folder."
+            if place == folder.parent
+            else "The output folder is read-only. Choose another one."
+        )
+    if (private := folder / PRIVATE_FOLDER).is_dir() and not _can_write(private):
+        raise DataError(
+            "Another user has de-identified this folder, and only that user has access to the private linkage table in "
+            "it. Ask that user to continue, or copy the scans, without the table, to a folder of your own."
+        )
+    if any(SYNCHRONISED.search(part) for part in folder.parts):
+        return (
+            "This folder appears to be synchronized with a cloud service, such as OneDrive. The new files and the "
+            "private linkage table would then be uploaded as well. If this is not permitted, move the files to a "
+            "folder that is not synchronized, and start again."
+        )
+    return ""
+
+
+def _can_write(folder: Path) -> bool:
+    try:
+        with tempfile.TemporaryFile(dir=folder):
+            return True
+    except OSError:
+        return False

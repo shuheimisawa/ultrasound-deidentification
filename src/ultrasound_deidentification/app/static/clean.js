@@ -1,0 +1,968 @@
+// The page for de-identification. The server says what is kept (app/clean.py); this page shows it, lets a person move
+// the corners, and takes their decision. It is made for going through many files with one key: Enter approves the six
+// files on the screen and shows the next six, and Backspace takes that back. A file that needs a correction is opened
+// alone.
+import {
+  askJson,
+  attempt,
+  count,
+  followLastSearch,
+  get,
+  giveKeysTo,
+  icon,
+  isOld,
+  make,
+  moveOn,
+  setIcon,
+  tell,
+  typing,
+  waitFor,
+} from "./common.js";
+import { asPath, drawKept } from "./kept.js";
+import { Overview } from "./overview.js";
+import { showSteps } from "./steps.js";
+import { asShown, Several, TOGETHER } from "./several.js";
+import { Timeline } from "./timeline.js";
+import { Viewer } from "./viewer.js";
+
+// milliseconds after which a decision counts: a double click must not decide about the next file as well
+const DOUBLE = 200;
+const NAMES = {
+  upper_left: "Upper left corner",
+  upper_right: "Upper right corner",
+  lower_left: "Lower left corner",
+  lower_right: "Lower right corner",
+};
+
+const start = await askJson("state");
+const files = [],
+  searched = new Set(); // what is known about each file, and the numbers of those in which the search for text is over
+let known = 0,
+  toCome = 0,
+  complete = false,
+  problems = [],
+  notes = []; // how far the program is with opening the files
+let i = 0,
+  opening = 0; // the open file, and how often one was opened, or several
+let group = null,
+  together = false; // the files that belong on the screen at once, or null for one after the other. Are they there now?
+let file = null,
+  area = null; // what the server says about it, and the border of the kept part as a path. null while it opens
+let view = "single",
+  shownAt = 0,
+  seen = new Set(); // seen: the frames that were on the screen
+
+const viewer = new Viewer(get("stage"), {
+  paint,
+  shown: showFrame,
+  played: playing => setIcon(get("play"), playing ? "pause" : "play"),
+});
+const several = new Several({ open: n => attempt(() => open(n)), skip: n => attempt(() => skipOne(n)) });
+const overview = new Overview(files, n => attempt(() => open(n)));
+const timeline = new Timeline(get("timeline"), get("tip"), {
+  go: t => {
+    viewer.pause();
+    show("single", t);
+  },
+});
+
+// ---- the picture
+
+const SECOND = "second_image"; // the way from the first one of two images to the second one
+let held = ""; // the corner that is being dragged
+
+/** A fan that starts at one point has both upper corners there, and a person sees and moves them as one. */
+const isPointed = ({ upper_left: left, upper_right: right }) => left[0] === right[0] && left[1] === right[1];
+
+function called(handle, name) {
+  if (handle.getAttribute("aria-label") === name) return;
+  handle.setAttribute("aria-label", name);
+  handle.title = `${name}: drag, or use the arrow keys`;
+}
+
+/**
+ * Where a handle belongs. The second one of two images has a single one, at its upper right corner, for the distance.
+ */
+function placeOf(corner, { upper_right: [right, top], ...corners } = file.corners) {
+  if (corner === "upper_right") return [right, top];
+  return corner === SECOND ? [right + corners[SECOND][0], top + corners[SECOND][1]] : corners[corner];
+}
+
+const handles = [...Object.keys(NAMES), SECOND].map(corner => {
+  const handle = make("button", { type: "button", className: "corner" });
+  let from = null; // from the mouse to the middle of the corner, so that it does not jump when it is taken
+  handle.onpointerdown = event => {
+    if (event.button !== 0 || !file?.corners) return;
+    event.stopPropagation();
+    handle.setPointerCapture(event.pointerId);
+    const [x, y] = viewer.place(event);
+    from = [placeOf(corner)[0] - x, placeOf(corner)[1] - y];
+    held = corner;
+  };
+  handle.onpointermove = event => {
+    if (!from || !file) return;
+    const [x, y] = viewer.place(event);
+    look(corner, x + from[0], y + from[1]);
+  };
+  handle.onpointerup = handle.onpointercancel = event => {
+    if (!from) return;
+    const [x, y] = viewer.place(event),
+      to = [x + from[0], y + from[1]];
+    from = null;
+    held = "";
+    if (file) move(corner, ...to);
+  };
+  handle.onkeydown = event => {
+    if (!file) return;
+    const step = event.shiftKey ? 10 : 1,
+      way = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[event.key];
+    if (!way) return;
+    event.preventDefault();
+    event.stopPropagation();
+    nudge(corner, ...way);
+  };
+  return Object.assign(get("stage").appendChild(handle), { corner });
+});
+
+function paint(context, scale) {
+  if (!area) return;
+  hint(); // another zoom or frame can have brought other text under the mouse
+  drawKept(context, scale, file, area, pointedAt);
+  const { x, y } = viewer.view,
+    stage = get("stage"),
+    edge = 12,
+    tip = file.corners && isPointed(file.corners);
+  const twin = tip && (held === "upper_right" ? "upper_left" : "upper_right"); // the one in the hand stays there
+  for (const handle of handles) {
+    const lost = handle.corner === twin && document.activeElement === handle;
+    handle.hidden = !file.corners || handle.corner === twin || (handle.corner === SECOND && !file.two);
+    if (lost) handles[0].focus({ preventScroll: true });
+    if (handle.hidden) continue;
+    // Upside down, the corners at the transducer are still called the upper ones, but not for a person
+    const seen = file.upside_down
+      ? Object.keys(NAMES).reverse()[Object.keys(NAMES).indexOf(handle.corner)]
+      : handle.corner;
+    called(
+      handle,
+      handle.corner === SECOND
+        ? "Distance of the second image"
+        : tip && handle.corner.startsWith("upper")
+          ? "Apex of the sector"
+          : NAMES[seen],
+    );
+    // A corner outside the picture, as with fans that are cut off, stays reachable at the edge of the screen
+    const [left, top] = placeOf(handle.corner);
+    const across = Math.min(stage.clientWidth - edge, Math.max(edge, left * scale + x)),
+      down = Math.min(stage.clientHeight - edge, Math.max(edge, top * scale + y));
+    handle.style.transform = `translate(${across}px, ${down}px)`;
+  }
+}
+
+function markView(which) {
+  view = which;
+  for (const button of get("views").children) button.setAttribute("aria-pressed", button.dataset.view === which);
+}
+
+/** One frame, or the brightest or darkest value of all frames. */
+async function show(which, t = viewer.wanted) {
+  markView(which);
+  await (which === "single" ? viewer.show(t) : viewer.instead(`${which}/${i}`));
+}
+
+/** The next way to look at a video: the frames, their brightest value, their darkest one. */
+async function showOther() {
+  if (file.frames < 2) return;
+  const views = ["single", "brightest", "darkest"],
+    which = views[(views.indexOf(view) + 1) % views.length];
+  await show(which);
+  if (which === "single") viewer.play(); // not `view`: by now, the user may have gone on and stopped the video
+}
+
+function showFrame(t) {
+  if (!file) return;
+  if (view !== "single") show("single", t);
+  seen.add(t);
+  get("frame-now").firstElementChild.textContent = t + 1;
+  get("frame-now").lastElementChild.textContent = `of ${file.frames}`;
+  if (!viewer.playing)
+    for (const next of [t + 1, t - 1]) if (next >= 0 && next < file.frames) viewer.load(next).catch(() => {});
+  showTimeline();
+}
+
+// ---- changing the kept part
+
+let asking = false,
+  wanted = null;
+
+/** While a corner is dragged: what would be kept. One question at a time, always about the newest place. */
+async function look(corner, x, y) {
+  wanted = [corner, x, y];
+  if (asking) return;
+  asking = true;
+  while (wanted) {
+    const [corner, x, y] = wanted,
+      mine = opening,
+      before = changes;
+    wanted = null;
+    if (!file?.corners) break;
+    const answer = await askJson(`look/${i}`, { json: { corner, x, y } }).catch(() => null);
+    // the corner was let go meanwhile: what is saved counts
+    if (!answer || mine !== opening || before !== changes) continue;
+    file.corners = answer.corners;
+    area = asPath(answer.area);
+    viewer.redraw();
+  }
+  asking = false;
+}
+
+let changing = Promise.resolve(),
+  steps = null; // the last change or decision under way, and arrow keys that wait for the one before
+let changes = 0; // how many there were
+
+/**
+ * Change something when all that was asked for before is done. Saving and leaving wait for `changing`: on a slow
+ * computer, the question of what to save would otherwise overtake the last approval.
+ */
+const inTurn = work => (changing = changing.catch(() => {}).then(work));
+
+/**
+ * Change something about the open file. This withdraws its approval. One change after the other, and `sent` is asked
+ * for only when it is its turn: it depends on what the change before has left.
+ */
+function change(what, sent) {
+  if (!file) return;
+  const mine = opening,
+    here = i;
+  steps = null; // later presses belong after this change
+  changes++;
+  return attempt(() =>
+    inTurn(async () => {
+      const before = files[here];
+      if (what === "move" && !before.corners) return; // meanwhile the whole picture was chosen
+      const answer = await askJson(`${what}/${here}`, { json: typeof sent === "function" ? sent(before) : sent });
+      files[here] = answer;
+      showRow(here);
+      showFar();
+      if (mine === opening) take(answer);
+    }),
+  );
+}
+
+const keepText = (places, keep) => change("text", { boxes: places.map(({ box }) => box), keep });
+
+/**
+ * The smallest place with text under the mouse, with a small margin, of those in the kept part. What the frame on the
+ * screen shows goes first: another text at the same place, from another frame, is not the one that a person means.
+ */
+function textAt(event) {
+  if (!file || event.target.closest(".corner")) return;
+  const [x, y] = viewer.place(event),
+    margin = 4 / viewer.view.scale;
+  const size = ({ box: [left, top, right, bottom] }) => (right - left) * (bottom - top);
+  const isElsewhere = ({ frames }) => view === "single" && !frames.includes(viewer.t);
+  return file.text
+    .filter(
+      ({ box: [left, top, right, bottom], inside }) =>
+        inside && x > left - margin && x < right + margin && y > top - margin && y < bottom + margin,
+    )
+    .sort((one, other) => isElsewhere(one) - isElsewhere(other) || size(one) - size(other))[0];
+}
+
+let pressed = null,
+  // where the button went down (a click that moves the picture does not mean the text below it), and where the mouse is
+  mouse = null,
+  pointedAt; // the text under the mouse. Its brackets show how much a click would keep: two lines can be one place
+
+/** Says what a click would do here. */
+function hint() {
+  const place = mouse && !mouse.buttons ? textAt(mouse) : undefined;
+  if (place !== pointedAt) {
+    pointedAt = place;
+    viewer.redraw();
+  }
+  get("stage").classList.toggle("on-text", Boolean(place));
+  get("stage").title = place ? (place.stays ? "Retained text. Click to redact" : "Redacted text. Click to retain") : "";
+}
+
+get("stage").addEventListener(
+  "pointerdown",
+  event => {
+    pressed = [event.clientX, event.clientY];
+  },
+  true,
+);
+get("stage").addEventListener("click", event => {
+  const place = textAt(event);
+  if (place && pressed && Math.hypot(event.clientX - pressed[0], event.clientY - pressed[1]) < 4)
+    keepText([place], !place.stays);
+});
+get("stage").addEventListener("pointermove", event => {
+  mouse = event;
+  hint();
+});
+get("stage").addEventListener("pointerleave", () => {
+  mouse = null;
+  hint();
+});
+
+const move = (corner, x, y) => {
+  wanted = null;
+  return change("move", { corner, x, y });
+};
+
+/** Move a corner with the arrow keys. A key that is held down can be faster than a slow computer: what is pressed while
+ * the last step is under way becomes one step. */
+function nudge(corner, across, down) {
+  if (steps?.corner !== corner) {
+    const mine = { corner, across: 0, down: 0 };
+    change("move", ({ corners }) => {
+      const [x, y] = placeOf(corner, corners);
+      if (steps === mine) steps = null;
+      return { corner, x: x + mine.across, y: y + mine.down };
+    });
+    steps = mine;
+  }
+  steps.across += across;
+  steps.down += down;
+}
+
+function take(answer) {
+  file = files[i] = answer;
+  area = asPath(answer.area);
+  several.update(i, answer);
+  for (const button of get("shapes").children) button.setAttribute("aria-pressed", button.dataset.shape === file.shape);
+  get("upside-down").setAttribute("aria-pressed", file.upside_down);
+  get("two").setAttribute("aria-pressed", file.two);
+  const inside = file.text.filter(({ inside }) => inside),
+    black = inside.filter(({ stays }) => !stays).length;
+  get("text-how").textContent = black
+    ? `${count(black, "text region")} inside the retained region ${black === 1 ? "is" : "are"} redacted. To retain one, click it in the image.`
+    : inside.length
+      ? "All detected text is retained. To redact a text region, click it in the image."
+      : file.search === "searching"
+        ? "Text detection in progress. Detected text is redacted."
+        : file.search === "searched"
+          ? "No text detected inside the retained region."
+          : "";
+  if (black < inside.length && file.frames > 1)
+    get("text-how").textContent +=
+      " Retained text is visible in all frames, also where another text takes its place: review the complete loop.";
+  get("all-text").hidden = !inside.length;
+  get("all-text").textContent = black ? "Retain all text" : "Redact all text";
+  get("notes").replaceChildren(...file.notes.map(text => make("p", {}, text)));
+  get("how").textContent = file.corners
+    ? `Drag the ${isPointed(file.corners) ? `apex or ${file.upside_down ? "an upper" : "a lower"} corner` : "corners"} to adjust${file.shape === "Rectangle" ? "" : "; both sides move together"}. Pixels outside the yellow line are set to black.${file.two ? " Both images have the same shape; the corner of the second image sets the distance." : ""}${file.corners.window_upper_left ? " The scanner display truncates this sector: to retain the full sector, select its shape again." : ""}`
+    : file.shape
+      ? "The full image is retained."
+      : "Choose the shape of the retained region.";
+  hint();
+  showDecision();
+  showTimeline();
+  viewer.redraw();
+}
+
+// ---- what stands beside the picture
+
+const MARKS = {
+  text: { word: "retained text", shape: "bar", colour: "--bad" },
+  seen: { word: "viewed", shape: "full", colour: "--quiet" },
+  "": { word: "not yet viewed", shape: "dot", colour: "--quiet" },
+};
+
+function showTimeline() {
+  if (!file || file.frames < 2) return;
+  const withText = new Set(file.text.filter(({ stays }) => stays).flatMap(({ frames }) => frames));
+  timeline.show({
+    frames: file.frames,
+    now: viewer.t,
+    marks: MARKS,
+    states: Array.from({ length: file.frames }, (_, t) => (withText.has(t) ? "text" : seen.has(t) ? "seen" : "")),
+  });
+}
+
+const isWaiting = ({ status }) => status === "to review";
+
+/** The files that wait for a decision: first those after file `n`, then those before it. */
+function waitingAfter(n) {
+  const waiting = files.map((_, k) => k).filter(k => isWaiting(files[k]));
+  return [...waiting.filter(k => k > n), ...waiting.filter(k => k <= n)];
+}
+
+/** The number of the file that comes next. undefined if all are decided. */
+const next = () => waitingAfter(i)[0];
+
+/** What there is to decide, and what the large button does: approve, go on, or save at the end. */
+function showDecision() {
+  if (!file && !together) return;
+  const able = together ? Object.keys(several.approvable()).length : 0,
+    more = waitingAfter(i).length > 0;
+  const open = together ? group.some(n => isWaiting(files[n])) : isWaiting(file);
+  const ended = more
+    ? ""
+    : complete
+      ? "All files are reviewed."
+      : toCome
+        ? "The next file opens automatically."
+        : "All files are reviewed. Text detection in the last files is in progress.";
+  get("state").textContent = together
+    ? open
+      ? ""
+      : ended
+    : !open
+      ? `${file.status === "approved" ? "Approved." : "Skipped: excluded from the output."} ${ended}`.trim()
+      : file.search === "failed"
+        ? "This file can only be skipped."
+        : file.shape
+          ? ""
+          : "Choose the shape of the retained region, or skip the file.";
+  // "Excluded from the output" is not true before the next saving, and the folder could be shared until then
+  if ((together ? group : [i]).some(n => copied.has(n) && files[n].status !== "approved"))
+    get("state").textContent +=
+      " A copy saved earlier remains in the output folder until the de-identified copies are saved again.";
+  get("approve").textContent = open
+    ? able > 1
+      ? `Approve all ${able}`
+      : "Approve"
+    : more || toCome
+      ? together
+        ? "Next files"
+        : "Next file"
+      : "Save de-identified copies";
+  get("approve").disabled = open ? (together ? !able : !file.shape || file.search === "failed") : !more && !complete;
+  get("skip").disabled = together || file.status === "skipped";
+}
+
+function addRow(n) {
+  get("rest").before(
+    make(
+      "button",
+      { type: "button", title: files[n].old, onclick: () => attempt(() => open(n)) },
+      make("img", { className: "preview", src: `preview/${n}`, loading: "lazy", alt: "" }),
+      make("span", { className: "name" }, files[n].old),
+      make("span", { className: "far" }),
+    ),
+  );
+}
+
+/** What stands below the files: how many are still to come, which cannot be used, and what else there is to know. */
+function showRest() {
+  document.body.classList.toggle("single", files.length === 1 && !problems.length && !notes.length && complete);
+  get("rest").replaceChildren(
+    ...(complete
+      ? []
+      : [
+          make(
+            "div",
+            { id: "coming" },
+            toCome ? `${count(toCome, "file")} pending` : "Text detection in the last files",
+            make("progress", { max: files.length + toCome, value: files.length }),
+          ),
+        ]),
+    ...(problems.length
+      ? [
+          make(
+            "div",
+            { className: "about" },
+            make("b", {}, `${count(problems.length, "file")} cannot be processed and will not be exported:`),
+            ...problems.map(text => make("span", {}, text)),
+          ),
+        ]
+      : []),
+    ...(notes.length
+      ? [make("div", { className: "about" }, make("b", {}, "Notes:"), ...notes.map(text => make("span", {}, text)))]
+      : []),
+  );
+}
+
+function showRow(n) {
+  const row = get("scans").children[n],
+    { status, frames } = files[n];
+  row.setAttribute("aria-current", n === i && !together);
+  const what = isWaiting(files[n]) ? (frames > 1 ? count(frames, "frame") : "image") : status;
+  row.querySelector(".far").replaceChildren(...(status === "approved" ? [icon("done")] : []), make("span", {}, what));
+}
+
+/** Which files are on the screen, and whether there are some before and after them. */
+function showPlace() {
+  const shown = together ? group : [i],
+    first = Math.min(...shown),
+    last = Math.max(...shown),
+    total = files.length + toCome;
+  const isRow = last - first === shown.length - 1;
+  get("scan-name").textContent = together
+    ? `${isRow && last > first ? `${first + 1} to ${last + 1}` : shown.map(n => n + 1).join(", ")} of ${total}`
+    : `${files[i].old}, ${i + 1} of ${total}`;
+  get("scan-before").disabled = first === 0;
+  get("scan-after").disabled = last >= files.length - 1;
+  get("one").setAttribute("aria-pressed", !together);
+  get("six").setAttribute("aria-pressed", together);
+}
+
+function showFar() {
+  const open = files.filter(isWaiting).length;
+  get("far").textContent =
+    open || !complete ? `${open + toCome} of ${files.length + toCome} to review` : "all reviewed";
+  get("save").disabled = !complete;
+  get("back").disabled = open === files.length;
+}
+
+// ---- files that arrive during the review of the first ones
+
+let eager = false; // everything that is here is decided, so the next file is opened as soon as it arrives
+
+function receive(news) {
+  ({ known, to_come: toCome, complete, problems, notes } = news);
+  for (const [key, each] of Object.entries(news.files)) {
+    const n = Number(key),
+      isNew = !(n in files);
+    if (!isNew && several.ready.has(n))
+      attempt(async () => {
+        await several.update(n, await askJson(`facts/${n}`));
+        showDecision();
+      }); // its text is known now
+    files[n] = Object.assign(files[n] ?? {}, each);
+    if (each.search !== "searching") searched.add(n);
+    if (isNew) addRow(n);
+    showRow(n);
+  }
+  showRest();
+  showFar();
+  overview.update(Object.keys(news.files).map(Number), toCome);
+  if (file || together) {
+    showPlace();
+    showDecision();
+  }
+  if (together && group.length < TOGETHER) {
+    const wider = group.some(n => isWaiting(files[n])) ? filled(group) : withReviewed(group);
+    if (wider.length > group.length) attempt(() => showGroup(wider, eager));
+  }
+}
+
+/** Ask for news until all files are there and searched. */
+async function follow() {
+  while (!complete) {
+    await new Promise(done =>
+      setTimeout(done, eager || (together ? group.length < TOGETHER && toCome : file && !searched.has(i)) ? 200 : 600),
+    );
+    const news = await askJson(`news/${known}`).catch(() => null);
+    if (isOld()) return;
+    if (!news) continue; // the computer has slept, for example. If the app has ended, the next click says so
+    const late = !searched.has(i);
+    receive(news);
+    if (file && late && searched.has(i)) await attempt(catchUp);
+    if (eager && next() !== undefined) attempt(goOn);
+  }
+}
+
+/** The search for text in the open file is over. What it has found becomes black. */
+function catchUp() {
+  const mine = opening,
+    here = i;
+  return inTurn(async () => {
+    const answer = await askJson(`facts/${here}`);
+    if (mine === opening) take(answer);
+  });
+}
+
+// ---- several files at once
+
+/** These files, and as many of those that wait after them as fit on the screen. */
+const filled = numbers => [...new Set([...numbers, ...waitingAfter(Math.max(-1, ...numbers))])].slice(0, TOGETHER);
+
+/**
+ * The same for files that are all decided. Only decided ones join them, so that these are not approved a second time.
+ */
+function withReviewed(numbers) {
+  const all = [...numbers];
+  for (let n = Math.max(...numbers) + 1; all.length < TOGETHER && n < files.length && !isWaiting(files[n]); n++)
+    all.push(n);
+  return all;
+}
+
+/** Show these files at once. `untilNext`: they are decided, so go on as soon as a file arrives that is not. */
+async function showGroup(numbers, untilNext = false) {
+  if (!numbers.length) return;
+  eager = untilNext;
+  viewer.pause();
+  const mine = ++opening,
+    last = Math.max(...numbers);
+  [file, area] = [null, null];
+  [group, together, i] = [numbers, true, last]; // the next ones come after the last of these
+  document.body.classList.add("several");
+  showPlace();
+  const isFull = numbers.length + toCome >= TOGETHER;
+  await several.show(
+    numbers,
+    isFull ? TOGETHER : numbers.length + toCome,
+    waitingAfter(last)
+      .filter(n => !numbers.includes(n))
+      .slice(0, TOGETHER),
+  );
+  if (mine !== opening) return;
+  showDecision();
+  showMoving();
+  document.body.dataset.group = numbers.join(" ");
+}
+
+/** Of several files at once, the videos play, or all frames of each are in one picture. */
+function showMoving(moves = several.moves) {
+  if (moves !== several.moves) several.let(moves);
+  get("how-moving").hidden = !several.hasVideo();
+  get("moving").setAttribute("aria-pressed", moves);
+  get("still").setAttribute("aria-pressed", !moves);
+}
+
+/** What comes after a decision: the six files again if one of them still waits, or the next ones, or the next one. */
+async function goOn() {
+  if (!group) return open(next());
+  const isOver = !group.some(n => isWaiting(files[n]));
+  await showGroup(isOver ? waitingAfter(Math.max(...group)).slice(0, TOGETHER) : group);
+}
+
+/**
+ * Approve what is on the screen. What cannot be approved yet, because no scan was recognised, comes again at the end.
+ */
+async function approveAll() {
+  const waits = () => group.some(n => isWaiting(files[n])),
+    waited = waits();
+  await changing.catch(() => {}); // what was skipped a moment ago is not approved
+  if (!together) return;
+  const sent = several.approvable(DOUBLE),
+    last = Math.max(...group);
+  // a second press asks for nothing
+  if (!waits()) return waited ? undefined : next() === undefined ? askWhatToSave() : goOn();
+  if (!Object.keys(sent).length) return;
+  await inTurn(async () => took(await askJson("approve_all", { json: { files: sent } })));
+  if (!together) return; // one of them was opened meanwhile
+  const waiting = waitingAfter(last);
+  if (waiting.length) return showGroup(waiting.slice(0, TOGETHER));
+  eager = !complete;
+  showDecision();
+}
+
+/** The server has decided about these files: number -> what is known about it now. */
+function took(answers) {
+  for (const [n, answer] of Object.entries(answers)) {
+    Object.assign(files[n], answer);
+    several.update(Number(n), answer);
+    showRow(Number(n));
+  }
+  showFar();
+}
+
+async function skipOne(n) {
+  await inTurn(async () => took({ [n]: await askJson(`skip/${n}`, { json: {} }) }));
+  if (!together) return;
+  if (!group.some(k => isWaiting(files[k])) && next() !== undefined) return goOn();
+  eager = !complete && next() === undefined;
+  showDecision();
+}
+
+/** The files before or after those on the screen, decided or not. */
+function turn(way) {
+  if (!together) return open(i + way);
+  const start = way > 0 ? Math.max(...group) + 1 : Math.max(0, Math.min(...group) - TOGETHER);
+  const end = way > 0 ? Math.min(files.length, start + TOGETHER) : Math.min(...group);
+  return showGroup(Array.from({ length: Math.max(0, end - start) }, (_, k) => start + k));
+}
+
+/** All files at once, to find what looks wrong. */
+function showAll() {
+  viewer.pause();
+  overview.show(together ? group[0] : i, toCome);
+}
+
+/** One file after the other, or six at once. */
+function otherView() {
+  if (!together) return showGroup(group ?? filled([i]));
+  const first = group.find(n => isWaiting(files[n])) ?? group[0];
+  group = null;
+  return open(first);
+}
+
+async function open(n) {
+  if (n < 0 || n >= files.length) return;
+  eager = together = false;
+  several.pause();
+  document.body.classList.remove("several");
+  viewer.pause();
+  const before = i,
+    mine = ++opening;
+  i = n;
+  [file, area] = [null, null];
+  seen = new Set();
+  get("busy").querySelector("span").textContent = "Opening file";
+  const slow = setTimeout(() => {
+    get("busy").hidden = false;
+  }, 250);
+  try {
+    const answer = await askJson(`open/${n}`);
+    if (mine !== opening) return;
+    file = files[n] = answer;
+    showRow(before);
+    showRow(n);
+    get("film").hidden = get("views").hidden = file.frames < 2;
+    showPlace();
+    get("scans").children[n].scrollIntoView({ block: "nearest" });
+    viewer.speed = Number(get("speed").value);
+    markView("single");
+    // Room for corners outside the picture, as with fans that are cut off by its edge
+    const places = file.corners
+        ? handles.filter(({ corner }) => corner !== SECOND || file.two).map(({ corner }) => placeOf(corner))
+        : [],
+      limit = (value, size) => Math.min(1.12 * size, Math.max(-0.12 * size, value));
+    const xs = places.map(([x]) => limit(x, file.width)),
+      ys = places.map(([, y]) => limit(y, file.height));
+    await viewer.open({
+      ...file,
+      address: t => `frame/${n}/${t}`,
+      box: [Math.min(0, ...xs), Math.min(0, ...ys), Math.max(file.width, ...xs), Math.max(file.height, ...ys)],
+    });
+    if (mine !== opening) return;
+    take(answer);
+    shownAt = performance.now();
+    viewer.play();
+    document.body.dataset.scan = n;
+  } finally {
+    clearTimeout(slow);
+    if (mine === opening) get("busy").hidden = true;
+  }
+}
+
+// ---- decisions
+
+/** What the large button does. */
+async function approve() {
+  if (together) return get("approve").disabled ? undefined : approveAll();
+  if (!file || performance.now() - shownAt < DOUBLE) return;
+  const mine = opening,
+    waited = isWaiting(file);
+  await changing.catch(() => {}); // the decision is about what the last change has left
+  // the last one: pressed twice
+  if (mine !== opening || get("approve").disabled || (waited && !isWaiting(file))) return;
+  if (isWaiting(file)) await decide("approve", asShown(file));
+  else if (next() !== undefined) await goOn();
+  else await askWhatToSave();
+}
+
+async function skip() {
+  if (!file || performance.now() - shownAt < DOUBLE) return;
+  const mine = opening;
+  await changing.catch(() => {});
+  if (mine === opening && file.status !== "skipped") await decide("skip", {});
+}
+
+async function decide(what, sent) {
+  const mine = opening,
+    here = i;
+  await inTurn(async () => took({ [here]: await askJson(`${what}/${here}`, { json: sent }) }));
+  if (mine !== opening) return; // another file is open by now
+  if (next() !== undefined) return goOn();
+  eager = !complete;
+  showDecision();
+}
+
+/** Take back the newest decision and show its files again. */
+async function back() {
+  let numbers;
+  await inTurn(async () => {
+    const answers = await askJson("back", { json: {} });
+    numbers = Object.keys(answers).map(Number);
+    took(answers);
+  });
+  if (!numbers.length) return;
+  await (group ? showGroup(numbers.every(n => group.includes(n)) ? group : filled(numbers)) : open(numbers[0]));
+}
+
+const play = () => file?.frames > 1 && (view === "single" ? viewer.toggle() : showOther());
+
+async function askWhatToSave() {
+  viewer.pause();
+  await changing.catch(() => {});
+  const { approved, skipped, waiting, problems, withdrawn, names, scanners, dicom, to } =
+    await askJson("before_saving");
+  const some = list => `(${list.slice(0, 3).join(", ")}${list.length > 3 ? ` and ${list.length - 3} more` : ""})`;
+  get("saving-what").textContent =
+    `${count(approved, "approved file")} will be written to ${to ?? "a new folder next to the originals"}. Not written: ${count(skipped, "skipped file")}, ${count(waiting, "file")} not yet reviewed, and ${count(problems, "file")} that cannot be processed.${withdrawn ? ` To be removed from the output folder: ${count(withdrawn, "earlier copy", "earlier copies")} of files that are no longer approved.` : ""}`;
+  get("names").textContent = names.length ? some(names) : "(none)";
+  get("names").title = names.join("\n");
+  get("keep-names").disabled = !names.length;
+  get("scanners").textContent = scanners.length ? some(scanners) : "(none clearly identifiable as a scanner name)";
+  get("scanners").title = scanners.join("\n");
+  get("keep-scanner").disabled = !scanners.length;
+  get("dicom-options").hidden = !dicom;
+  // Also without any approved file: a copy in which a name was found must not stay
+  get("saving-yes").disabled = !approved && !withdrawn;
+  get("saving").showModal();
+}
+
+async function save() {
+  get("saving").close();
+  viewer.pause();
+  const sent = {
+    keep_names: get("keep-names").checked,
+    keep_scanner: get("keep-scanner").checked,
+    keep_dates: get("keep-dates").checked,
+    no_age_and_sex: get("no-age-and-sex").checked,
+  };
+  const { summary, fields } = await waitFor(["Writing de-identified copies"], askJson("save", { json: sent }));
+  copied = new Set(files.flatMap(({ status }, n) => (status === "approved" ? [n] : [])));
+  showDecision();
+  get("saved-text").textContent = summary;
+  get("saved-fields").textContent = fields;
+  showLastSearch({ over: false, total: 0 });
+  get("saved-now").showModal();
+  const mine = ++saves;
+  followLastSearch(state => {
+    if (mine === saves) showLastSearch(state);
+  });
+}
+
+let saves = 0,
+  copied = new Set(); // the files that were approved when the copies were last saved
+
+function showLastSearch({ done, total, over, clean, found }) {
+  get("saved-title").textContent =
+    over && !clean ? "Copies saved: findings require review" : "De-identified copies saved";
+  get("last-search").textContent = over
+    ? `Residual-identifier check of the new files:\n${found}`
+    : `Residual-identifier check in progress${total ? `: ${done} of ${total}` : ""}. Do not share the new files before the result is available. Other work can continue.`;
+  get("last-search").classList.toggle("quiet", !over);
+  const saved = get("saved-now");
+  if (over && !saved.open)
+    tell(
+      clean
+        ? "Residual-identifier check of the new files completed."
+        : "The residual-identifier check has findings in the new files.",
+      { problem: !clean, action: ["Show", () => saved.showModal()] },
+    );
+}
+
+// ---- mouse and keys
+
+function help() {
+  viewer.pause();
+  get("help").showModal();
+}
+
+for (const button of get("views").children) button.onclick = () => attempt(() => show(button.dataset.view));
+for (const button of get("shapes").children) button.onclick = () => change("shape", { shape: button.dataset.shape });
+const changeLayout = other =>
+  change("layout", ({ upside_down, two }) => ({ upside_down, two, ...other({ upside_down, two }) }));
+const turnOver = () => changeLayout(({ upside_down }) => ({ upside_down: !upside_down })),
+  double = () => changeLayout(({ two }) => ({ two: !two }));
+get("upside-down").onclick = turnOver;
+get("two").onclick = double;
+for (const name of ["brightness", "contrast"])
+  get(name).oninput = () => {
+    viewer.light(get("brightness").value, get("contrast").value);
+    get("several").style.setProperty(
+      "--light",
+      `brightness(${get("brightness").value}) contrast(${get("contrast").value})`,
+    );
+  };
+get("faint").onchange = () => document.body.classList.toggle("faint", get("faint").checked);
+get("all-text").onclick = () => {
+  const inside = file.text.filter(({ inside }) => inside);
+  keepText(
+    inside,
+    inside.some(({ stays }) => !stays),
+  );
+};
+get("approve").onclick = () => attempt(approve);
+get("skip").onclick = () => attempt(skip);
+get("play").onclick = () => attempt(play);
+get("back").onclick = () => attempt(back);
+get("speed").onchange = () => {
+  viewer.speed = Number(get("speed").value);
+};
+get("fit-alone").onclick = () => viewer.fit();
+get("scan-before").onclick = () => attempt(() => turn(-1));
+get("scan-after").onclick = () => attempt(() => turn(1));
+get("one").onclick = () => attempt(() => (together ? otherView() : (group = null)));
+get("six").onclick = () => attempt(() => together || otherView());
+get("all").onclick = showAll;
+get("moving").onclick = () => showMoving(true);
+get("still").onclick = () => showMoving(false);
+get("help-button").onclick = help;
+get("save").onclick = () => attempt(askWhatToSave);
+get("saving-no").onclick = () => get("saving").close();
+get("saving-yes").onclick = () => attempt(save);
+get("go-back").onclick = () => get("saved-now").close();
+giveKeysTo(() => get(together ? "several" : "stage"));
+
+document.addEventListener("keydown", event => {
+  if (
+    typing(event) ||
+    document.querySelector("dialog[open]") ||
+    !get("busy").hidden ||
+    (!file && !together) ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.altKey
+  )
+    return;
+  const goTo = t => {
+      viewer.pause();
+      show("single", Math.min(file.frames - 1, Math.max(0, t)));
+    },
+    step = by => goTo(viewer.wanted + by);
+  const both = {
+    enter: approve,
+    backspace: back,
+    g: otherView,
+    a: showAll,
+    t: () => get("faint").click(),
+    pageup: () => turn(-1),
+    pagedown: () => turn(1),
+    "?": help,
+  };
+  const other = () => several.hasVideo() && showMoving(!several.moves);
+  const keys = together
+    ? { ...both, " ": other, v: other, ...Object.fromEntries(group.map((n, at) => [at + 1, () => open(n)])) }
+    : {
+        ...both,
+        escape: () => group && showGroup(group),
+        " ": play,
+        s: skip,
+        f: () => change("shape", { shape: "Fan" }),
+        p: () => change("shape", { shape: "Pointed fan" }),
+        r: () => change("shape", { shape: "Rectangle" }),
+        w: () => change("shape", { shape: "Whole image" }),
+        u: turnOver,
+        d: double,
+        v: showOther,
+        arrowleft: () => step(-1),
+        arrowright: () => step(1),
+        home: () => goTo(0),
+        end: () => goTo(file.frames - 1),
+        "+": () => viewer.zoom(1.25),
+        "=": () => viewer.zoom(1.25),
+        "-": () => viewer.zoom(0.8),
+        0: () => viewer.fit(),
+      };
+  const letter = event.key.toLowerCase();
+  // Enter and Space also press the button that has the focus
+  if (!keys[letter] || (["enter", " "].includes(letter) && event.target.closest("button:not(.corner), input, select")))
+    return;
+  event.preventDefault();
+  if (!event.repeat || letter.startsWith("arrow")) attempt(keys[letter]);
+});
+
+receive(start);
+showSteps(() => changing.catch(() => {}));
+if (files.length) {
+  const waiting = waitingAfter(-1),
+    first = waiting[0] ?? 0;
+  await attempt(() =>
+    files.length + toCome > 1
+      ? waiting.length
+        ? showGroup(waiting.slice(0, TOGETHER))
+        : showGroup(withReviewed([0]), !complete)
+      : open(first),
+  );
+} else {
+  tell("This folder contains no image or video file that can be processed.", { problem: true });
+}
+follow();
+document.body.dataset.ready = "yes";

@@ -1,0 +1,55 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv/
+
+# Tool caches
+.pytest_cache/
+.ruff_cache/
+
+# Editors and operating systems
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Passwords and keys
+.env*
+
+# Privacy safety: never commit what links copies to patients, clean copies or raw clinical data. Scanners write the
+# endings of file names in capital letters as well. DICOM files without an ending are not covered
+PRIVATE_*
+clean_files*/
+*.[dD][cC][mM]
+*.[dD][iI][cC][oO][mM]
+*.[iI][mM][aA]
+*.[nN][iI][iI]
+*.[nN][iI][iI].[gG][zZ]
+*.[nN][rR][rR][dD]
+*.[mM][hH][aA]
+*.[aA][vV][iI]
+*.[mM][pP]4
+*.[mM]4[vV]
+*.[mM][oO][vV]
+*.[wW][mM][vV]
+*.[mM][kK][vV]
+*.[wW][eE][bB][mM]
+*.[mM][pP][gG]
+*.[mM][pP][eE][gG]
+
+# Pictures can show patients too. Those of the documentation are the exception
+*.[pP][nN][gG]
+*.[jJ][pP][gG]
+*.[jJ][pP][eE][gG]
+*.[bB][mM][pP]
+*.[tT][iI][fF]
+*.[tT][iI][fF][fF]
+*.[gG][iI][fF]
+*.[wW][eE][bB][pP]
+!docs/pictures/*.png

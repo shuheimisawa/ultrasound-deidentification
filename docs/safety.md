@@ -1,0 +1,180 @@
+# De-identification
+
+No software detects every identifier in an image. The program therefore copies nothing by default, and a person reviews
+every file before a copy is written. *Protected health information* (PHI) is information about the health or care of an
+identifiable person; *identifiers* are the details that link it to the person, such as name, date of birth or record
+number.
+
+## Processing of each file
+
+| Possible location of identifiers | Processing |
+|---|---|
+| Burned-in text (part of the pixel data) | Only the region approved by a person is retained, without the text detected in it. Every pixel outside the region and all such text, with a margin, is set to 0 in every frame before the copy is written. A text can be retained by clicking on it. Text that is almost as dark as the surrounding screen is always removed, because a brighter copy would reveal it. |
+| DICOM header | A new header is built from an empty one. A field that is not listed below cannot be transferred, whether it is private, nested, a comment, an overlay or unknown to the program. |
+| Parts of a file that no viewer displays (EXIF, thumbnails, captions, sound, data after the end) | The copy is created from the pixels alone, as DICOM, PNG or AVI. No byte of the original is transferred, even if its images were already JPEG-compressed. |
+| Names of files and folders | The copy receives a name such as `patient482913_1f0c9a7e.dcm`, with random numbers; it begins with `unknown` if the file does not indicate its patient. Class folders such as `healthy` are preserved only if specified by the user. |
+| Order in which the copies are written | The order is random, so the file times do not reveal the order of the original names. |
+
+Before a copy is written, the original is compared with the approved file; if it has changed, no copy is created.
+Afterwards, each copy is opened again. It is discarded if frames are missing or if any content remains outside the
+approved region. In a PNG file, this means a single pixel that is not 0. DICOM files and videos are stored as JPEG,
+which spreads the retained content over blocks of 16 pixels, so the check begins 16 pixels outside the region.
+
+All omissions are reported. Files that cannot be read are listed with the reason, as are folders without read
+permission, broken links, and videos that could be read only in part. Hidden scans and linked folders are counted. 3D
+volumes, and PNG and TIFF files with several images, are rejected.
+
+## Supported files
+
+| Original | Details | Copy |
+|---|---|---|
+| DICOM, with or without a file name extension | Ultrasound images, cine loops and secondary captures; uncompressed, deflated, RLE, JPEG, JPEG-LS, JPEG 2000, MPEG-2, H.264, HEVC | DICOM |
+| PNG, JPEG, BMP, TIFF | Single images | PNG |
+| MP4, M4V, MOV, AVI, WMV, MKV, MPG, MPEG, WebM, GIF | Cine loops | AVI |
+
+Every other file is listed with the reason, and nothing is copied from it: 3D volumes, reports, archives such as ZIP,
+DICOM data without the file header of PS3.10, and raw data of the scanners, such as `.vol` (GE Voluson) or `.FRM` and
+`.CIN` (Mindray). Export these examinations from the scanner as DICOM.
+
+## Contents of a de-identified DICOM file
+
+The images are saved again as JPEG with quality 95. In 297 public files, this changed a pixel by 0.3 of 255 gray levels
+on average, and by 1.5 in the worst file. The file is always an *Ultrasound Image* or an *Ultrasound Multi-frame Image*.
+
+In addition to the description of the file type and the pixels, the header contains only the following fields:
+
+| Fields | Contents |
+|---|---|
+| `PatientName`, `PatientID` | the new random name |
+| `PatientAge`, `PatientSex` | the original values, if in standard form; ages from 90 are set to 90 |
+| `StudyInstanceUID`, `SeriesInstanceUID`, `SOPInstanceUID` | new unique identifiers, see below |
+| `SeriesNumber`, `InstanceNumber` | 1, 2, 3 in the original order, because an original number can be that of a patient |
+| `ImageType`, `BodyPartExamined`, `Laterality`, `ImageLaterality`, `TransducerType` | type of examination, mode, body part, side and transducer, each only if it is a term defined by the standard |
+| `StageNumber`, `NumberOfStages`, `ViewNumber`, `NumberOfViewsInStage` | the stage of a stress test, if these are numbers from 1 to 99 |
+| `SequenceOfUltrasoundRegions`, `PixelSpacing` or `PixelAspectRatio` | one region around the approved area with the pixel size, if the applicable size is unambiguous |
+| `NumberOfFrames`, `FrameTime` | the frame rate of a cine loop. If the original does not specify it, 20 frames per second are assumed. If the interval between frames varies, every interval is set to the mean |
+| `DerivationDescription`, `LossyImageCompression` and its method and ratio | in fixed sentences: what was set to black, the compression, the assumed frame rate |
+| `PatientIdentityRemoved`, `DeidentificationMethod` and its codes, `LongitudinalTemporalInformationModified` | that identifiers were removed, the method, and the treatment of dates |
+| `BurnedInAnnotation` | `NO`; omitted if detected text was retained |
+| `ContrastBolusAgent` | empty, if a contrast agent was used |
+| birth date, dates and times, referring physician, accession number and others required by the standard | empty |
+
+**Unique identifiers.** DICOM files use long numbers (UIDs) to indicate which files belong to one study and one series.
+Each new UID is derived from the original one and a secret key with HMAC-SHA-256; without the key, no guess can be
+verified. The key is stored in the private folder, so the files of one study remain linked even if some of them are
+de-identified later.
+
+Two options retain more. Both are disabled by default:
+
+| Option | Retained |
+|---|---|
+| Retain scanner manufacturer and model | Both fields, unless they contain a date, a long number, a title such as *Dr* or a word from the names in the header. The retained values are displayed. |
+| Retain dates, shifted | Study, acquisition and content date, shifted back by 1 to 10 years. The number of days is random and the same for all files of a patient, so intervals between visits are preserved. |
+
+A third option also removes age and sex.
+
+The codes are those of DICOM PS3.16, context group 7050: 113100 always, 113101 if no detected text is retained, 113108
+with age or sex, 113107 with shifted dates. Of the items permitted by 113108, only age and sex are retained, never size,
+weight or allergies.
+
+## Responsibilities of the reviewer
+
+The app proposes the region that contains the ultrasound image and sets all text detected in it to black. The reviewer
+verifies that no name, date or number of the patient remains inside the yellow line. Enter approves the file and opens
+the next one. Cine loops play automatically.
+
+- The proposed region [can be incorrect](measurements.md#retained-region). Correct it by dragging its corners or
+  selecting another shape. *Upside down* and *Two images* select the layout of the screen.
+- Backspace reverts the last decision and displays its file again.
+- **The app does not verify the diligence of the review.** A cine loop can be approved before its end, although an
+  identifier may be visible in a single frame only. *Max. projection* and *Min. projection* combine all frames in one
+  image; bright tissue can cover short-lived text in them.
+- The review does not have to wait for the text detection. Text that is detected in a file after its approval is set to
+  black, so less is retained than was displayed, never more. If the detection fails, the approval is withdrawn.
+
+## Confidential data
+
+The folder `PRIVATE_do_not_share` is located inside the folder with the originals. Its table links the new names to the
+patients, and its key generates the new UIDs. Both are needed when files are added later. The folder also stores the
+decisions and the detected regions and text positions, which accelerates the next start. Anyone with access to this
+folder can re-identify every copy, as can anyone with access to the originals, by comparing the images. On Linux and
+macOS, only the user can open the folder, or the user's group if it can read all of the originals. On Windows, the
+folder has the permissions of the folder that contains it.
+
+The app runs only on the local computer. Its server listens on 127.0.0.1, responds only to requests with the random key
+in the address, and instructs the browser to store no copies and to load nothing from other sources. During
+de-identification, messages mask the names of files, because terminals and log files store them.
+
+## Rationale for removing all burned-in text
+
+The program detects text but does not read it, so it cannot distinguish a name from a scanner setting. Removing all text
+usually causes little loss: of 1,977 complete DICOM files ([retained region](measurements.md#retained-region)), 801 had
+text inside the region and lost 0.6% of the region (median). Ten files lost more than 10%, and at most 31%: in eight of
+them, labels or measurements lie over the image, which is small in seven of these, and in two, drawn measurement lines
+were taken for text. Text may be retained if it is essential to the image and contains no identifier.
+
+- **Pixel size and frame rate are preserved without the text**, in the header of a DICOM file. Other settings, such as
+  the frequency in MHz, are lost. PNG and AVI files contain no scale: if measurements are required, record the depth
+  beforehand or retain that text.
+- **Text can bias a model.** Models for the fetal standard plane ([Mikolaj et al.,
+  2023](https://arxiv.org/abs/2303.13918)) and for segmentation ([Lin et al., 2024](https://arxiv.org/abs/2403.06748))
+  depended on text and calipers in the training images. The black areas still indicate where they were located, and a
+  model can learn this as well.
+
+## Known limitations
+
+- **Text over tissue can be missed**, in particular if it is hardly brighter than the tissue, or only two letters long
+  and slanted. The rates are given in [Measurements](measurements.md#detection-of-burned-in-text). Handwriting was not
+  tested.
+- **Very large letters can be missed.** Letters up to a tenth of the shorter side of the image are found, in tests with
+  images of up to 4,000 x 3,000 pixels. Larger ones are not found reliably. The text of a scanner has about a fiftieth
+  of the height.
+- **A click can retain more than intended.** Text that hardly has a gap to its neighbor is retained together with it;
+  brackets show the extent before the click. Retained text is visible in every frame of a cine loop, also in those where
+  another text takes its place.
+- **An interrupted export leaves a folder behind.** If the computer is switched off while copies are written, a folder
+  whose name begins with `.ultrasound_deidentification_unfinished` can remain in the output folder. Linux and macOS hide
+  it. Its last copies may not be verified yet. The next export to the same output folder deletes it; do not share that
+  folder before.
+- **Small characters require a large display.** With six files on the screen, an incorrect border is recognizable, but
+  not an identifier in small characters. In case of doubt, open the file alone. The overview of all files serves to find
+  incorrect regions; nothing can be approved there.
+- **Faces.** A 3D image of a face identifies a person. The program reports a header that indicates a 3D image but does
+  not detect faces: skip such files.
+- **Scanner names.** If manufacturer and model are retained, short additions can pass the automatic rule, for example
+  `E95 SN 4711`, or a surname that occurs nowhere else in the header, as in `E95 Smithers`. The values are displayed for
+  this reason.
+- **Later steps remove nothing.** Annotation tools and training programs copy the images and names they are given.
+  De-identify first.
+- **Rare conditions.** An unusual disease in combination with age and sex can identify a person without any name.
+- **Legal status.** Whether files are considered anonymous depends on the applicable law and the institution. Consult
+  the data protection officer before sharing them.
+
+`ultrasound-deidentification check FOLDER` searches any folder for residual identifiers: names, headers, hidden parts
+and burned-in text. It reports its findings and changes nothing. The absence of findings does not prove the absence of
+identifiers. The app performs this check automatically after writing the de-identified copies, while the user continues.
+Share the copies only after reviewing its result.
+
+The check accounts for every byte of PNG, JPEG, DICOM and NIfTI files, and of AVI videos with JPEG images. Other
+formats, such as TIFF, GIF or MP4, can contain hidden details. They are not searched for these but reported; create
+de-identified copies of them with the app. Data deliberately hidden in the pixel values are not detected.
+
+## Verification
+
+No real identifiers were used: all were synthetic, some of them drawn on public images without names.
+
+| Test | Result | Source |
+|---|---|---|
+| A synthetic name, date or number in every field of the DICOM standard (about 3,700), again inside every sequence (about 1,300), and in private fields | none was transferred to a de-identified file | `tests/test_dicom_privacy.py` |
+| De-identified files checked against the DICOM standard with [dicom-validator](https://github.com/pydicom/dicom-validator) | no error | `tests/test_dicom_standard.py` |
+| 461 public ultrasound files from many scanners, de-identified and checked with `dciodvfy` and `dcentvfy` of [dicom3tools](https://www.dclunie.com/dicom3tools.html) | no error, and no inconsistency within a patient, study or series | manually, in December 2026 |
+| A synthetic name in 154 hiding places in files and around them | `check` reported all of them: 92 by their location, and 62 because it reports every file of that type | `tests/test_hidden_parts.py` for the typical ones |
+| 72 damaged files, truncated or partly overwritten | no interruption, no name in any message | `tests/test_cleaning.py` |
+| 1,200 compressed DICOM files, most of them damaged or with an incorrect header | the app continued, even when the library for rare compression formats terminated | `tests/test_files.py` for the typical ones |
+| A full disk, folders and files without access permission, files that change while being read, two simultaneous users | no earlier copy was lost, and every omission was reported | `tests/test_trouble.py` |
+| Names 3 to 5 of 255 gray levels brighter than a black screen | detected, and black in the copy | `tests/test_text_search.py`, `tests/test_cleaning.py` |
+| 1,998 files in imitated layouts of 35 scanners, with synthetic identifiers in the header, around the scan and on the tissue | header and surroundings: none missed; on the tissue: none of the typical and 0.6% of the difficult identifiers missed | [Measurements](measurements.md#detection-of-burned-in-text) |
+| The ultrasound files of [MIDI-B](https://doi.org/10.7937/cf2p-aw56), the public benchmark for DICOM de-identification | no synthetic identifier was retained | `scripts/measure_midi_b.py` |
+
+If an identifier is found in a de-identified file, report it as described in [SECURITY.md](../SECURITY.md), and never
+attach a patient file.

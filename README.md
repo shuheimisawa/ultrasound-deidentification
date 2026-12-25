@@ -55,6 +55,9 @@ their names are often those of patients. The Setup page offers the original name
 | `fields_report.csv` | What the new files contain, field by field |
 | `PRIVATE_do_not_share/`, inside the folder with the originals | The tables that link copies and folders to originals, and the decisions of the review. It keeps the new names the same in a later run. Never share it |
 
+**Opening a folder again.** The Setup page says how many files of an earlier review are approved, and offers to continue
+with the others, including files added since, or to start over. Patients and files keep their new names either way.
+
 **Further use.** The copies are ordinary DICOM, PNG and AVI files, to be opened with annotation and training software of
 your choice. The DICOM files conform to the standard as checked by
 [dicom-validator](https://github.com/pydicom/dicom-validator) (`tests/test_dicom_standard.py`) and by `dciodvfy`

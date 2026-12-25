@@ -128,9 +128,9 @@ def scans_in_words(folder: Path) -> str:
     return look_at(folder)[0]
 
 
-def look_at(folder: Path) -> tuple[str, set[str]]:
-    """The same, and the folders inside it that hold scans, see `output_folders.folder_of`."""
-    kinds, seen, folders = Counter(), 0, set()
+def look_at(folder: Path) -> tuple[str, set[str], list[str]]:
+    """The same, the folders inside it that hold scans, see `output_folders.folder_of`, and the names of the scans."""
+    kinds, seen, folders, names_of_scans = Counter(), 0, set(), []
     for path in scans_in(folder):
         if seen >= ENOUGH:
             break
@@ -142,9 +142,10 @@ def look_at(folder: Path) -> tuple[str, set[str]]:
             continue
         if kind not in ("mask", ""):
             folders.add(folder_of(inside))
+            names_of_scans.append(inside.as_posix())
     names = {"DICOM": "DICOM file", "photo": "image", "video": "video", "mask": "mask file"}
     words = [f"{kinds[kind]:,} {name}{'s' * (kinds[kind] != 1)}" for kind, name in names.items() if kinds[kind]]
     if not words:
-        return "No scans found", folders
+        return "No scans found", folders, names_of_scans
     listed = f"{', '.join(words[:-1])} and {words[-1]}" if words[1:] else words[0]
-    return "More than " * (seen >= ENOUGH) + listed, folders
+    return "More than " * (seen >= ENOUGH) + listed, folders, names_of_scans

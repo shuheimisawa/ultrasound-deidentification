@@ -294,6 +294,34 @@ def test_the_metadata_to_keep_and_what_happens_to_the_rest(visit, raw_scans, tmp
     expect(page.locator("#saving-fields")).not_to_contain_text("Sex")
 
 
+def test_going_on_with_an_earlier_review_or_beginning_anew(visit, raw_scans, tmp_path):
+    folder = tmp_path / "scans"
+    shutil.copytree(raw_scans, folder)
+    before = load_files(folder)
+    before.remember_decisions()
+    before.approve(0, 1)
+
+    def choose():
+        page = visit(StartPage(tmp_path))
+        expect(page.locator("#before")).to_be_hidden()
+        page.locator("#from").fill(str(folder))
+        page.locator("#from").press("Tab")
+        expect(page.locator("#before-says")).to_have_text("2 files approved, 2 to review. New files are included.")
+        expect(page.get_by_role("radio", name="Continue")).to_be_checked()
+        return page
+
+    page = choose()
+    page.locator("#begin").click()
+    expect(page.get_by_text("2 of 4 to review")).to_be_visible()
+
+    page = choose()
+    expect(page.locator("#anew-says")).to_be_hidden()
+    page.get_by_role("radio", name="Start over").check()
+    expect(page.locator("#anew-says")).to_be_visible()
+    page.locator("#begin").click()
+    expect(page.get_by_text("4 of 4 to review")).to_be_visible()
+
+
 def test_what_is_removed_and_what_the_folders_are_called(visit, raw_scans, tmp_path):
     folder, front = tmp_path / "scans", StartPage(tmp_path)
     for name in ("healthy/Doe_Jane", "disease/Roe_Richard"):

@@ -118,7 +118,7 @@ the next one. Cine loops play automatically.
 ## Confidential data
 
 The folder `PRIVATE_do_not_share` is located inside the folder with the originals. Its table links the new names to the
-patients, and its key generates the new UIDs. Both are needed when files are added later. The folder also stores the
+patients, and its key generates the new UIDs. Both are needed when files are added later or the review is started over. The folder also stores the
 decisions and the detected regions and text positions, which accelerates the next start. Anyone with access to this
 folder can re-identify every copy, as can anyone with access to the originals, by comparing the images. On Linux and
 macOS, only the user can open the folder, or the user's group if it can read all of the originals. The group receives

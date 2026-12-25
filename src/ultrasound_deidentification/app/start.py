@@ -24,6 +24,7 @@ from ultrasound_deidentification.output_folders import (
     rows_to_show,
     with_earlier,
 )
+from ultrasound_deidentification.session import reviewed_before
 from ultrasound_deidentification.who_is_who import PRIVATE_FOLDER
 
 
@@ -84,9 +85,10 @@ class StartPage(FolderPage):
     @changes
     def usual(self, folder: str) -> dict:
         """A folder that was chosen: what is in it, and where the copies would go. `marked`: the same for copies with
-        original names. `tree`: the folders inside it, see `output_folders.rows_to_show`."""
+        original names. `tree`: the folders inside it, see `output_folders.rows_to_show`. `before`: see
+        `session.reviewed_before`."""
         path = existing_folder(folder)
-        scans, folders = look_at(path)
+        scans, folders, names = look_at(path)
         shown = self._numbers[1] if self._numbers[0] == path else {}
         numbers = number_folders(folders, with_earlier(shown, read_numbers(path / PRIVATE_FOLDER)))
         self._numbers = path, numbers
@@ -96,6 +98,7 @@ class StartPage(FolderPage):
             "marked": str(usual_folder(path, folders=ORIGINAL)),
             "scans": scans,
             "tree": rows_to_show(numbers, {*map(folded, self.classes)}),
+            "before": reviewed_before(path, names),
         }
 
     @changes
@@ -123,9 +126,11 @@ class StartPage(FolderPage):
         text: bool = True,
         layout: str = RENAMED,
         kept_folders: Iterable[str] | None = None,
+        anew: bool = False,
     ) -> None:
         """Open the first file, and go on with the others during its review. `keep`: the DICOM fields that stay.
-        `outside`, `text`: what is removed from the image. `layout`, `kept_folders`: see `Session.export`."""
+        `outside`, `text`: what is removed from the image. `layout`, `kept_folders`: see `Session.export`.
+        `anew`: see `Session.remember_decisions`."""
         names, classes = self.kept_folders if kept_folders is None else kept_folders, {*map(folded, self.classes)}
         if (
             not isinstance(keep, list | tuple)
@@ -146,7 +151,11 @@ class StartPage(FolderPage):
             session.folder_numbers = self._numbers[1]
         with session.lock:  # it may be complete already, with notes of its own
             session.notes += [warning] if warning else []
-        session.remember_decisions()
+        try:
+            session.remember_decisions(anew is True)
+        except DataError:
+            session.stop()
+            raise
         self._opening.add(session)
         is_there = session.wait_for_a_file()
         self._opening.remove(session)

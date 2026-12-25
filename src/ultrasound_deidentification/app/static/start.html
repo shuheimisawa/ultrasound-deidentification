@@ -27,6 +27,14 @@
         <div class="found"><p id="found" class="quiet" role="status"></p><button id="view" class="link" type="button" hidden>View all images</button></div>
       </div>
     </section>
+    <section id="before" hidden>
+      <h2 class="over-ticks">Earlier review</h2>
+      <div class="choices">
+        <label class="tick"><input type="radio" name="review" value="continue"><span>Continue<span id="before-says" class="quiet"></span></span></label>
+        <label class="tick"><input type="radio" name="review" value="anew"><span>Start over<span class="quiet">Every file is reviewed again. Patients and files keep the new names they already have.</span></span></label>
+        <p id="anew-says" class="caution" role="status" hidden>Saving then removes earlier copies of files that you have not approved again. Your earlier decisions stay in a backup in the private folder.</p>
+      </div>
+    </section>
     <section>
       <label for="to">Output folder</label>
       <div>

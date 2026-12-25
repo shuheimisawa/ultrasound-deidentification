@@ -59,6 +59,7 @@ from ultrasound_deidentification.text_search import Box
 from ultrasound_deidentification.who_is_who import PRIVATE_FOLDER, counted
 
 DECISIONS_FILE, DECISIONS_LOCK = "PRIVATE_review_decisions.json", "PRIVATE_review_decisions.lock"
+SET_ASIDE_FILE = "PRIVATE_review_decisions_before.json"  # the decisions before the review began anew
 NOT_SEARCHED = "Text detection failed for this file, so it cannot be approved. Skip it."
 NOW_AND_THEN = 30  # seconds: how often it is saved what was found, while files are still being opened
 
@@ -96,6 +97,8 @@ class Session:
         self.now = 0  # the number of the file on the screen
         self._arrival = threading.Condition(self.lock)
         self._saved: dict = {}  # decisions of earlier sessions. Files that are not here yet have only these
+        self._by_content: dict[str, str] = {}  # SHA-256 -> name of the file in `_saved`
+        self._began_anew = -math.inf  # decisions from before this time do not count, see `remember_decisions`
         self._names: dict[Path, str] = {}  # of the files in the table of decisions, see `_called`
         self._found_before = found_before or {}
         self._found_saved_at = -math.inf  # on the clock `time.monotonic`
@@ -328,12 +331,24 @@ class Session:
         self._change(i, kept_text=item.kept_text | boxes if keep else item.kept_text - boxes)
 
     @_one_at_a_time
-    def remember_decisions(self) -> int:
-        """From now on, save every decision in the private folder, and take over the saved ones of unchanged files.
+    def remember_decisions(self, anew: bool = False) -> int:
+        """From now on, save every decision in the private folder, and take over the saved ones of unchanged files, also
+        of those that were renamed or moved inside the folder.
 
-        Returns how many files have a decision.
+        `anew`: take over none, so that every file is reviewed again. The earlier decisions stay in a file of their own
+        (SET_ASIDE_FILE), and the new names of patients and files stay the same. Returns how many files have a decision.
         """
         self._decisions = self.folder / PRIVATE_FOLDER / DECISIONS_FILE
+        if anew:
+            self._began_anew = time.time()  # another tab may still write older ones
+            if any(_was_decided(each) for each in _read_decisions(self._decisions).values()):  # not twice in a row
+                try:
+                    os.replace(self._decisions, self._decisions.with_name(SET_ASIDE_FILE))
+                except OSError as error:
+                    raise DataError(
+                        "The earlier decisions could not be set aside. Close other programs that use the folder "
+                        f"{PRIVATE_FOLDER}, and check that you may write to it."
+                    ) from error
         self._save_decisions()
         return sum(item.status != TO_REVIEW for item in self.items)
 
@@ -342,17 +357,17 @@ class Session:
         """Take over what was decided in another tab or program since."""
         if self._decisions is None:
             return
-        try:
-            saved = json.loads(self._decisions.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            saved = {}
-        self._saved = saved if isinstance(saved, dict) else {}
+        saved = _read_decisions(self._decisions)
+        self._saved = {name: each for name, each in saved.items() if _decided_at(each) > self._began_anew}
+        self._by_content = {str(each.get("sha256")): name for name, each in self._saved.items() if _was_decided(each)}
         for item in self.items:
             self._apply_saved_decision(item)
 
     def _apply_saved_decision(self, item: Item) -> None:
         # The saved decision about a file, if it is newer and the file is still the same
         old = self._saved.get(self._called(item))
+        if not isinstance(old, dict) or old.get("sha256") != item._digest:
+            old = self._decision_before_a_move(item)
         try:
             if old["sha256"] != item._digest or old["status"] not in (TO_REVIEW, APPROVED, SKIPPED):
                 return
@@ -376,6 +391,12 @@ class Session:
             status = TO_REVIEW  # an early version did not save what was black: more could stay than was seen
         item.corners, item.status, item._decided, item._was_black = corners, status, decided, was_black
         self._check_approval(item)
+
+    def _decision_before_a_move(self, item: Item) -> dict | None:
+        # The one about a file with the same content that is no longer at its place. A copy of a file that is still
+        # there is a file of its own: it can stand for another patient
+        name = self._by_content.get(item._digest)
+        return self._saved[name] if name is not None and not os.path.lexists(self.folder / name) else None
 
     def _called(self, item: Item) -> str:
         # Kept, because pathlib needs 40 µs for each name
@@ -490,10 +511,12 @@ class Session:
 
     def _write_decisions(self) -> None:
         entries = [self._entry(item) for item in self.items]
-        if not self.is_complete:  # what was decided about files that are not here yet
-            here = {self._called(item) for item in self.items}
-            later = {name: decision for name, decision in self._saved.items() if name not in here}
-            entries += [json.dumps(later)[1:-1]] * bool(later)
+        # What was decided about files that are not here: not yet, or they are away for now, as on another drive
+        here = {self._called(item) for item in self.items}
+        if away := {name: each for name, each in self._saved.items() if name not in here and isinstance(each, dict)}:
+            contents = {item._digest for item in self.items}  # the others were renamed or moved
+            away = {name: each for name, each in away.items() if each.get("sha256") not in contents}
+            entries += [json.dumps(away)[1:-1]] * bool(away)
         with whole_or_nothing(self._decisions) as file:
             file.write("{" + ", ".join(entries) + "}")
 
@@ -574,6 +597,39 @@ def _is_for_the_group(originals: Path, private: Path) -> bool:
     return all(may(path, stat.S_IRGRP, stat.S_IROTH) for path in files) and all(
         may(path, stat.S_IXGRP, stat.S_IXOTH) for path in on_the_way
     )
+
+
+def _read_decisions(path: Path) -> dict:
+    # Name of the file -> what was decided about it. Empty if there is nothing, or nothing that can be read
+    try:
+        saved = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return saved if isinstance(saved, dict) else {}
+
+
+def _was_decided(saved: object) -> bool:
+    return isinstance(saved, dict) and saved.get("status") in (APPROVED, SKIPPED)
+
+
+def _decided_at(saved: object) -> float:
+    try:
+        return float(saved.get("decided", 1))
+    except (AttributeError, TypeError, ValueError):
+        return 0.0
+
+
+def reviewed_before(folder: Path, names: Iterable[str]) -> dict[str, int]:
+    """What an earlier review of a folder has left behind: how many of the files `names` (relative to it, with /) are
+    approved, skipped, and to review. By their names alone, because reading all files would take long: when they are
+    opened, a file that has changed counts as new, and one that was renamed keeps its decision."""
+    saved, names = _read_decisions(folder / PRIVATE_FOLDER / DECISIONS_FILE), list(names)
+    states = Counter(saved[name]["status"] for name in names if _was_decided(saved.get(name)))
+    return {
+        "approved": states[APPROVED],
+        "skipped": states[SKIPPED],
+        "left": len(names) - states[APPROVED] - states[SKIPPED],
+    }
 
 
 def _why_not_approvable(item: Item) -> str:

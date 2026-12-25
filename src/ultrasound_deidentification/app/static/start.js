@@ -1,5 +1,5 @@
 // The front page: asks for a folder to read and a folder to write to, and then begins.
-import { askJson, attempt, followLastSearch, get, hush, moveOn, tell, waitFor } from "./common.js";
+import { askJson, attempt, count, followLastSearch, get, hush, moveOn, tell, waitFor } from "./common.js";
 import { kept, readFields, showChoices } from "./fields.js";
 import { showGallery } from "./gallery.js";
 import { output, removesSomething, showOutput, showTree, suited } from "./output.js";
@@ -11,6 +11,7 @@ const UNCHANGED = "Original files are never modified.";
 const NOTHING = "No scans found"; // as the server says it
 
 const state = await askJson("state");
+const reviews = [...document.querySelectorAll("[name=review]")];
 let usual = {}, // where the results would go: `plain`, and `marked` if they have their original names
   ownPlace = false; // this folder was chosen by the user, so it stays when the scans change
 
@@ -34,6 +35,17 @@ function check() {
   get("begin").disabled = !get("from").value.trim() || !removesSomething();
 }
 
+/** This folder was reviewed before, at least in part: go on with that unless the user wants to begin anew. */
+function showBefore({ approved = 0, skipped = 0, left = 0 } = {}) {
+  get("before").hidden = !approved && !skipped;
+  get("before-says").textContent =
+    `${count(approved, "file")} approved, ${skipped ? `${skipped} skipped, ` : ""}${left} to review. New files are included.`;
+  for (const each of reviews) each.checked = each.value === "continue";
+  get("anew-says").hidden = true;
+}
+
+const isAnew = () => reviews.some(({ value, checked }) => checked && value === "anew");
+
 /** Copies with their original names go into a folder that says so. */
 function suit() {
   get("to").value = suited(get("to").value.trim(), { ...usual, isOwn: ownPlace });
@@ -47,8 +59,9 @@ async function folderChosen() {
   check();
   readFields("");
   showTree([]);
+  showBefore();
   if (!name) return;
-  const { from, to, marked, scans, tree } = await askJson("usual", { json: { folder: name } });
+  const { from, to, marked, scans, tree, before } = await askJson("usual", { json: { folder: name } });
   if (get("from").value.trim() !== name) return; // something else was chosen by now
   get("from").value = from;
   get("found").textContent = scans;
@@ -57,6 +70,7 @@ async function folderChosen() {
   if (!ownPlace && !(state.folders[0] === from && state.folders[1])) get("to").value = to;
   suit();
   showTree(tree);
+  showBefore(before);
   showEnds();
   attempt(() => readFields(from)); // goes on while other things are chosen
 }
@@ -89,13 +103,15 @@ async function pick(which) {
 
 // ----
 
-const begin = (from, to) => waitFor(["Opening files"], moveOn(STEP, { folder: from, to, keep: kept(), ...output() }));
+const begin = (from, to) =>
+  waitFor(["Opening files"], moveOn(STEP, { folder: from, to, keep: kept(), ...output(), anew: isAnew() }));
 
 for (const button of document.querySelectorAll("[data-for]"))
   button.onclick = () => attempt(() => pick(button.dataset.for));
 get("from").oninput = check;
 get("view").onclick = () => attempt(() => showGallery(get("from").value.trim()));
 get("from").onchange = () => attempt(folderChosen);
+for (const each of reviews) each.onchange = () => (get("anew-says").hidden = !isAnew());
 get("to").oninput = () => {
   get("to-says").textContent = UNCHANGED;
   ownPlace = true;

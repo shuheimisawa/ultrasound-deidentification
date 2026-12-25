@@ -340,10 +340,12 @@ function take(answer) {
     : inside.length
       ? "All detected text is retained. To redact a text region, click it in the image."
       : file.search === "searching"
-        ? `Text detection in progress. Detected text ${file.waits ? "is retained, as selected in Setup" : "is redacted"}.`
+        ? "Text detection in progress. Detected text is redacted."
         : file.search === "searched"
           ? "No text detected inside the retained region."
-          : "";
+          : file.search === "off"
+            ? "Text detection is off, as selected in Setup."
+            : "";
   if (black < inside.length && file.frames > 1)
     get("text-how").textContent +=
       " Retained text is visible in all frames, also where another text takes its place: review the complete loop.";
@@ -381,6 +383,7 @@ function showTimeline() {
 }
 
 const isWaiting = ({ status }) => status === "to review";
+const isSearching = () => files.some(({ search }) => search === "searching"); // never if text stays
 
 /** The files that wait for a decision: first those after file `n`, then those before it. */
 function waitingAfter(n) {
@@ -403,7 +406,7 @@ function showDecision() {
       ? "All files are reviewed."
       : toCome
         ? "The next file opens automatically."
-        : "All files are reviewed. Text detection in the last files is in progress.";
+        : `All files are reviewed.${isSearching() ? " Text detection in the last files is in progress." : ""}`;
   get("state").textContent = together
     ? open
       ? ""
@@ -412,11 +415,9 @@ function showDecision() {
       ? `${file.status === "approved" ? "Approved." : "Skipped: excluded from the output."} ${ended}`.trim()
       : file.search === "failed"
         ? "This file can only be skipped."
-        : file.waits
-          ? "Text detection is in progress. Text stays in this file, so it is marked before you approve."
-          : file.shape
-            ? ""
-            : "Choose the shape of the retained region, or skip the file.";
+        : file.shape
+          ? ""
+          : "Choose the shape of the retained region, or skip the file.";
   // "Excluded from the output" is not true before the next saving, and the folder could be shared until then
   if ((together ? group : [i]).some(n => copied.has(n) && files[n].status !== "approved"))
     get("state").textContent +=
@@ -450,7 +451,7 @@ function addRow(n) {
 function showRest() {
   document.body.classList.toggle("single", files.length === 1 && !problems.length && !notes.length && complete);
   get("rest").replaceChildren(
-    ...(complete
+    ...(complete || !(toCome || isSearching())
       ? []
       : [
           make(

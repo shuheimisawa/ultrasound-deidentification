@@ -2,6 +2,7 @@
 called."""
 
 import errno
+import json
 import shutil
 from pathlib import Path
 
@@ -9,15 +10,23 @@ import cv2
 import pydicom
 import pytest
 
-from test_approvals import forget_what_was_found, named  # noqa: F401 - a fixture
+from test_approvals import named  # noqa: F401 - a fixture
 from test_background import finished
 from test_cleaning import approved, dicom, files_in, photo, picture
-from ultrasound_deidentification import clean_copies
+from ultrasound_deidentification import clean_copies, find_area, text_search
 from ultrasound_deidentification.app.clean import CleanPage
 from ultrasound_deidentification.clean_copies import usual_folder
-from ultrasound_deidentification.deidentify import APPROVED, FAN, POINTED, TO_REVIEW, WHOLE, load_files
+from ultrasound_deidentification.deidentify import (
+    APPROVED,
+    NO_TEXT_NETWORK,
+    POINTED,
+    TO_REVIEW,
+    WHOLE,
+    load_files,
+    load_in_background,
+)
 from ultrasound_deidentification.files import DataError
-from ultrasound_deidentification.item import SEARCHING, TEXT_STAYS
+from ultrasound_deidentification.item import FAILED, OFF, SEARCHED, TEXT_STAYS
 from ultrasound_deidentification.originals import FileProblem
 from ultrasound_deidentification.output_folders import (
     FOLDERS_FILE,
@@ -31,6 +40,8 @@ from ultrasound_deidentification.output_folders import (
     with_earlier,
 )
 from ultrasound_deidentification.privacy_check import find_patient_details
+from ultrasound_deidentification.search import FOUND_FILE
+from ultrasound_deidentification.session import DECISIONS_FILE
 from ultrasound_deidentification.tables import read_rows
 from ultrasound_deidentification.who_is_who import PRIVATE_FOLDER
 
@@ -240,24 +251,73 @@ def test_the_area_around_the_scan_can_stay(named):  # noqa: F811
     assert "area around the scan was not removed" in str(session.export())
 
 
-def test_text_can_stay_and_is_marked(named):  # noqa: F811
+@pytest.fixture
+def searches(monkeypatch) -> list:
+    """Gets an entry for every picture that the network for text sees."""
+    seen, really = [], text_search._score
+    monkeypatch.setattr(text_search, "_score", lambda *asked: seen.append(1) or really(*asked))
+    return seen
+
+
+@pytest.mark.parametrize("region", ["by the network", "by the rules"])
+def test_text_that_stays_is_not_searched_for(region, raw_scans, tmp_path, searches, monkeypatch):
+    """The network for text ran on all frames of all files, although nobody wanted text to be removed."""
+    folder = shutil.copytree(raw_scans, tmp_path / "scans")
+    if region == "by the rules":  # they ask where there is text
+        monkeypatch.setattr(find_area, "by_network", lambda _: None)
+    session = load_in_background(folder, remove_text=False)
+    session.remember_decisions()
+    page = CleanPage(session)
+    for i, item in enumerate(finished(session).items):
+        seen = page.open(i)
+        assert (seen["search"], seen["text"]) == (OFF, []) and TEXT_STAYS in seen["warnings"]
+        if item.undecided:
+            session.keep_whole_image(i)
+        assert (item.keep == item.area).all()
+        session.approve(i)
+    assert not searches
+    load_files(folder, remove_text=False)
+    assert not searches
+    summary = str(session.export())
+    assert "text was not removed" in summary and "not searched for" in summary
+    load_files(folder)
+    assert searches  # the same count sees the search where there is one
+
+
+def test_a_screen_that_was_not_searched_is_not_proposed_as_a_whole(named, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(find_area, "by_network", lambda _: None)
+    monkeypatch.setattr(find_area, "by_both", lambda *_: (None, True))
+    assert load_files(named, remove_text=False).items[0].undecided
+    assert not load_files(named).items[0].undecided
+
+
+def test_a_file_that_was_not_searched_does_not_pass_for_one_without_text(named, searches):  # noqa: F811
+    first = load_files(named, remove_text=False)
+    first.remember_decisions()
+    first.approve(0)
+    saved = named / PRIVATE_FOLDER / FOUND_FILE
+    ((found),) = json.loads(saved.read_text())["found"].values()
+    assert found["text"] is None and found["area"] and not searches
+    second = load_files(named)
+    second.remember_decisions()
+    (item,) = second.items
+    assert searches and item.search == SEARCHED and item.text_inside() and item.status == TO_REVIEW
+    assert not item.keep[item.black_text()].any()
+    # What was found is saved, and outlasts a session without a search
+    searches.clear()
+    load_files(named, remove_text=False).remember_decisions()
+    assert load_files(named).items[0].text == item.text and not searches
+
+
+def test_a_missing_network_for_text_stops_only_those_who_need_it(named, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(text_search, "MODEL", named / "missing.onnx")
     session = load_files(named, remove_text=False)
-    (item,) = session.items
-    assert item.area_shape in (FAN, POINTED) and item.text_that_stays() == item.text_inside() != []
-    assert TEXT_STAYS in item.notes and (item.keep == item.area).all()
-    session.keep_text(0, item.text, keep=False)  # a person can still remove it
-    assert not item.text_that_stays() and TEXT_STAYS not in item.notes
+    assert NO_TEXT_NETWORK not in session.notes
     session.approve(0)
-    assert "text was not removed" in str(session.export())
-
-
-def test_text_that_stays_is_seen_before_an_approval(named):  # noqa: F811
-    session = load_files(named, remove_text=False)
-    session.items[0].search = SEARCHING
-    with pytest.raises(DataError, match="still in progress"):
+    session = load_files(named)
+    assert session.items[0].search == FAILED and NO_TEXT_NETWORK in session.notes
+    with pytest.raises(DataError, match="Text detection failed"):
         session.approve(0)
-    assert session.items[0].status == TO_REVIEW and session.items[0].waits
-    assert CleanPage(session).state()["files"][0]["waits"]
 
 
 @pytest.mark.parametrize("setting", ["remove_text", "remove_outside"])
@@ -281,25 +341,25 @@ def test_a_decision_counts_only_under_the_setting_it_was_made_with(named):  # no
     first.approve(0)
     assert session().items[0].status == APPROVED
     second = session(remove_text=False)
-    assert second.items[0].status == TO_REVIEW and second.items[0].text_that_stays()
-    second.keep_text(0, second.items[0].text, keep=False)
+    assert second.items[0].status == TO_REVIEW
     second.approve(0)
-    again = session(remove_text=False)
-    assert again.items[0].status == APPROVED and not again.items[0].text_that_stays()  # a decision, not the setting
+    assert session(remove_text=False).items[0].status == APPROVED
     third = session()
-    assert third.items[0].status == TO_REVIEW and not third.items[0].text_that_stays()
+    assert third.items[0].status == TO_REVIEW and third.items[0].text_inside() and not third.items[0].text_that_stays()
     fourth = session(remove_outside=False)
     assert fourth.items[0].status == TO_REVIEW and fourth.items[0].area_shape == WHOLE
 
 
-def test_a_decision_about_text_outlasts_a_new_search(named):  # noqa: F811
-    first = load_files(named, remove_text=False)
-    first.remember_decisions()
-    first.keep_text(0, first.items[0].text, keep=False)
-    forget_what_was_found(named)
-    from ultrasound_deidentification.deidentify import load_in_background
-
-    second = load_in_background(named, remove_text=False)
-    second.remember_decisions()
-    finished(second)
-    assert not second.items[0].text_that_stays()
+def test_an_approval_with_a_text_that_was_removed_ends_without_the_search(named):  # noqa: F811
+    """An earlier version searched under this setting, too, and a person could remove a text."""
+    searched = load_files(named)
+    searched.remember_decisions()
+    searched.approve(0)
+    path = named / PRIVATE_FOLDER / DECISIONS_FILE
+    saved = json.loads(path.read_text())
+    for decision in saved.values():
+        decision["keeps"] = [False, True]
+    path.write_text(json.dumps(saved))
+    later = load_files(named, remove_text=False)
+    later.remember_decisions()
+    assert later.items[0].status == TO_REVIEW  # more would stay than was seen

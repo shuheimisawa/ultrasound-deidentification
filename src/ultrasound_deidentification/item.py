@@ -34,7 +34,8 @@ if TYPE_CHECKING:
     from ultrasound_deidentification._slicer.dicom_header import Place
 
 TO_REVIEW, APPROVED, SKIPPED = "to review", "approved", "skipped"
-SEARCHING, SEARCHED, FAILED = "searching", "searched", "failed"  # how far the search for text in a file is
+# How far the search for text in a file is. OFF: text stays, as selected in Setup, so nobody searches for it
+SEARCHING, SEARCHED, FAILED, OFF = "searching", "searched", "failed", "off"
 # The shapes of the area to keep. The picture of a curved probe is a fan with a wide top and four corners. With a phased
 # array, as for hearts, all beams start at one point: a pointed fan with three corners.
 FAN, POINTED, RECTANGLE, WHOLE = "Fan", "Pointed fan", "Rectangle", "Whole image"
@@ -46,7 +47,8 @@ CHOOSE = (
     "image."
 )
 TEXT_STAYS = (
-    "Text was detected, and it stays, as selected in Setup. It is marked in the image: check that it identifies no one."
+    "Text was not searched for, and it stays, as selected in Setup. Check that no text in the retained region "
+    "identifies anyone."
 )
 GLANCE = 800  # pixels: the longer side of a picture for looking at several files at once
 MOVING = 640  # the same for a video that plays there
@@ -68,10 +70,10 @@ class Item:
     number: int = 0  # of the file in its folder, the same in every message
     fps: float = DEFAULT_FPS
     status: str = TO_REVIEW
-    search: str = SEARCHED  # one of the three above
+    search: str = SEARCHED  # one of the four above
     kept_text: frozenset[Box] = frozenset()  # the text that a person wants to keep. All other text becomes black
     undecided: bool = False  # nothing was recognised, so a person has to choose the area
-    # The settings for all files: the area around the scan stays, or text stays, unless a person decides otherwise
+    # The settings for all files: the area around the scan stays unless a person decides otherwise, or text stays
     keeps_outside: bool = False
     keeps_text: bool = False
     folder: str = field(default="", repr=False)  # inside the output folder, chosen when the copies are written
@@ -91,20 +93,18 @@ class Item:
     _found: Found | None = field(default=None, repr=False)
     _found_is_saved: bool = field(default=False, repr=False)
     _notes: list[str] = field(default_factory=list, repr=False)
-    _text_chosen: bool = field(default=False, repr=False)  # `kept_text` is a decision and not only the setting
     _decided: float = field(default=0.0, repr=False)  # when, in seconds, so that the newer of two decisions counts
     _was_black: str = field(default="", repr=False)  # `black_text` when it was approved, `packed`
 
     @property
     def notes(self) -> list[str]:
         """What a person cannot see in the picture, and what is missing before they can approve it."""
-        stays = self.keeps_text and bool(self.text_that_stays())
-        return [CHOOSE] * self.undecided + [TEXT_STAYS] * stays + self._notes
+        return [CHOOSE] * self.undecided + [TEXT_STAYS] * self.keeps_text + self._notes
 
     @property
-    def waits(self) -> bool:
-        """Whether it cannot be approved yet, because text will stay that is not marked on the screen so far."""
-        return self.keeps_text and self.search == SEARCHING
+    def is_settled(self) -> bool:
+        """Whether it is known which text becomes black: what a search has found, or none if nobody searches."""
+        return self.search in (SEARCHED, OFF)
 
     @property
     def text_may_stay(self) -> bool:

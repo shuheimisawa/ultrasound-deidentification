@@ -30,7 +30,9 @@ FOUND_FILE = "PRIVATE_found.json"
 class Found:
     """What was found in a file."""
 
-    text: dict[Box, list[int]]  # every box with text, and the frames that show it, counted from 0
+    # Every box with text, and the frames that show it, counted from 0. None if nobody has searched for text: that must
+    # never pass for a file without any
+    text: dict[Box, list[int]] | None
     area: Corners | None  # by the network of `find_area`
     marked: str = ""  # the pixels of the text itself inside the boxes, `packed`
 
@@ -50,7 +52,9 @@ def found_before(private: Path) -> dict[str, Found]:
             return {}
         return {
             digest: Found(
-                {tuple(box): frames for box, frames in found["text"]}, corners_from(found["area"]), found["marked"]
+                None if found["text"] is None else {tuple(box): frames for box, frames in found["text"]},
+                corners_from(found["area"]),
+                found["marked"],
             )
             for digest, found in saved["found"].items()
         }
@@ -60,7 +64,10 @@ def found_before(private: Path) -> dict[str, Found]:
 
 def remember(private: Path, found: dict[str, Found]) -> None:
     """Save what was found: SHA-256 of the file -> text, its pixels, and area. Nothing else stays saved."""
-    as_lists = {digest: {**vars(each), "text": list(each.text.items())} for digest, each in found.items()}
+    as_lists = {
+        digest: {**vars(each), "text": None if each.text is None else list(each.text.items())}
+        for digest, each in found.items()
+    }
     with whole_or_nothing(private / FOUND_FILE) as file:
         # The same text as from json.dump, which is five times as slow
         file.write(json.dumps({"search": fingerprint(), "found": as_lists}))

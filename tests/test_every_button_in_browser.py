@@ -371,6 +371,13 @@ def test_what_is_removed_and_what_the_folders_are_called(visit, raw_scans, tmp_p
     page.wait_for_selector("body[data-group='0 1']")
     assert (front.outside, front.text, front.layout, front.kept_folders) == (True, False, "renamed", ("healthy",))
     expect(page.locator("#approve")).to_have_text(re.compile("Approve all 2"))
+    expect(page.get_by_text("Text was not searched for")).to_have_count(2)  # each of the two says so
+    page.keyboard.press("g")
+    expect(page.locator("#text-how")).to_have_text("Text detection is off, as selected in Setup.")
+    expect(page.locator("#notes")).to_contain_text("Text was not searched for")
+    expect(page.locator("#all-text")).to_be_hidden()
+    page.keyboard.press("g")
+    page.wait_for_selector("body.several")
     page.wait_for_timeout(900)
     page.keyboard.press("Enter")
     page.locator("#save:enabled").click()

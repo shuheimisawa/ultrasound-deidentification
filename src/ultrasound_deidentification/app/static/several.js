@@ -206,7 +206,6 @@ export class Several {
     if (!this.ready.has(n)) return;
     const { file } = await this.ready.get(n),
       tile = this.tiles.get(n);
-    if (file.waits && !values.waits && tile) tile.since = performance.now(); // the marks of its text are new
     Object.assign(file, values);
     if (!tile?.picture) return;
     tile.area = asPath(file.area);
@@ -258,9 +257,7 @@ export class Several {
             ? ["cannot be approved"]
             : !shape
               ? ["region required"]
-              : file.waits
-                ? ["detecting text"]
-                : [frames > 1 ? count(frames, "frame") : "image"]),
+              : [frames > 1 ? count(frames, "frame") : "image"]),
     );
   }
 

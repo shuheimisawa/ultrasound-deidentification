@@ -132,8 +132,6 @@ class Session:
         """
         with self.lock:
             item.text, item.dark_text, item.search = text, dark, SEARCHED
-            if item.keeps_text and not item._text_chosen:
-                item.kept_text = frozenset(text)
             item._notes += notes
             self._announce(item)
 
@@ -173,7 +171,7 @@ class Session:
         if item._at is None:  # its text was found before it is here
             return
         self._apply_saved_decision(item)
-        if item.search == SEARCHED:
+        if item.is_settled:
             item.kept_text = frozenset(item.kept_text & item.text.keys())
         self._check_approval(item)
         self.news.append(item._at)
@@ -182,10 +180,9 @@ class Session:
         # An approval of an earlier session, of another program, or from before the search for text was over
         if item.status != APPROVED:
             return
-        searched = item.search == SEARCHED
-        if _why_not_approvable(item) or searched and item.shows_more():
+        if _why_not_approvable(item) or item.is_settled and item.shows_more():
             self._decide([item._at], TO_REVIEW)
-        elif searched:
+        elif item.is_settled:
             item._was_black = packed(item.black_text())
 
     @_one_at_a_time
@@ -207,11 +204,9 @@ class Session:
         """A person has reviewed the file, or several at once, and found no identifiers in the retained region.
 
         They do not have to wait for the search for text: what it still finds becomes black, so less stays than they
-        have seen, never more. Only where text stays do they wait, to see it marked.
+        have seen, never more.
         """
         for item in (self.items[i] for i in files):  # all of them first, so that nothing is half done
-            if item.waits:
-                raise DataError("Text detection is still in progress. Detected text stays, so it has to be seen first.")
             if why_not := _why_not_approvable(item):
                 raise DataError(why_not)
         for item in (self.items[i] for i in files):
@@ -379,12 +374,12 @@ class Session:
             corners, undecided = corners_from(old["corners"]), bool(old["undecided"])
             if not as_now[0]:
                 corners, undecided = item.corners, item.undecided
-            chosen = as_now[1] and old["kept_text"] is not None
-            kept_text = frozenset(map(tuple, old["kept_text"])) if chosen else item.kept_text
-            if item.search == SEARCHED:  # otherwise it is not known yet which text there is
+            # None: saved by an earlier version, before it was known which text there is
+            kept_text = frozenset(map(tuple, old["kept_text"] or ())) if as_now[1] else item.kept_text
+            if item.is_settled:  # otherwise it is not known yet which text there is
                 kept_text = frozenset(kept_text & item.text.keys())
             was_black, status = _black_before(old.get("was_black", ""), item.shape), old["status"]
-            item.undecided, item.kept_text, item._text_chosen = undecided, kept_text, chosen
+            item.undecided, item.kept_text = undecided, kept_text
         except (KeyError, TypeError, ValueError, zlib.error):
             return
         if status == APPROVED and not (was_black and all(as_now)):
@@ -524,11 +519,9 @@ class Session:
         """The decision about a file as JSON text. It is kept until something about it changes: the decisions about all
         files are saved with every single one, and the user should not wait for that, even with 10,000 files."""
         corners = item.corners and dict(item.corners)
-        # Not known yet which text there is, so nothing was decided about it
-        is_open = item.waits and not item._text_chosen
         decision = (
             *(item._digest, item.status, corners, item.undecided, item.kept_text, item._decided, item._was_black),
-            *(is_open, item.keeps_outside, item.keeps_text),
+            *(item.keeps_outside, item.keeps_text),
         )
         before, text = self._entries.get(item.source, (None, ""))
         if before != decision:
@@ -537,7 +530,7 @@ class Session:
                 "status": item.status,
                 "corners": corners,
                 "undecided": item.undecided,
-                "kept_text": None if is_open else sorted(item.kept_text),
+                "kept_text": sorted(item.kept_text),
                 "keeps": [item.keeps_outside, item.keeps_text],
                 "decided": item._decided,
                 "was_black": item._was_black,

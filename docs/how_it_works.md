@@ -45,9 +45,15 @@ Step 2 decodes in three ways (`files.py`). Pillow opens images, and the usual JP
 videos. pydicom with python-gdcm, a required package, decodes the rarer kinds of DICOM compression. GDCM crashes on some
 damaged images, so `decoder.py` runs it in a separate process: the app continues and lists the file as damaged.
 
+With *Text* switched off on the front page, step 5 does not take place: `text_search.py` is not called, `Item.search` is
+`"off"`, and the review shows no text regions. `Found.text` is then saved as `null`, not as an empty list, so a later
+start with *Text* switched on searches these files. Results of an earlier search stay saved for such a start.
+
 If the region network is not sure enough in step 3, `find_area.by_rules` proposes a region from brightness and motion
 after step 5. If this region leaves out more than 15 % of what the network has marked, the network's own shape is
 proposed (`find_area.by_both`). If the rules find nothing, the file has no proposal, and the person chooses the region.
+The same applies if they would propose the full image and nobody has searched for text, because it could be a screen
+full of text.
 
 `Item.keep` is the one definition of what stays: the pixels inside the corners, without the text (`Item.black_text`)
 that the person did not mark as retained. The text itself becomes black, not the box around it: the box is the place to
@@ -92,7 +98,7 @@ automatically: `search.fingerprint` changes with both files.
 | Network | Effect | Message |
 |---|---|---|
 | Region | `find_area._network` returns `None`, `by_network` returns `None`, and the rules propose every region | `deidentify.NO_REGION_NETWORK`, a note of the session |
-| Text | `text_search._network` raises, so every search fails and no file can be approved: a file never passes as free of text without a search | `deidentify.NO_TEXT_NETWORK`, a note of the session |
+| Text | `text_search._network` raises, so every search fails and no file can be approved: a file never passes as free of text without a search. With *Text* switched off, files can be approved, and the check of the copies reports that it could not read them | `deidentify.NO_TEXT_NETWORK`, a note of the session |
 
 ## Order of the work in the background
 
@@ -143,7 +149,9 @@ Each rule has one place that enforces it, and a test that fails without it.
 | Every change after an approval withdraws it | `Session._change` | `test_cleaning.py::test_every_change_withdraws_the_approval` |
 | An approval covers what the person saw, never more | `CleanPage._approve` compares corners and retained text with the page; `Item.shows_more` | `test_app.py::test_approving_and_taking_it_back`, `test_app.py::test_several_files_at_once`, `test_approvals.py` |
 | No copy while files are still being opened | `Session.export`: `is_complete` | `test_background.py::test_what_is_found_after_the_approval_becomes_black` |
-| A setting that leaves text in the picture lets nobody approve before the text is marked, and a decision made under another setting does not count | `Item.waits` in `Session.approve`; `Session._apply_saved_decision` | `test_output.py::test_text_that_stays_is_seen_before_an_approval`, `test_output.py::test_a_decision_counts_only_under_the_setting_it_was_made_with` |
+| With *Text* switched off, the text network does not run while files are opened and reviewed, and the review says so | `deidentify._open`; `item.TEXT_STAYS` | `test_output.py::test_text_that_stays_is_not_searched_for` |
+| A file that nobody searched for text never passes for one without text | `Found.text` is `None`, and `deidentify._open` then searches | `test_output.py::test_a_file_that_was_not_searched_does_not_pass_for_one_without_text` |
+| A decision made under another setting does not count | `Session._apply_saved_decision` | `test_output.py::test_a_decision_counts_only_under_the_setting_it_was_made_with` |
 | A copy does not claim to be free of names if a setting leaves more in it | `Item.text_may_stay` | `test_output.py::test_a_copy_with_more_in_it_does_not_claim_to_be_free_of_names` |
 | No original folder name in the output, unless it was selected | `output_folders.new_folders` | `test_output.py::test_folders_stay_inside_folders_and_get_new_names` |
 | Original names go only into an output folder whose name says so | `clean_copies._check_folders`: `MARK` | `test_output.py::test_original_names_go_only_into_a_folder_that_says_so` |

@@ -320,7 +320,6 @@ class CleanPage(Page):
             "frames": item.n_frames,
             "status": item.status,
             "search": item.search,
-            "waits": item.waits,
             "shape": item.area_shape,
             # Another number for every other area, as a part of the address of `small`: a browser keeps what it has seen
             "drawn": zlib.crc32(repr(item.corners).encode()) % 10**9,

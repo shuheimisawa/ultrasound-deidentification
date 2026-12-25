@@ -22,7 +22,7 @@ and files.
 | Setting | Consequences |
 |---|---|
 | The area around the scan stays | The proposed region is the full image. Detected text is still removed; text that is not detected remains visible. |
-| Text stays | The text detection still runs. Text is marked in the review, a file with text shows a warning, and no file can be approved before its detection is complete. A click removes a text. |
+| Text stays | The text detection does not run while files are opened and reviewed. All text in the retained region stays, also text that is almost as dark as its surroundings: a brighter copy would reveal it. No text is marked, a single text cannot be removed, and every file shows a warning. The residual-identifier check after saving still searches the copies for text and reports it. |
 | Original names of folders and files | The name of the output folder has to contain `MAY_CONTAIN_PHI`; otherwise nothing is written. Its copies are never mixed with those of other settings. The residual-identifier check still reports the names. |
 
 The summary after saving states each of these settings. With one of the first two, a DICOM copy does not state that its

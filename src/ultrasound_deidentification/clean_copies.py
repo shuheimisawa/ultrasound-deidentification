@@ -666,7 +666,10 @@ def _export_notes(written: list[Item], unclear: int, folders: str) -> list[str]:
             * bool(n)
         )
     if any(item.keeps_text for item in written):
-        notes.append("WARNING: text was not removed from the images, except where it was selected during the review.")
+        notes.append(
+            "WARNING: text was not removed from the images and not searched for, as selected in Setup. Any names in "
+            "the retained regions are still there, also those that are too dark to be seen."
+        )
     if any(item.keeps_outside for item in written):
         notes.append(
             "WARNING: the area around the scan was not removed, except where a region was selected during the review. "

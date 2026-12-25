@@ -49,7 +49,7 @@ function showImage() {
     ? text
       ? "The area around the scan stays. Text that is not detected can still show a name."
       : "Select at least one. Otherwise nothing is removed from the image."
-    : "Text inside the scan area stays, including any names.";
+    : "Text inside the scan area stays, including any names. It is not searched for, and not marked in the review.";
 }
 
 /** The folders of another input folder. */

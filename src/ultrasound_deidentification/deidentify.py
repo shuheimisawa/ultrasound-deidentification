@@ -40,6 +40,7 @@ from ultrasound_deidentification.item import (
     BRIGHTEST,
     FAN,
     FANS,
+    OFF,
     POINTED,
     RECTANGLE,
     SEARCHING,
@@ -162,9 +163,9 @@ def load_files(
     is passed over, and so are hidden files: a note says how many of them are scans.
     `keep_folders`: names of class folders, such as healthy and disease, that stay in the export. Other folders get new
     names, because they are often called after patients, see `Session.export`. `remove_outside` and `remove_text`:
-    whether the proposal removes everything around the scan, and text; one of them has to. A `patients.csv` (columns
-    file and patient) in the folder says who is who where the files do not. `progress(done, total)` is called after each
-    file.
+    whether the proposal removes everything around the scan, and text; one of them has to. Without `remove_text`, nobody
+    searches for text, and all of it stays inside the region. A `patients.csv` (columns file and patient) in the folder
+    says who is who where the files do not. `progress(done, total)` is called after each file.
     """
     opening = _Opening(folder, keep_folders, remove_outside, remove_text)
     opening.run(progress or (lambda done, total: None))
@@ -288,7 +289,7 @@ class _Opening:
                 if self._belongs(path)
             ],
             [
-                *_notes_on_networks(),
+                *_notes_on_networks(searches_text=not self.keeps["keeps_text"]),
                 *_folder_notes(self.root, self.listing, self.classes),
                 *_note_on_outlines(len(self.outlines)),
                 *table_notes(self.table, (self._inside(path) for _, path in self.numbered)),
@@ -360,6 +361,9 @@ def _open(
     5. Text: a second network searches the frames (`text_search.text_in_frames`). `session.searched` records what it
        found, which becomes black in the copy.
 
+    If text stays (`keeps_text`), it is never searched for: step 5 is left out, and in step 3 the rules go without the
+    places with text, unless an earlier session has found them.
+
     Steps 1 to 3 and every part of step 5 wait for one of the search threads (`text_search.networks`), which take first
     what a person needs first. What an earlier session found in the same file (`found_before`) is not searched again.
     """
@@ -396,14 +400,22 @@ def _open(
         if area:
             corners, is_proposed = None if area_pixels(area, brightest.shape).all() else area, True
         else:  # the rules need to know where there is text
-            text, marked = text_there(soon) if text is None else (text, marked)
+            if text is None and not keeps["keeps_text"]:
+                text, marked = text_there(soon)
             # In a search thread, too: every thread that uses a network keeps one of its own
-            corners, is_proposed = networks.do(soon, lambda: find_area.by_both(picture.frames, brightest, text))
+            corners, is_proposed = networks.do(soon, lambda: find_area.by_both(picture.frames, brightest, text or {}))
+            if text is None and corners is None:  # it may be a screen full of text, so a person has to decide
+                is_proposed = False
         item = _item(path, kind, picture, brightest, digest, corners, is_proposed)
         item._glance, item.keeps_outside, item.keeps_text = glance, keeps["keeps_outside"], keeps["keeps_text"]
         if item.keeps_outside:  # the scan was found all the same, in case a person wants to cut it out
             item.corners, item.undecided = None, False
-        item._found_is_saved, is_shown = found is not None, text is None
+        item._found_is_saved = found is not None and (item.keeps_text or found.text is not None)
+        if item.keeps_text:  # `text` is None if nobody has ever searched, so a later session with the search does
+            item.search, item._found = OFF, Found(text, area, marked)
+            here(item)
+            return
+        is_shown = text is None
         if is_shown:  # step 4, before the text is known
             item._open = weakref.ref(picture.frames)
             here(item)
@@ -489,8 +501,9 @@ def _folder_notes(root: Path, listing: Listing, classes: dict[str, str]) -> list
     return notes
 
 
-def _notes_on_networks() -> list[str]:
-    return [NO_TEXT_NETWORK] * (not text_search.is_usable()) + [NO_REGION_NETWORK] * (not find_area.is_usable())
+def _notes_on_networks(searches_text: bool) -> list[str]:
+    no_text = searches_text and not text_search.is_usable()
+    return [NO_TEXT_NETWORK] * no_text + [NO_REGION_NETWORK] * (not find_area.is_usable())
 
 
 def _note_on_outlines(n: int) -> list[str]:

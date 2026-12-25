@@ -9,6 +9,8 @@ const CUSTOM = "Custom",
   },
   LISTS = { kept: "Kept", replaced: "Replaced with new values", removed: "Removed" };
 
+const NO_FOLDER = "Select an input folder to see every field in your files, and what happens to it.";
+
 let presets, ticks, found; // `found`: the fields of the files in the folder, once they are known
 
 /** The fields that stay. */
@@ -40,6 +42,7 @@ export function showChoices(state) {
       ),
     ),
   );
+  get("field-count").textContent = NO_FOLDER;
   show();
 }
 
@@ -50,8 +53,7 @@ function tick({ name, label }, checked) {
 }
 
 function choose(name) {
-  if (name === CUSTOM) get("choose").open = true;
-  else for (const box of ticks) box.checked = presets[name].includes(box.value);
+  if (name !== CUSTOM) for (const box of ticks) box.checked = presets[name].includes(box.value);
   show(name);
 }
 
@@ -92,7 +94,7 @@ let asked = 0;
 export async function readFields(folder) {
   const mine = ++asked;
   found = undefined;
-  get("field-count").textContent = folder ? "Reading the metadata of your files" : "";
+  get("field-count").textContent = folder ? "Reading the metadata of your files" : NO_FOLDER;
   showFields();
   if (!folder) return;
   await askJson("read_fields", { json: { folder } });

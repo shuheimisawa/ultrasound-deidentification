@@ -39,7 +39,8 @@ async function folderChosen() {
   get("found").textContent = "";
   get("view").hidden = true;
   check();
-  if (!name) return readFields("");
+  readFields("");
+  if (!name) return;
   const { from, to, scans } = await askJson("usual", { json: { folder: name } });
   if (get("from").value.trim() !== name) return; // something else was chosen by now
   get("from").value = from;

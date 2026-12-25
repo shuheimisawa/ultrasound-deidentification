@@ -27,7 +27,6 @@ body.plain { display: block; height: auto; min-height: 100vh; overflow: auto; ba
 #step details { margin-top: 16px; }
 #step summary { width: max-content; cursor: pointer; font-weight: 500; }
 #step #field-count { margin-top: 24px; }
-#field-count:empty { display: none; }
 
 /* A few choices beside each other: one is pressed */
 #presets { display: flex; width: max-content; max-width: 100%; border: 1px solid var(--ink); border-radius: 2px; }

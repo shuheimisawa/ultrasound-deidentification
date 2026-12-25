@@ -253,6 +253,8 @@ def test_the_metadata_to_keep_and_what_happens_to_the_rest(visit, raw_scans, tmp
     ticks = page.locator("#groups input:checked")
     expect(pressed).to_have_text("Standard")
     expect(ticks).to_have_count(5)
+    expect(page.get_by_label("Sex", exact=True)).to_be_visible()  # the choices are there before any folder
+    expect(said).to_contain_text("Select an input folder")
     expect(page.locator("#see")).to_be_hidden()
     page.locator("#from").fill(str(folder))
     page.locator("#from").press("Tab")
@@ -272,9 +274,8 @@ def test_the_metadata_to_keep_and_what_happens_to_the_rest(visit, raw_scans, tmp
     expect(ticks).to_have_count(12)
     expect(lists.nth(2)).to_contain_text("Patient's Sex")
     assert numbers()[0] == total and numbers()[1] < removed
-    # Custom changes nothing by itself. It opens the choices, and a tick that fits a preset names that preset
+    # Custom changes nothing by itself, and a tick that fits a preset names that preset
     page.locator("#presets").get_by_text("Custom").click()
-    expect(page.locator("#choose")).to_have_attribute("open", "")
     expect(ticks).to_have_count(12)
     page.get_by_label("Sex", exact=True).click()
     expect(pressed).to_have_text("Custom")
@@ -301,7 +302,7 @@ def test_a_folder_without_dicom_files_has_no_metadata_to_keep(visit, tmp_path):
     expect(page.locator("#see")).to_be_hidden()
     page.locator("#from").fill("")
     page.locator("#from").press("Tab")
-    expect(page.locator("#field-count")).to_be_hidden()
+    expect(page.locator("#field-count")).to_contain_text("Select an input folder")
 
 
 def test_a_page_of_a_program_that_has_ended_says_so(visit, session):

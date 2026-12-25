@@ -12,8 +12,22 @@ number.
 | Burned-in text (part of the pixel data) | Only the region approved by a person is retained, without the text detected in it. Every pixel outside the region and all such text, with a margin, is set to 0 in every frame before the copy is written. A text can be retained by clicking on it. Text that is almost as dark as the surrounding screen is always removed, because a brighter copy would reveal it. |
 | DICOM header | A new header is built from an empty one. A field that is not listed below cannot be transferred, whether it is private, nested, a comment, an overlay or unknown to the program. |
 | Parts of a file that no viewer displays (EXIF, thumbnails, captions, sound, data after the end) | The copy is created from the pixels alone, as DICOM, PNG or AVI. No byte of the original is transferred, even if its images were already JPEG-compressed. |
-| Names of files and folders | The copy receives a name such as `patient482913_1f0c9a7e.dcm`, with random numbers; it begins with `unknown` if the file does not indicate its patient. Class folders such as `healthy` are preserved only if specified by the user. |
+| Names of files and folders | The copy receives a name such as `patient482913_1f0c9a7e.dcm`, with random numbers; it begins with `unknown` if the file does not indicate its patient. The structure of the folders is kept, and each folder receives a number: `folder_01/folder_01_02`. The numbers are drawn at random, because the order of the original names could reveal something. A folder name such as `healthy` stays only if the user selects it, and the Setup page offers this only for names that consist of known generic words. |
 | Order in which the copies are written | The order is random, so the file times do not reveal the order of the original names. |
+
+**Settings that retain more.** All of the above describes the default settings. The Setup page can switch off the
+removal of the area around the scan or the removal of text, but not both, and it can keep the original names of folders
+and files.
+
+| Setting | Consequences |
+|---|---|
+| The area around the scan stays | The proposed region is the full image. Detected text is still removed; text that is not detected remains visible. |
+| Text stays | The text detection still runs. Text is marked in the review, a file with text shows a warning, and no file can be approved before its detection is complete. A click removes a text. |
+| Original names of folders and files | The name of the output folder has to contain `MAY_CONTAIN_PHI`; otherwise nothing is written. Its copies are never mixed with those of other settings. The residual-identifier check still reports the names. |
+
+The summary after saving states each of these settings. With one of the first two, a DICOM copy does not state that its
+image is free of identifiers (`BurnedInAnnotation`, code 113101). A review decision counts only for the settings under
+which it was made: after a change, the files have to be approved again.
 
 Before a copy is written, the original is compared with the approved file; if it has changed, no copy is created.
 Afterwards, each copy is opened again. It is discarded if frames are missing or if any content remains outside the
@@ -59,7 +73,7 @@ In addition to the description of the file type and the pixels, the header conta
 | `NumberOfFrames`, `FrameTime` | the frame rate of a cine loop. If the original does not specify it, 20 frames per second are assumed. If the interval between frames varies, every interval is set to the mean |
 | `DerivationDescription`, `LossyImageCompression` and its method and ratio | in fixed sentences: what was set to black, the compression, the assumed frame rate |
 | `PatientIdentityRemoved`, `DeidentificationMethod` and its codes, `LongitudinalTemporalInformationModified` | that identifiers were removed, the method, and the treatment of dates |
-| `BurnedInAnnotation` | `NO`; omitted if detected text was retained |
+| `BurnedInAnnotation` | `NO`; omitted if detected text was retained, or if a setting retains text or the area around the scan |
 | `ContrastBolusAgent` | empty, if a contrast agent was used |
 | birth date, dates and times, referring physician, accession number and others required by the standard | empty |
 

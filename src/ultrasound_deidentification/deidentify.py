@@ -20,7 +20,6 @@ import contextlib
 import re
 import tempfile
 import threading
-import unicodedata
 import weakref
 from collections.abc import Callable, Iterable
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -54,6 +53,7 @@ from ultrasound_deidentification.item import (
 from ultrasound_deidentification.names import (
     STRUCTURES_FILE,
     counts_patients,
+    folded,
     is_outline,
     label,
     new_ending,
@@ -138,6 +138,7 @@ ALMOST_BLACK = (
     "scanner with higher brightness."
 )
 DARK_TEXT = "Text with almost no contrast to its background was detected. It is redacted in the new file."
+NOTHING_REMOVED = "Select at least one thing to remove. Otherwise nothing is removed from the image."
 CLOSED = "access denied, so its contents are missing here"
 NO_TEXT_NETWORK = (
     "The network for text detection is missing or damaged, so no file can be approved. Install the program again."
@@ -149,22 +150,30 @@ NO_REGION_NETWORK = (
 
 
 def load_files(
-    folder: str | Path, keep_folders: Iterable[str] = (), progress: Callable[[int, int], None] | None = None
+    folder: str | Path,
+    keep_folders: Iterable[str] = (),
+    progress: Callable[[int, int], None] | None = None,
+    remove_outside: bool = True,
+    remove_text: bool = True,
 ) -> Session:
     """Open every DICOM file, photo and video in a folder and propose what to keep of each.
 
     Files that cannot be used are in `session.problems`, and so are folders that cannot be opened. The private table
     is passed over, and so are hidden files: a note says how many of them are scans.
-    `keep_folders`: names of class folders, such as healthy and disease, to have again in the export. Other folder names
-    are dropped, because they are often patient names. A `patients.csv` (columns file and patient) in the folder says
-    who is who where the files do not. `progress(done, total)` is called after each file.
+    `keep_folders`: names of class folders, such as healthy and disease, that stay in the export. Other folders get new
+    names, because they are often called after patients, see `Session.export`. `remove_outside` and `remove_text`:
+    whether the proposal removes everything around the scan, and text; one of them has to. A `patients.csv` (columns
+    file and patient) in the folder says who is who where the files do not. `progress(done, total)` is called after each
+    file.
     """
-    opening = _Opening(folder, keep_folders)
+    opening = _Opening(folder, keep_folders, remove_outside, remove_text)
     opening.run(progress or (lambda done, total: None))
     return opening.session
 
 
-def load_in_background(folder: str | Path, keep_folders: Iterable[str] = ()) -> Session:
+def load_in_background(
+    folder: str | Path, keep_folders: Iterable[str] = (), remove_outside: bool = True, remove_text: bool = True
+) -> Session:
     """The same, but the session is there at once, and its first files can be reviewed while the others arrive.
 
     A file arrives as soon as the area of its scan is known. The search for text takes much longer and goes on while the
@@ -174,7 +183,7 @@ def load_in_background(folder: str | Path, keep_folders: Iterable[str] = ()) -> 
     The next AHEAD files are opened first, so that the next pictures are there without a wait. Then the files on the
     screen are searched and those that follow, and at last those that were passed already.
     """
-    opening = _Opening(folder, keep_folders)
+    opening = _Opening(folder, keep_folders, remove_outside, remove_text)
     session = opening.session
 
     def run() -> None:
@@ -216,9 +225,14 @@ def _memory(path: Path) -> float:
 class _Opening:
     """Opens the files of one folder for a session: which files, in which order, and within which limits."""
 
-    def __init__(self, folder: str | Path, keep_folders: Iterable[str]):
+    def __init__(
+        self, folder: str | Path, keep_folders: Iterable[str], remove_outside: bool = True, remove_text: bool = True
+    ):
+        if not remove_outside and not remove_text:
+            raise DataError(NOTHING_REMOVED)
         self.root = Path(folder).resolve()
-        self.classes = {_folded(name): name for name in keep_folders}
+        self.classes = {folded(name): name for name in keep_folders}
+        self.keeps = {"keeps_outside": not remove_outside, "keeps_text": not remove_text}
         self.listing = look_into(self.root)
         # Segmentation masks are no scans: they are counted for a note, and not opened
         self.outlines = {path for path in self.listing.files if self._belongs(path) and is_outline(self._inside(path))}
@@ -236,6 +250,7 @@ class _Opening:
         self.short = counts_patients(self._inside(path).as_posix() for _, path in self.numbered)
         self.found_before = search.found_before(self.root / PRIVATE_FOLDER)
         self.session = Session(self.root, len(self.numbered), self.found_before)
+        self.session.kept_folders = self.classes
         self.room = _Room()
 
     def _inside(self, path: Path) -> Path:
@@ -301,7 +316,7 @@ class _Opening:
                 raise FileProblem("it is a link to a missing file" if path.is_symlink() else "it is not a regular file")
             if not (kind := kind_of(path)):
                 raise FileProblem("this file format is not supported. Export the examination as DICOM, PNG or MP4")
-            _open(path, kind, number, session, self.found_before, partial(self._arrive, number, arrives))
+            _open(path, kind, number, session, self.found_before, partial(self._arrive, number, arrives), self.keeps)
         except Exception as error:  # noqa: BLE001 - damaged files fail in many ways; every one is listed
             if not arrives.done():
                 arrives.set_result(Finding(label(path, number), reason(error), path=path))
@@ -312,12 +327,9 @@ class _Opening:
             is_over.set()
 
     def _arrive(self, number: int, arrives: Future, item: Item) -> None:
-        """A person can look at this file. It gets what the folder says about it: number, class folders and patient."""
+        """A person can look at this file. It gets what the folder says about it: its number and the patient."""
         inside = self._inside(item.source)
         item.number = number
-        item.folder = "/".join(
-            self.classes[_folded(part)] for part in inside.parts[:-1] if _folded(part) in self.classes
-        )
         item._patient = (
             self.table.get(listed_as(self.table, inside))
             or item._patient
@@ -328,7 +340,13 @@ class _Opening:
 
 
 def _open(
-    path: Path, kind: str, number: int, session: Session, found_before: dict[str, Found], here: Callable[[Item], None]
+    path: Path,
+    kind: str,
+    number: int,
+    session: Session,
+    found_before: dict[str, Found],
+    here: Callable[[Item], None],
+    keeps: dict[str, bool],
 ) -> None:
     """The path of one file, from its bytes to a proposal that a person reviews.
 
@@ -382,7 +400,9 @@ def _open(
             # In a search thread, too: every thread that uses a network keeps one of its own
             corners, is_proposed = networks.do(soon, lambda: find_area.by_both(picture.frames, brightest, text))
         item = _item(path, kind, picture, brightest, digest, corners, is_proposed)
-        item._glance = glance
+        item._glance, item.keeps_outside, item.keeps_text = glance, keeps["keeps_outside"], keeps["keeps_text"]
+        if item.keeps_outside:  # the scan was found all the same, in case a person wants to cut it out
+            item.corners, item.undecided = None, False
         item._found_is_saved, is_shown = found is not None, text is None
         if is_shown:  # step 4, before the text is known
             item._open = weakref.ref(picture.frames)
@@ -448,14 +468,9 @@ def _item(
     return item
 
 
-def _folded(name: str) -> str:
-    # macOS stores accents as separate characters
-    return unicodedata.normalize("NFC", name).lower()
-
-
 def _folder_notes(root: Path, listing: Listing, classes: dict[str, str]) -> list[str]:
     notes = []
-    if absent := sorted(classes[key] for key in classes.keys() - {_folded(path.name) for path in listing.folders}):
+    if absent := sorted(classes[key] for key in classes.keys() - {folded(path.name) for path in listing.folders}):
         notes.append(
             f"No folder is named {' or '.join(absent)}. Check the spelling: otherwise, the new files carry no class "
             "information."

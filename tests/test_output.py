@@ -1,0 +1,305 @@
+"""What the front page settles about the output: which parts of the pictures are removed, and what the folders are
+called."""
+
+import errno
+import shutil
+from pathlib import Path
+
+import cv2
+import pydicom
+import pytest
+
+from test_approvals import forget_what_was_found, named  # noqa: F401 - a fixture
+from test_background import finished
+from test_cleaning import approved, dicom, files_in, photo, picture
+from ultrasound_deidentification import clean_copies
+from ultrasound_deidentification.app.clean import CleanPage
+from ultrasound_deidentification.clean_copies import usual_folder
+from ultrasound_deidentification.deidentify import APPROVED, FAN, POINTED, TO_REVIEW, WHOLE, load_files
+from ultrasound_deidentification.files import DataError
+from ultrasound_deidentification.item import SEARCHING, TEXT_STAYS
+from ultrasound_deidentification.originals import FileProblem
+from ultrasound_deidentification.output_folders import (
+    FOLDERS_FILE,
+    MARK,
+    ONE_FOLDER,
+    ORIGINAL,
+    SHOWN,
+    new_folders,
+    number_folders,
+    rows_to_show,
+    with_earlier,
+)
+from ultrasound_deidentification.privacy_check import find_patient_details
+from ultrasound_deidentification.tables import read_rows
+from ultrasound_deidentification.who_is_who import PRIVATE_FOLDER
+
+NAMES = ("Smith_John", "MRN_0000000", "Garcia_Ana")
+
+
+@pytest.fixture
+def scans(tmp_path) -> Path:
+    """Folders named after patients, inside folders for classes."""
+    for k, folder in enumerate(
+        ("disease/Smith_John", "disease/MRN_0000000", "healthy/Smith_John", "healthy/Garcia_Ana")
+    ):
+        photo(tmp_path / "scans" / folder / "Smith_scan.png", k)
+    return tmp_path / "scans"
+
+
+def pictures(folder: Path) -> list[Path]:
+    return sorted(Path(name) for name in files_in(folder) if name.endswith((".png", ".dcm")))
+
+
+# ---- folders
+
+
+def test_folders_stay_inside_folders_and_get_new_names(scans):
+    done = approved(scans).export()
+    folders = sorted(str(path.parent) for path in pictures(done.out_dir))
+    assert folders == [f"folder_0{k}/folder_0{k}_0{n}" for k in (1, 2) for n in (1, 2)]
+    said = f"{files_in(done.out_dir)} {(done.out_dir / 'patients.csv').read_text()} {done}"
+    assert not any(word in said for word in (*NAMES, "disease", "healthy"))
+    assert not find_patient_details(done.out_dir)
+    # The private table tells which is which, in the order of the new names
+    _, rows = read_rows(scans / PRIVATE_FOLDER / FOLDERS_FILE)
+    assert [row["new_folder"] for row in rows] == sorted(row["new_folder"] for row in rows) and len(rows) == 6
+    new = {row["original_folder"]: row["new_folder"] for row in rows}
+    assert {str(Path(folder).parent) for folder in folders} == {new["disease"], new["healthy"]}
+    assert new["disease/Smith_John"].startswith(new["disease"] + "/")
+
+
+def test_folders_keep_their_new_names_when_others_come(scans):
+    first = pictures(approved(scans).export().out_dir)
+    photo(scans / "disease" / "Aaron_New" / "a.png", 9)
+    again = pictures(approved(scans).export().out_dir)
+    assert {*first} < {*again}
+    (new,) = {*again} - {*first}
+    assert new.parent.name.endswith("_03")
+
+
+def test_a_harmless_name_can_stay(scans):
+    done = approved(scans, keep_folders=["healthy"]).export()
+    folders = {str(path.parent) for path in pictures(done.out_dir)}
+    assert {"healthy/healthy_01", "healthy/healthy_02"} < folders and len(folders) == 4
+    assert not find_patient_details(done.out_dir)
+
+
+def test_original_names_go_only_into_a_folder_that_says_so(scans, tmp_path):
+    photo(scans / "same.png", 7)
+    cv2.imwrite(str(scans / "same.jpg"), picture(8))
+    session = approved(scans)
+    with pytest.raises(DataError, match=MARK):
+        session.export(tmp_path / "results", folders=ORIGINAL)
+    assert not (tmp_path / "results").exists()
+    done = session.export(folders=ORIGINAL)
+    assert done.out_dir == tmp_path / f"clean_files_{MARK}"
+    names = {path.as_posix() for path in pictures(done.out_dir)}
+    assert "healthy/Garcia_Ana/Smith_scan.png" in names and len(names) == 6
+    assert "same.png" not in names  # two copies would have it
+    said = str(done)
+    assert "not de-identified" in said and "2 files received a new name" in said
+    assert not any(word in said for word in NAMES)
+    assert find_patient_details(done.out_dir)  # the check still says what is in there
+
+    # Later copies with new names never go there, and the other way round
+    clean = session.export().out_dir
+    assert clean == tmp_path / "clean_files" and len(pictures(done.out_dir)) == 6
+    assert usual_folder(scans) == clean and usual_folder(scans, folders=ORIGINAL) == done.out_dir
+
+
+def test_no_empty_folder_with_a_name_stays(scans, tmp_path):
+    out = tmp_path / f"results_{MARK}"
+    session = approved(scans)
+    session.export(out, folders=ORIGINAL)
+    session.export(out)
+    assert not any(path.name in (*NAMES, "disease", "healthy") for path in out.rglob("*"))
+    session.export(out, folders=ONE_FOLDER)
+    assert len(pictures(out)) == 4 and not any(path.is_dir() for path in out.iterdir())
+
+
+def test_numbers_stay_and_never_look_like_a_year():
+    before = {"a": 2, "a/x": 1}
+    numbers = number_folders(["a/x/deep", "a/y", "b", ""], before)
+    assert numbers == {"a": 2, "a/x": 1, "a/x/deep": 1, "a/y": 2, "b": 1}
+    many = number_folders((f"p{n}" for n in range(1950)), {})
+    assert len({*many.values()}) == 1950 and not any(1900 <= n < 2100 for n in many.values())
+
+
+def test_a_kept_name_never_meets_a_new_one():
+    folders = ["left/left_01", *(f"left/Name{n}" for n in "abc")]
+    new = new_folders(number_folders(folders, {}), {"left": "left", "left_01": "left_01"})
+    assert len({*new.values()}) == len(new)
+
+
+def test_two_folders_never_become_one():
+    # Beside each other on Linux, and one folder for Windows
+    new = new_folders(number_folders(["Healthy", "healthy"], {}), {"healthy": "healthy"})
+    assert "healthy" in new.values() and len({*new.values()}) == 3
+    # A folder that comes later has the name that another one got
+    before = {"view": 1, "view/x": 1}
+    numbers = before | number_folders(["view/view_01"], before)
+    new = new_folders(numbers, {"view": "view", "view_01": "view_01"})
+    assert new["view/x"] == "view/view_01" != new["view/view_01"]
+    # Another session has given the same number meanwhile
+    assert with_earlier({"a": 1, "b": 2, "c": 3}, {"a": 2, "c": 1}) == {"a": 2, "c": 1}
+
+
+def test_there_is_a_number_for_every_folder():
+    assert len({*number_folders(map(str, range(12_000)), {}).values()}) == 12_000
+
+
+@pytest.mark.parametrize("trouble", ["the disk is full", "one file cannot be read", "the table is open in Excel"])
+def test_another_layout_costs_no_copy(trouble, scans, monkeypatch):
+    session = approved(scans)
+    out = session.export().out_dir
+    before, really_write = {*pictures(out)}, clean_copies._write
+
+    def write(item, *others):
+        if trouble == "the disk is full":
+            raise OSError(errno.ENOSPC, "no space")
+        if trouble == "one file cannot be read" and item is session.items[0]:
+            raise FileProblem("it cannot be read")
+        return really_write(item, *others)
+
+    def is_open(*_):
+        raise DataError("If it is open, close the table")
+
+    monkeypatch.setattr(clean_copies, "_write", write)
+    if trouble == "the table is open in Excel":
+        monkeypatch.setattr(clean_copies, "write_folders", is_open)
+        session.kept_folders = {"healthy": "healthy"}
+        with pytest.raises(DataError, match="close the table"):
+            session.export()
+    elif trouble == "the disk is full":
+        with pytest.raises(DataError, match="disk is full"):
+            session.export(folders=ONE_FOLDER)
+    else:
+        done = session.export(folders=ONE_FOLDER)
+        assert "1 de-identified file of an earlier export was retained" in str(done)
+        after = {*pictures(out)}
+        assert len(after) == 4 and len(after & before) == 1
+        monkeypatch.undo()
+        session.export(folders=ONE_FOLDER)
+        assert len(pictures(out)) == 4 and not {*pictures(out)} & before
+        return
+    assert {*pictures(out)} == before
+
+
+def test_the_table_of_the_page_is_short_but_offers_every_harmless_name():
+    folders = [f"train/P{n:03d}x" for n in range(50)] + [f"train/{name}" for name in ("left", "right")] + ["test/left"]
+    rows = rows_to_show(number_folders(folders, {}), set())
+    assert {row["name"] for row in rows if row.get("may_stay")} == {"left", "right", "test"} | (
+        {"train"} & {row["name"] for row in rows if row.get("may_stay")}
+    )
+    assert sum(row.get("more", 1) for row in rows) == 55 and len(rows) <= SHOWN + 6
+    numbers = [row["number"] for row in rows if row["level"] == 0]
+    assert numbers == [1, 2]
+
+
+def test_a_changed_table_of_folders_is_refused(scans):
+    session = approved(scans)
+    done = session.export()
+    path = scans / PRIVATE_FOLDER / FOLDERS_FILE
+    path.write_text(path.read_text().replace(",1", ",one"))
+    before = files_in(done.out_dir)
+    with pytest.raises(DataError, match="was modified"):
+        session.export()
+    assert files_in(done.out_dir) >= {name for name in before if name.endswith(".png")}
+
+
+def test_a_copy_of_the_table_of_folders_is_found(scans, tmp_path):
+    approved(scans).export()
+    (tmp_path / "shared").mkdir()
+    shutil.copy(scans / PRIVATE_FOLDER / FOLDERS_FILE, tmp_path / "shared" / "folders.csv")
+    assert "PRIVATE TABLE OF FOLDERS" in str(find_patient_details(tmp_path / "shared"))
+
+
+@pytest.mark.parametrize("name", ["folder_03_01", "folder_1950", "folder_01_0000000", "Smith_01"])
+def test_only_names_of_this_tool_pass_the_check(name, tmp_path):
+    photo(tmp_path / "x" / "folder_01" / name / "image_1.png")
+    assert "folder names" in str(find_patient_details(tmp_path / "x"))
+
+
+# ---- what is removed from the picture
+
+
+def test_something_has_to_be_removed(scans):
+    with pytest.raises(DataError, match="at least one"):
+        load_files(scans, remove_outside=False, remove_text=False)
+
+
+def test_the_area_around_the_scan_can_stay(named):  # noqa: F811
+    session = load_files(named, remove_outside=False)
+    (item,) = session.items
+    assert item.area_shape == WHOLE and item.text_inside() and not item.text_that_stays()
+    assert 0 < (~item.keep).sum() < item.keep.size / 4  # only the text is black
+    session.set_shape(0, POINTED)  # the scan was found all the same
+    assert item.area_shape == POINTED and item.keep.mean() < 0.8
+    session.approve(0)
+    assert "area around the scan was not removed" in str(session.export())
+
+
+def test_text_can_stay_and_is_marked(named):  # noqa: F811
+    session = load_files(named, remove_text=False)
+    (item,) = session.items
+    assert item.area_shape in (FAN, POINTED) and item.text_that_stays() == item.text_inside() != []
+    assert TEXT_STAYS in item.notes and (item.keep == item.area).all()
+    session.keep_text(0, item.text, keep=False)  # a person can still remove it
+    assert not item.text_that_stays() and TEXT_STAYS not in item.notes
+    session.approve(0)
+    assert "text was not removed" in str(session.export())
+
+
+def test_text_that_stays_is_seen_before_an_approval(named):  # noqa: F811
+    session = load_files(named, remove_text=False)
+    session.items[0].search = SEARCHING
+    with pytest.raises(DataError, match="still in progress"):
+        session.approve(0)
+    assert session.items[0].status == TO_REVIEW and session.items[0].waits
+    assert CleanPage(session).state()["files"][0]["waits"]
+
+
+@pytest.mark.parametrize("setting", ["remove_text", "remove_outside"])
+def test_a_copy_with_more_in_it_does_not_claim_to_be_free_of_names(setting, tmp_path):
+    dicom(tmp_path / "scans" / "a.dcm")
+    for changes in ({}, {setting: False}):
+        done = approved(tmp_path / "scans", **changes).export()
+        ((path),) = pictures(done.out_dir)
+        copy = pydicom.dcmread(done.out_dir / path)
+        codes = {code.CodeValue for code in copy.DeidentificationMethodCodeSequence}
+        assert ("BurnedInAnnotation" in copy) == ("113101" in codes) == (not changes)
+
+
+def test_a_decision_counts_only_under_the_setting_it_was_made_with(named):  # noqa: F811
+    def session(**changes):
+        opened = load_files(named, **changes)
+        opened.remember_decisions()
+        return opened
+
+    first = session()
+    first.approve(0)
+    assert session().items[0].status == APPROVED
+    second = session(remove_text=False)
+    assert second.items[0].status == TO_REVIEW and second.items[0].text_that_stays()
+    second.keep_text(0, second.items[0].text, keep=False)
+    second.approve(0)
+    again = session(remove_text=False)
+    assert again.items[0].status == APPROVED and not again.items[0].text_that_stays()  # a decision, not the setting
+    third = session()
+    assert third.items[0].status == TO_REVIEW and not third.items[0].text_that_stays()
+    fourth = session(remove_outside=False)
+    assert fourth.items[0].status == TO_REVIEW and fourth.items[0].area_shape == WHOLE
+
+
+def test_a_decision_about_text_outlasts_a_new_search(named):  # noqa: F811
+    first = load_files(named, remove_text=False)
+    first.remember_decisions()
+    first.keep_text(0, first.items[0].text, keep=False)
+    forget_what_was_found(named)
+    from ultrasound_deidentification.deidentify import load_in_background
+
+    second = load_in_background(named, remove_text=False)
+    second.remember_decisions()
+    finished(second)
+    assert not second.items[0].text_that_stays()

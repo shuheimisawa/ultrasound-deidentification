@@ -555,7 +555,7 @@ def test_the_fields_chosen_on_the_front_page_are_what_is_written(raw_scans, tmp_
             session.approve(i)
         assert page.get("before_saving")["preset"] == "Custom"
         folder = page.send("save")["folder"]
-        copies = [pydicom.dcmread(path) for path in Path(folder).glob("*.dcm")]
+        copies = [pydicom.dcmread(path) for path in Path(folder).rglob("*.dcm")]
         assert len(copies) == 2
         for copy in copies:
             assert copy.PatientSex and copy.ManufacturerModelName == "Model 7" and not copy.Manufacturer
@@ -563,6 +563,36 @@ def test_the_fields_chosen_on_the_front_page_are_what_is_written(raw_scans, tmp_
         page.send("leave")
         page.load()
         assert page.get("state")["keep"] == ["sex", "model"]  # as it was left
+
+
+def test_the_output_chosen_on_the_front_page_is_what_is_written(raw_scans, tmp_path):
+    scans = shutil.copytree(raw_scans, tmp_path / "scans")
+    with Server(StartPage(tmp_path)) as here:
+        page = Browser(here)
+        told = page.send("usual", folder=str(scans))
+        assert told["marked"] == str(tmp_path / "clean_files_MAY_CONTAIN_PHI")
+        assert [(row["name"], row["number"], row["may_stay"]) for row in told["tree"]] == [
+            ("Testcase_Anna_1950", 1, False)
+        ]
+        for wrong in ({"layout": "other"}, {"kept_folders": ["Testcase_Anna_1950"]}):
+            sent = json.dumps({"folder": str(scans), **wrong}).encode()
+            assert page.raw("POST", page.path + "clean", sent)[0] >= 400
+        assert "at least one" in page.send("clean", folder=str(scans), outside=False, text=False)["error"]
+        assert "MAY_CONTAIN_PHI" in page.send("clean", folder=str(scans), to=told["to"], layout="original")["error"]
+        here.page.classes = ("Echo",)  # given with the command; the page sends the name as the folder has it
+        page.send("clean", folder=str(scans), text=False, layout="original", kept_folders=["echo"])
+        page.load()
+        when(lambda: page.get("state")["complete"])
+        session = here.page.session
+        for i in range(len(session.items)):
+            session.approve(i)
+        before = page.get("before_saving")
+        assert (before["folders"], before["keeps_text"], before["keeps_outside"]) == ("original", True, False)
+        assert (Path(page.send("save")["folder"]) / "Testcase_Anna_1950" / "echo_a4c.dcm").is_file()
+        page.send("leave")
+        page.load()
+        state = page.get("state")
+        assert (state["layout"], state["text"], state["outside"]) == ("original", False, True)
 
 
 def follow_the_last_search(page: Browser) -> str:

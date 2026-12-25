@@ -53,6 +53,17 @@ def is_outline(inside: Path) -> bool:
     return bool(MASK_FOLDERS & folders or MASK_SUFFIX.search(file_stem(inside)))
 
 
+def folded(name: str) -> str:
+    """A folder name in the form in which two are compared: macOS stores accents as separate characters."""
+    return unicodedata.normalize("NFC", name).lower()
+
+
+def is_new_folder(name: str, around: str) -> bool:
+    """Whether a folder has a name that this tool gives: a number, after the name of the folder `around` it if it has
+    one. A number such as 1950 would look like a year."""
+    return bool(re.fullmatch(rf"(?:folder|{re.escape(around) or 'folder'})_(?!(?:19|20)[0-9]{{2}}$)[0-9]{{2,4}}", name))
+
+
 def new_ending() -> str:
     """What tells the files of one patient apart: random, so that it says nothing about their order."""
     while not NEW_FILE.fullmatch(f"patient000000_{(ending := secrets.token_hex(4))}"):

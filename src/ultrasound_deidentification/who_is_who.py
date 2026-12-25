@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import os
 import re
@@ -63,7 +64,7 @@ def digest_of(path: Path) -> str:
     return digest.hexdigest()
 
 
-def written_path(path: Path) -> str:
+def written_path(path: Path | str) -> str:
     """A path as the private table holds it: a name in an old encoding has bytes that cannot be written as text."""
     return str(path).encode("utf-8", "backslashreplace").decode("utf-8")
 
@@ -94,6 +95,9 @@ def delete_copies(rows: list[dict], out_dir: Path) -> None:
             raise DataError(
                 "An earlier de-identified file is open in another program. Close it there and repeat this step."
             ) from error
+        with contextlib.suppress(OSError):  # it stops at the first folder that holds something else
+            for folder in list(Path(row["new_file"]).parents)[:-1]:
+                (out_dir / folder).rmdir()  # its name may be that of a patient
         row["state"] = REMOVED
 
 

@@ -45,6 +45,9 @@ CHOOSE = (
     "No ultrasound image was detected. Choose the retained region manually: curvilinear, sector, rectangle or full "
     "image."
 )
+TEXT_STAYS = (
+    "Text was detected, and it stays, as selected in Setup. It is marked in the image: check that it identifies no one."
+)
 GLANCE = 800  # pixels: the longer side of a picture for looking at several files at once
 MOVING = 640  # the same for a video that plays there
 SMOOTH = 15  # about how many pictures it shows per second
@@ -68,7 +71,10 @@ class Item:
     search: str = SEARCHED  # one of the three above
     kept_text: frozenset[Box] = frozenset()  # the text that a person wants to keep. All other text becomes black
     undecided: bool = False  # nothing was recognised, so a person has to choose the area
-    folder: str = ""  # kept class folder, e.g. "healthy"
+    # The settings for all files: the area around the scan stays, or text stays, unless a person decides otherwise
+    keeps_outside: bool = False
+    keeps_text: bool = False
+    folder: str = field(default="", repr=False)  # inside the output folder, chosen when the copies are written
     kept_name: str = field(default="", repr=False)  # original file name without extension, if it is to stay
     scanner: dict[str, str] = field(default_factory=dict, repr=False)  # maker and model, if they look like it
     _place: Place | None = field(default=None, repr=False)  # of a DICOM picture in its exam
@@ -85,13 +91,26 @@ class Item:
     _found: Found | None = field(default=None, repr=False)
     _found_is_saved: bool = field(default=False, repr=False)
     _notes: list[str] = field(default_factory=list, repr=False)
+    _text_chosen: bool = field(default=False, repr=False)  # `kept_text` is a decision and not only the setting
     _decided: float = field(default=0.0, repr=False)  # when, in seconds, so that the newer of two decisions counts
     _was_black: str = field(default="", repr=False)  # `black_text` when it was approved, `packed`
 
     @property
     def notes(self) -> list[str]:
         """What a person cannot see in the picture, and what is missing before they can approve it."""
-        return [CHOOSE] * self.undecided + self._notes
+        stays = self.keeps_text and bool(self.text_that_stays())
+        return [CHOOSE] * self.undecided + [TEXT_STAYS] * stays + self._notes
+
+    @property
+    def waits(self) -> bool:
+        """Whether it cannot be approved yet, because text will stay that is not marked on the screen so far."""
+        return self.keeps_text and self.search == SEARCHING
+
+    @property
+    def text_may_stay(self) -> bool:
+        """Whether the copy must not say that its picture is free of names: text stays that was detected, or a setting
+        leaves more in it than usual."""
+        return self.keeps_text or self.keeps_outside and self.corners is None or bool(self.text_that_stays())
 
     @property
     def patient(self) -> str:

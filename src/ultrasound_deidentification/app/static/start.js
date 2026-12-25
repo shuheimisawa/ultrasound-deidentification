@@ -2,6 +2,7 @@
 import { askJson, attempt, followLastSearch, get, hush, moveOn, tell, waitFor } from "./common.js";
 import { kept, readFields, showChoices } from "./fields.js";
 import { showGallery } from "./gallery.js";
+import { output, removesSomething, showOutput, showTree, suited } from "./output.js";
 import { inside, last, parent, pickFolder } from "./picker.js";
 
 const STEP = "clean";
@@ -10,14 +11,14 @@ const UNCHANGED = "Original files are never modified.";
 const NOTHING = "No scans found"; // as the server says it
 
 const state = await askJson("state");
-let usual = "",
+let usual = {}, // where the results would go: `plain`, and `marked` if they have their original names
   ownPlace = false; // this folder was chosen by the user, so it stays when the scans change
 
 /** The folders of the last time. */
 function show([from = "", to = ""]) {
   get("found").textContent = "";
   get("view").hidden = true;
-  [get("from").value, get("to").value, usual, ownPlace] = [from, to, to, false];
+  [get("from").value, get("to").value, ownPlace] = [from, to, false];
   check();
   showEnds();
   if (from) attempt(folderChosen);
@@ -28,9 +29,14 @@ function showEnds() {
   for (const id of ["from", "to"]) get(id).scrollLeft = get(id).scrollWidth;
 }
 
-/** Without a folder, there is nothing to begin with. */
+/** Without a folder, there is nothing to begin with, and something has to be removed. */
 function check() {
-  get("begin").disabled = !get("from").value.trim();
+  get("begin").disabled = !get("from").value.trim() || !removesSomething();
+}
+
+/** Copies with their original names go into a folder that says so. */
+function suit() {
+  get("to").value = suited(get("to").value.trim(), { ...usual, isOwn: ownPlace });
 }
 
 /** A folder was chosen: say what is in it, and where the results will go. */
@@ -40,13 +46,17 @@ async function folderChosen() {
   get("view").hidden = true;
   check();
   readFields("");
+  showTree([]);
   if (!name) return;
-  const { from, to, scans } = await askJson("usual", { json: { folder: name } });
+  const { from, to, marked, scans, tree } = await askJson("usual", { json: { folder: name } });
   if (get("from").value.trim() !== name) return; // something else was chosen by now
   get("from").value = from;
   get("found").textContent = scans;
   get("view").hidden = scans === NOTHING;
-  if (!ownPlace && !(state.folders[0] === from && state.folders[1])) get("to").value = usual = to;
+  usual = { plain: to, marked };
+  if (!ownPlace && !(state.folders[0] === from && state.folders[1])) get("to").value = to;
+  suit();
+  showTree(tree);
   showEnds();
   attempt(() => readFields(from)); // goes on while other things are chosen
 }
@@ -66,19 +76,20 @@ async function pick(which) {
     await folderChosen();
   } else {
     // copies never go between other files, so a folder that holds some gets a new one inside
-    const name = last(usual) || "clean_files";
+    const name = last(usual.plain ?? "") || "clean_files";
     get("to").value = takes ? folder : inside(folder, name);
     get("to-says").textContent = takes
       ? UNCHANGED
       : `The selected folder contains other files, so the copies go into ${name} inside it. ${UNCHANGED}`;
     ownPlace = true;
+    suit();
   }
   showEnds();
 }
 
 // ----
 
-const begin = (from, to) => waitFor(["Opening files"], moveOn(STEP, { folder: from, to, keep: kept() }));
+const begin = (from, to) => waitFor(["Opening files"], moveOn(STEP, { folder: from, to, keep: kept(), ...output() }));
 
 for (const button of document.querySelectorAll("[data-for]"))
   button.onclick = () => attempt(() => pick(button.dataset.for));
@@ -99,6 +110,11 @@ followLastSearch(({ over, clean, found }) => {
   if (over) tell(`Residual-identifier check of the de-identified files:\n${found}`, { problem: !clean, stay: true });
 });
 showChoices(state);
+showOutput(state, () => {
+  suit();
+  showEnds();
+  check();
+});
 show(state.folders);
 if (state.begin) await attempt(() => begin(...state.folders));
 document.body.dataset.ready = "yes";

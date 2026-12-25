@@ -36,7 +36,8 @@ ultrasound-deidentification check clean_files    # searches any folder for resid
 ## Output
 
 The copies are written to `clean_files` next to the folder with the originals, or to a folder of your choice. Original
-files are never modified.
+files are never modified. The folder structure is kept, and folders receive neutral names such as `folder_01`, because
+their names are often those of patients. The Setup page offers the original names, or one folder for all files, instead.
 
 | Written | Content |
 |---|---|
@@ -44,7 +45,7 @@ files are never modified.
 | `patients.csv` | Which copies belong to the same patient, by random patient names |
 | `fans.csv` | For each copy with a sector or curvilinear region: apex, angles and radii in pixels |
 | `fields_report.csv` | What the new files contain, field by field |
-| `PRIVATE_do_not_share/`, inside the folder with the originals | The table that links copies to originals, and the decisions of the review. It keeps the new names the same in a later run. Never share it |
+| `PRIVATE_do_not_share/`, inside the folder with the originals | The tables that link copies and folders to originals, and the decisions of the review. It keeps the new names the same in a later run. Never share it |
 
 **Further use.** The copies are ordinary DICOM, PNG and AVI files, to be opened with annotation and training software of
 your choice. The DICOM files conform to the standard as checked by

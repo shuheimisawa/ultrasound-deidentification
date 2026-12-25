@@ -126,11 +126,11 @@ A file can be approved before its text is known. `Session.searched` then sets th
 | Place | Holds | Leaves the computer |
 |---|---|---|
 | Folder of the originals | everything; the program opens these files for reading only | no |
-| `PRIVATE_do_not_share/` inside it | `PRIVATE_who_is_who.csv` (new name ↔ original file and patient), `PRIVATE_uid_key.txt` (key of the new UIDs), `PRIVATE_review_decisions.json` (paths of the originals, decisions), `PRIVATE_found.json` (SHA-256, regions, position and outline of the text) | no; `.gitignore` lists the folder |
+| `PRIVATE_do_not_share/` inside it | `PRIVATE_who_is_who.csv` (new name ↔ original file and patient), `PRIVATE_folder_names.csv` (new ↔ original folder), `PRIVATE_uid_key.txt` (key of the new UIDs), `PRIVATE_review_decisions.json` (paths of the originals, decisions), `PRIVATE_found.json` (SHA-256, regions, position and outline of the text) | no; `.gitignore` lists the folder |
 | Memory of the program | frames, the DICOM header, the patient of each file (`Item._patient`) | no |
-| Browser page | frames with their burned-in text, and file names with every word masked that is not known to be harmless (`names.shown_name`); no header value | only to 127.0.0.1, with a random key in the address; the browser is told to store nothing |
+| Browser page | frames with their burned-in text, and file names with every word masked that is not known to be harmless (`names.shown_name`); no header value. The front page shows the original names of the folders, for the choice of their new names | only to 127.0.0.1, with a random key in the address; the browser is told to store nothing |
 | Messages, terminal, exceptions passed to the page | a number and the masked name (`names.label`), and a reason in fixed words (`originals.reason`) | they may: assume that they are copied into reports |
-| Output folder | copies with random names, `patients.csv`, `fans.csv`, `fields_report.csv` | yes, after the review and the check |
+| Output folder | copies with random names, unless the original names were selected, `patients.csv`, `fans.csv`, `fields_report.csv` | yes, after the review and the check |
 
 ## Rules that the code enforces
 
@@ -143,6 +143,10 @@ Each rule has one place that enforces it, and a test that fails without it.
 | Every change after an approval withdraws it | `Session._change` | `test_cleaning.py::test_every_change_withdraws_the_approval` |
 | An approval covers what the person saw, never more | `CleanPage._approve` compares corners and retained text with the page; `Item.shows_more` | `test_app.py::test_approving_and_taking_it_back`, `test_app.py::test_several_files_at_once`, `test_approvals.py` |
 | No copy while files are still being opened | `Session.export`: `is_complete` | `test_background.py::test_what_is_found_after_the_approval_becomes_black` |
+| A setting that leaves text in the picture lets nobody approve before the text is marked, and a decision made under another setting does not count | `Item.waits` in `Session.approve`; `Session._apply_saved_decision` | `test_output.py::test_text_that_stays_is_seen_before_an_approval`, `test_output.py::test_a_decision_counts_only_under_the_setting_it_was_made_with` |
+| A copy does not claim to be free of names if a setting leaves more in it | `Item.text_may_stay` | `test_output.py::test_a_copy_with_more_in_it_does_not_claim_to_be_free_of_names` |
+| No original folder name in the output, unless it was selected | `output_folders.new_folders` | `test_output.py::test_folders_stay_inside_folders_and_get_new_names` |
+| Original names go only into an output folder whose name says so | `clean_copies._check_folders`: `MARK` | `test_output.py::test_original_names_go_only_into_a_folder_that_says_so` |
 | No copy of an original that changed after the review | `originals.unchanged`: SHA-256 | `test_cleaning.py::test_a_file_that_changed_after_approval_is_not_written` |
 | Outside the retained region, every pixel of the copy is black | `clean_copies._write`: `frames[:, ~keep] = 0`; `clean_copies._verify` reads the copy again | `test_safety.py::test_every_pixel_outside_the_approved_region_is_black_in_the_copy`, `test_cleaning.py::test_a_copy_with_anything_left_outside_the_area_is_refused`, `test_cleaning.py::test_a_copy_with_text_left_in_a_black_box_is_refused` |
 | No header field that is not listed | `dicom_header.write_clean_dicom` starts from an empty `Dataset` | `test_dicom_privacy.py::test_no_field_of_the_whole_standard_gets_through` |
@@ -204,7 +208,7 @@ determines what is approved.
 | Part | Start here | Further modules |
 |---|---|---|
 | Shared | `config.py`: shared types, and the number of usable cores | `files.py` reads images and videos, `decoder.py` decodes rare DICOM formats in a separate process, `tables.py` reads and writes tables, `pictures.py` draws contours, `geometry.py` sector and its table `fans.csv` |
-| De-identification | `deidentify.py`: use from Python; `session.py`: files and decisions | `item.py` one file, `originals.py` lists and opens the originals, `search.py` saved results of the detection, `find_area.py` and `fit_area.py` retained region, `text_search.py` burned-in text, `clean_copies.py` writes the copies, `_slicer/dicom_header.py` new header, `who_is_who.py` new names and private table, `names.py` file names without identifiers |
+| De-identification | `deidentify.py`: use from Python; `session.py`: files and decisions | `item.py` one file, `originals.py` lists and opens the originals, `search.py` saved results of the detection, `find_area.py` and `fit_area.py` retained region, `text_search.py` burned-in text, `clean_copies.py` writes the copies, `_slicer/dicom_header.py` new header, `who_is_who.py` new names and private table, `output_folders.py` the folders of the output and their new names, `names.py` file names without identifiers |
 | Residual-identifier check | `privacy_check.py`: the check, and the field report | `hidden_parts.py` parts of a file that no viewer displays |
 | App | `app/server.py`: web server, `app/start.py`: front page | `app/clean.py` the page for the review. Parts: `app/folders.py`, `app/folder_window.py`, `app/gallery.py`, `app/header_fields.py`, `app/last_search.py` |
-| Pages | `app/static/start.js`, `app/static/clean.js` | no external libraries and no build step. `app/static/viewer.js` one file on the screen, `app/static/several.js` six at once, `app/static/kept.js` draws the retained region, `app/static/common.js` requests to the server, `app/static/unsupported.js` the message of a browser that cannot run the others |
+| Pages | `app/static/start.js`, `app/static/clean.js` | no external libraries and no build step. `app/static/fields.js` metadata and `app/static/output.js` images and folders on the front page, `app/static/viewer.js` one file on the screen, `app/static/several.js` six at once, `app/static/kept.js` draws the retained region, `app/static/common.js` requests to the server, `app/static/unsupported.js` the message of a browser that cannot run the others |

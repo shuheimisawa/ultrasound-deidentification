@@ -26,6 +26,7 @@ from ultrasound_deidentification.files import DataError, preview
 from ultrasound_deidentification.item import BRIGHTEST, DARKEST, SHAPES, Item, borders, overview
 from ultrasound_deidentification.names import label
 from ultrasound_deidentification.originals import reason
+from ultrasound_deidentification.output_folders import RENAMED
 from ultrasound_deidentification.pictures import draw_outlines
 
 SMALL = 420  # pixels: the longer side of a file among all others
@@ -37,15 +38,21 @@ class CleanPage(Page):
     """Look at every file of a session, adjust the area to keep, approve or skip, and write the clean copies.
 
     The files may still be arriving, see `Session`. The page asks for `news` until all are there. `options`: the DICOM
-    fields that stay, see `Session.export`.
+    fields that stay, and `folders`: see `Session.export`.
     """
 
     html = "clean.html"
 
-    def __init__(self, session: Session, out_dir: Path | None = None, options: Iterable[str] = STANDARD):
+    def __init__(
+        self,
+        session: Session,
+        out_dir: Path | None = None,
+        options: Iterable[str] = STANDARD,
+        folders: str = RENAMED,
+    ):
         super().__init__()
         self.session, self.out_dir = session, out_dir  # `out_dir`: for the clean copies, None for the usual place
-        self.options = frozenset(options)
+        self.options, self.folders = frozenset(options), folders
         # The session holds the pictures of one file, and an approval is about the area as it was when it was checked
         self._one_at_a_time = session.lock
         self._overviews: dict[tuple[int, str], File] = {}
@@ -231,7 +238,9 @@ class CleanPage(Page):
                 "problems": len(self.session.problems),
                 "withdrawn": withdrawn,
                 "to": self.out_dir and str(self.out_dir),
-                "names": self.session.names_to_keep(),
+                "folders": self.folders,
+                "keeps_text": any(item.keeps_text for item in self.session.items),
+                "keeps_outside": any(item.keeps_outside for item in self.session.items),
                 "scanners": self.session.scanners_to_keep(self.options),
                 "preset": next((name for name, kept in PRESETS.items() if self.options == {*kept}), "Custom"),
                 "fields": [option.label for name, option in OPTIONS.items() if name in self.options],
@@ -239,14 +248,14 @@ class CleanPage(Page):
             }
 
     @changes
-    def save(self, keep_names: bool = False) -> dict:
+    def save(self) -> dict:
         """Write the approved files. The page then follows the last search in them, see `searched`."""
         with self._one_at_a_time:
             if self.last_search:
                 self.last_search.stop()
             self.report(0, 0)
             summary = self.session.export(
-                self.out_dir, keep_names=keep_names is True, progress=self.report, options=self.options
+                self.out_dir, progress=self.report, options=self.options, folders=self.folders
             )
             self.last_search = LastSearch(summary.out_dir)
         return {
@@ -311,6 +320,7 @@ class CleanPage(Page):
             "frames": item.n_frames,
             "status": item.status,
             "search": item.search,
+            "waits": item.waits,
             "shape": item.area_shape,
             # Another number for every other area, as a part of the address of `small`: a browser keeps what it has seen
             "drawn": zlib.crc32(repr(item.corners).encode()) % 10**9,

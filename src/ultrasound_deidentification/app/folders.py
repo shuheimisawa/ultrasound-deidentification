@@ -12,6 +12,7 @@ from ultrasound_deidentification.app.gallery import Gallery
 from ultrasound_deidentification.app.server import File, Page, changes, reads
 from ultrasound_deidentification.names import is_outline
 from ultrasound_deidentification.originals import is_hidden, kind_of, no_folder
+from ultrasound_deidentification.output_folders import folder_of
 from ultrasound_deidentification.who_is_who import PATIENTS_FILE, PRIVATE_FOLDER, REPORT_FILE
 
 ENOUGH = 10_000  # files that are counted before the page says "more than"
@@ -124,19 +125,26 @@ def scans_in(folder: Path) -> Iterator[Path]:
 
 def scans_in_words(folder: Path) -> str:
     """12 DICOM files and 3 videos: enough to see that it is the right folder."""
-    kinds, seen = Counter(), 0
+    return look_at(folder)[0]
+
+
+def look_at(folder: Path) -> tuple[str, set[str]]:
+    """The same, and the folders inside it that hold scans, see `output_folders.folder_of`."""
+    kinds, seen, folders = Counter(), 0, set()
     for path in scans_in(folder):
         if seen >= ENOUGH:
             break
         seen += 1
         try:
-            kinds["mask" if is_outline(path.relative_to(folder)) else kind_of(path)] += 1
+            inside = path.relative_to(folder)
+            kinds[kind := "mask" if is_outline(inside) else kind_of(path)] += 1
         except OSError:
             continue
+        if kind not in ("mask", ""):
+            folders.add(folder_of(inside))
     names = {"DICOM": "DICOM file", "photo": "image", "video": "video", "mask": "mask file"}
     words = [f"{kinds[kind]:,} {name}{'s' * (kinds[kind] != 1)}" for kind, name in names.items() if kinds[kind]]
     if not words:
-        return "No scans found"
-    return ("More than " if seen >= ENOUGH else "") + (
-        f"{', '.join(words[:-1])} and {words[-1]}" if words[1:] else words[0]
-    )
+        return "No scans found", folders
+    listed = f"{', '.join(words[:-1])} and {words[-1]}" if words[1:] else words[0]
+    return "More than " * (seen >= ENOUGH) + listed, folders

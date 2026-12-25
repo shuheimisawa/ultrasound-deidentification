@@ -52,6 +52,7 @@ from ultrasound_deidentification.item import (
     small_video,
 )
 from ultrasound_deidentification.originals import Finding, is_hidden, look_into, quiet, unchanged
+from ultrasound_deidentification.output_folders import RENAMED
 from ultrasound_deidentification.search import Found, corners_from, packed, unpacked
 from ultrasound_deidentification.tables import locked, whole_or_nothing
 from ultrasound_deidentification.text_search import Box
@@ -98,6 +99,8 @@ class Session:
         self._names: dict[Path, str] = {}  # of the files in the table of decisions, see `_called`
         self._found_before = found_before or {}
         self._found_saved_at = -math.inf  # on the clock `time.monotonic`
+        self.kept_folders: dict[str, str] = {}  # names of folders that stay, by their `names.folded` form
+        self.folder_numbers: dict[str, int] = {}  # of folders that were numbered before the first export
         self.shifts: dict[str, int] = {}  # original patient -> days by which kept dates move
         self._shown: tuple[int, np.ndarray] | None = None
         self._decisions: Path | None = None
@@ -126,6 +129,8 @@ class Session:
         """
         with self.lock:
             item.text, item.dark_text, item.search = text, dark, SEARCHED
+            if item.keeps_text and not item._text_chosen:
+                item.kept_text = frozenset(text)
             item._notes += notes
             self._announce(item)
 
@@ -199,9 +204,11 @@ class Session:
         """A person has reviewed the file, or several at once, and found no identifiers in the retained region.
 
         They do not have to wait for the search for text: what it still finds becomes black, so less stays than they
-        have seen, never more.
+        have seen, never more. Only where text stays do they wait, to see it marked.
         """
         for item in (self.items[i] for i in files):  # all of them first, so that nothing is half done
+            if item.waits:
+                raise DataError("Text detection is still in progress. Detected text stays, so it has to be seen first.")
             if why_not := _why_not_approvable(item):
                 raise DataError(why_not)
         for item in (self.items[i] for i in files):
@@ -351,14 +358,21 @@ class Session:
                 return
             if (decided := float(old.get("decided", 1))) <= item._decided:
                 return
-            corners, kept_text = corners_from(old["corners"]), frozenset(map(tuple, old["kept_text"]))
+            # What was decided under another setting of the front page does not count under this one
+            around, text = old.get("keeps", [False, False])
+            as_now = around == item.keeps_outside, text == item.keeps_text
+            corners, undecided = corners_from(old["corners"]), bool(old["undecided"])
+            if not as_now[0]:
+                corners, undecided = item.corners, item.undecided
+            chosen = as_now[1] and old["kept_text"] is not None
+            kept_text = frozenset(map(tuple, old["kept_text"])) if chosen else item.kept_text
             if item.search == SEARCHED:  # otherwise it is not known yet which text there is
                 kept_text = frozenset(kept_text & item.text.keys())
             was_black, status = _black_before(old.get("was_black", ""), item.shape), old["status"]
-            item.undecided, item.kept_text = bool(old["undecided"]), kept_text
+            item.undecided, item.kept_text, item._text_chosen = undecided, kept_text, chosen
         except (KeyError, TypeError, ValueError, zlib.error):
             return
-        if status == APPROVED and not was_black:
+        if status == APPROVED and not (was_black and all(as_now)):
             status = TO_REVIEW  # an early version did not save what was black: more could stay than was seen
         item.corners, item.status, item._decided, item._was_black = corners, status, decided, was_black
         self._check_approval(item)
@@ -378,14 +392,6 @@ class Session:
             for item in approved
         }
         return sorted(names - {""})
-
-    @_one_at_a_time
-    def names_to_keep(self) -> list[str]:
-        """The original names of the approved files that an export with `keep_names` keeps."""
-        return sorted(
-            Path(item.new_file).with_name(f"{item.source.stem}{Path(item.new_file).suffix}").as_posix()
-            for item in clean_copies.with_harmless_names(self.items)
-        )
 
     def frames(self, i: int) -> np.ndarray:
         """The original pictures, uint8 (T, H, W) or RGB (T, H, W, 3)."""
@@ -407,9 +413,9 @@ class Session:
         self,
         out_dir: str | Path | None = None,
         keys_dir: str | Path | None = None,
-        keep_names: bool = False,
         progress: Callable[[int, int], None] | None = None,
         options: Iterable[str] = STANDARD,
+        folders: str = RENAMED,
     ) -> Summary:
         """Write clean copies of the approved files. Afterwards, the clean folder holds no other copy of these files.
 
@@ -420,10 +426,13 @@ class Session:
         names keeps the new names the same in later exports.
 
         `out_dir`: by default the folder clean_files next to the originals, or the one used for them before. `keys_dir`:
-        by default the folder PRIVATE_do_not_share inside the originals. `keep_names` keeps the original file names that
-        consist of harmless words and at most one short number. `progress(done, total)` is called after each file.
-        `options`: names of the `dicom_header.OPTIONS` that stay in DICOM files. `fields_report.csv` in the clean
+        by default the folder PRIVATE_do_not_share inside the originals. `progress(done, total)` is called after each
+        file. `options`: names of the `dicom_header.OPTIONS` that stay in DICOM files. `fields_report.csv` in the clean
         folder lists what the new files hold.
+
+        `folders`: one of `output_folders.LAYOUTS`. RENAMED keeps the folders inside folders and gives them new names,
+        except `kept_folders`. ORIGINAL keeps the names of all folders and files, which may name patients, so the output
+        folder has to say so with `output_folders.MARK` in its name. ONE_FOLDER makes no folders.
         """
         if not self.is_complete:
             raise DataError(
@@ -432,7 +441,7 @@ class Session:
             )
         if self.unsaved:
             self._save_decisions()
-        return clean_copies.export(self, out_dir, keys_dir, keep_names, progress, frozenset(options))
+        return clean_copies.export(self, out_dir, keys_dir, folders, progress, frozenset(options))
 
     def _decide(self, files: Iterable[int], status: str) -> None:
         # Later than all decisions before, also if the clock of the computer is coarse or was set back: the newest one
@@ -492,7 +501,12 @@ class Session:
         """The decision about a file as JSON text. It is kept until something about it changes: the decisions about all
         files are saved with every single one, and the user should not wait for that, even with 10,000 files."""
         corners = item.corners and dict(item.corners)
-        decision = item._digest, item.status, corners, item.undecided, item.kept_text, item._decided, item._was_black
+        # Not known yet which text there is, so nothing was decided about it
+        is_open = item.waits and not item._text_chosen
+        decision = (
+            *(item._digest, item.status, corners, item.undecided, item.kept_text, item._decided, item._was_black),
+            *(is_open, item.keeps_outside, item.keeps_text),
+        )
         before, text = self._entries.get(item.source, (None, ""))
         if before != decision:
             values = {
@@ -500,7 +514,8 @@ class Session:
                 "status": item.status,
                 "corners": corners,
                 "undecided": item.undecided,
-                "kept_text": sorted(item.kept_text),
+                "kept_text": None if is_open else sorted(item.kept_text),
+                "keeps": [item.keeps_outside, item.keeps_text],
                 "decided": item._decided,
                 "was_black": item._was_black,
             }

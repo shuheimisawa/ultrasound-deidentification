@@ -7,12 +7,24 @@ from pathlib import Path
 
 from ultrasound_deidentification._slicer.dicom_header import OPTIONS, PRESETS, STANDARD
 from ultrasound_deidentification.app.clean import CleanPage
-from ultrasound_deidentification.app.folders import FolderPage, existing_folder, scans_in, scans_in_words, takes_results
+from ultrasound_deidentification.app.folders import FolderPage, existing_folder, look_at, scans_in, takes_results
 from ultrasound_deidentification.app.header_fields import HeaderFields
 from ultrasound_deidentification.app.server import Page, changes, reads
 from ultrasound_deidentification.clean_copies import check_new_folder, usual_folder
 from ultrasound_deidentification.deidentify import Session, check_folder, load_in_background
 from ultrasound_deidentification.files import DataError
+from ultrasound_deidentification.names import folded, is_harmless
+from ultrasound_deidentification.output_folders import (
+    LAYOUTS,
+    MARK,
+    ORIGINAL,
+    RENAMED,
+    number_folders,
+    read_numbers,
+    rows_to_show,
+    with_earlier,
+)
+from ultrasound_deidentification.who_is_who import PRIVATE_FOLDER
 
 
 class StartPage(FolderPage):
@@ -27,6 +39,9 @@ class StartPage(FolderPage):
         super().__init__()
         self.begin, self.front = bool(begin), self
         self.classes = tuple(classes)
+        self.kept_folders = self.classes  # names of folders that stay
+        self.outside, self.text, self.layout = True, True, RENAMED  # what is removed from the image, and the folders
+        self._numbers: tuple[Path | None, dict[str, int]] = None, {}  # of the folders, as the page shows them
         self.folders: tuple[Path, Path] | None = None  # the originals and the copies of the last time
         self.folder = Path(folder or Path.home())  # where choosing begins
         self.keep = STANDARD  # the DICOM fields that stay
@@ -54,6 +69,12 @@ class StartPage(FolderPage):
             "options": [{"name": name, "label": each.label, "group": each.group} for name, each in OPTIONS.items()],
             "presets": PRESETS,
             "keep": self.keep,
+            "outside": self.outside,
+            "text": self.text,
+            "layout": self.layout,
+            "mark": MARK,
+            "classes": self.classes,
+            "kept_folders": self.kept_folders,
         }
 
     def begins_in(self) -> Path:
@@ -62,9 +83,20 @@ class StartPage(FolderPage):
 
     @changes
     def usual(self, folder: str) -> dict:
-        """A folder that was chosen: what is in it, and where the copies would go."""
+        """A folder that was chosen: what is in it, and where the copies would go. `marked`: the same for copies with
+        original names. `tree`: the folders inside it, see `output_folders.rows_to_show`."""
         path = existing_folder(folder)
-        return {"from": str(path), "to": str(usual_folder(path)), "scans": scans_in_words(path)}
+        scans, folders = look_at(path)
+        shown = self._numbers[1] if self._numbers[0] == path else {}
+        numbers = number_folders(folders, with_earlier(shown, read_numbers(path / PRIVATE_FOLDER)))
+        self._numbers = path, numbers
+        return {
+            "from": str(path),
+            "to": str(usual_folder(path)),
+            "marked": str(usual_folder(path, folders=ORIGINAL)),
+            "scans": scans,
+            "tree": rows_to_show(numbers, {*map(folded, self.classes)}),
+        }
 
     @changes
     def read_fields(self, folder: str) -> None:
@@ -82,16 +114,36 @@ class StartPage(FolderPage):
         return self._fields.state()
 
     @changes
-    def clean(self, folder: str, to: str = "", keep: Iterable[str] = STANDARD) -> None:
-        """Open the first file, and go on with the others during its review. `keep`: the DICOM fields that stay."""
-        if not isinstance(keep, list | tuple) or not {*map(str, keep)} <= OPTIONS.keys():
+    def clean(
+        self,
+        folder: str,
+        to: str = "",
+        keep: Iterable[str] = STANDARD,
+        outside: bool = True,
+        text: bool = True,
+        layout: str = RENAMED,
+        kept_folders: Iterable[str] | None = None,
+    ) -> None:
+        """Open the first file, and go on with the others during its review. `keep`: the DICOM fields that stay.
+        `outside`, `text`: what is removed from the image. `layout`, `kept_folders`: see `Session.export`."""
+        names, classes = self.kept_folders if kept_folders is None else kept_folders, {*map(folded, self.classes)}
+        if (
+            not isinstance(keep, list | tuple)
+            or not {*map(str, keep)} <= OPTIONS.keys()
+            or layout not in LAYOUTS
+            or not isinstance(names, list | tuple)
+            or not all(isinstance(name, str) and (folded(name) in classes or is_harmless(name)) for name in names)
+        ):
             raise LookupError
-        self.keep = tuple(map(str, keep))
+        self.keep, self.layout, self.kept_folders = tuple(map(str, keep)), layout, tuple(names)
+        self.outside, self.text = outside is True, text is True
         path = existing_folder(folder)
-        out = _output(path, to)
+        out = _output(path, to, layout)
         warning = check_folder(path, out)
-        check_new_folder(path, out)
-        session = load_in_background(path, self.classes)
+        check_new_folder(path, out, layout)
+        session = load_in_background(path, self.kept_folders, self.outside, self.text)
+        if self._numbers[0] == path:
+            session.folder_numbers = self._numbers[1]
         with session.lock:  # it may be complete already, with notes of its own
             session.notes += [warning] if warning else []
         session.remember_decisions()
@@ -104,7 +156,7 @@ class StartPage(FolderPage):
                 "This folder contains no image or video file that can be processed." + f"\n{problems}" * bool(problems)
             )
         self._goes_on(path, out)
-        self._leave_for(CleanPage(session, out, self.keep))
+        self._leave_for(CleanPage(session, out, self.keep, layout))
 
     def _leave_for(self, page: Page) -> None:
         self.begin = False  # on return, the same folder is not opened again
@@ -115,11 +167,11 @@ class StartPage(FolderPage):
         self.folders = folder, out or usual_folder(folder)
 
 
-def _output(folder: Path, name: str) -> Path:
+def _output(folder: Path, name: str, layout: str) -> Path:
     """The folder for the copies. It need not exist, but the one around it must: otherwise the path is mistyped."""
     name = str(name).strip().strip('"')
     if not name:
-        return usual_folder(folder)
+        return usual_folder(folder, folders=layout)
     path = Path(name).expanduser()
     if not path.is_absolute() or not path.parent.is_dir() or path.exists() and not path.is_dir():
         raise DataError("The results cannot be saved there. Choose an existing folder, or a new one inside it.")

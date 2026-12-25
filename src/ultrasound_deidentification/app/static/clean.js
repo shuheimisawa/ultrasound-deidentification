@@ -21,7 +21,7 @@ import {
 import { asPath, drawKept } from "./kept.js";
 import { Overview } from "./overview.js";
 import { showSteps } from "./steps.js";
-import { asShown, Several, TOGETHER } from "./several.js";
+import { asShown, isReady, Several, TOGETHER } from "./several.js";
 import { Timeline } from "./timeline.js";
 import { Viewer } from "./viewer.js";
 
@@ -340,7 +340,7 @@ function take(answer) {
     : inside.length
       ? "All detected text is retained. To redact a text region, click it in the image."
       : file.search === "searching"
-        ? "Text detection in progress. Detected text is redacted."
+        ? `Text detection in progress. Detected text ${file.waits ? "is retained, as selected in Setup" : "is redacted"}.`
         : file.search === "searched"
           ? "No text detected inside the retained region."
           : "";
@@ -412,9 +412,11 @@ function showDecision() {
       ? `${file.status === "approved" ? "Approved." : "Skipped: excluded from the output."} ${ended}`.trim()
       : file.search === "failed"
         ? "This file can only be skipped."
-        : file.shape
-          ? ""
-          : "Choose the shape of the retained region, or skip the file.";
+        : file.waits
+          ? "Text detection is in progress. Text stays in this file, so it is marked before you approve."
+          : file.shape
+            ? ""
+            : "Choose the shape of the retained region, or skip the file.";
   // "Excluded from the output" is not true before the next saving, and the folder could be shared until then
   if ((together ? group : [i]).some(n => copied.has(n) && files[n].status !== "approved"))
     get("state").textContent +=
@@ -428,7 +430,7 @@ function showDecision() {
         ? "Next files"
         : "Next file"
       : "Save de-identified copies";
-  get("approve").disabled = open ? (together ? !able : !file.shape || file.search === "failed") : !more && !complete;
+  get("approve").disabled = open ? (together ? !able : !isReady(file)) : !more && !complete;
   get("skip").disabled = together || file.status === "skipped";
 }
 
@@ -560,7 +562,9 @@ function catchUp() {
     here = i;
   return inTurn(async () => {
     const answer = await askJson(`facts/${here}`);
-    if (mine === opening) take(answer);
+    if (mine !== opening) return;
+    if (answer.text.some(({ stays }) => stays)) shownAt = performance.now(); // its marks have to be seen first
+    take(answer);
   });
 }
 
@@ -776,17 +780,26 @@ async function back() {
 
 const play = () => file?.frames > 1 && (view === "single" ? viewer.toggle() : showOther());
 
+const FOLDERS = {
+  renamed: "Folders and files receive new names.",
+  original: "Folders and files keep their original names, which may identify patients.",
+  "one folder": "All files go into one folder and receive new names.",
+};
+
 async function askWhatToSave() {
   viewer.pause();
   await changing.catch(() => {});
-  const { approved, skipped, waiting, problems, withdrawn, names, scanners, dicom, preset, fields, to } =
+  const { approved, skipped, waiting, problems, withdrawn, scanners, dicom, preset, fields, to, ...setup } =
     await askJson("before_saving");
-  const some = list => `(${list.slice(0, 3).join(", ")}${list.length > 3 ? ` and ${list.length - 3} more` : ""})`;
   get("saving-what").textContent =
     `${count(approved, "approved file")} will be written to ${to ?? "a new folder next to the originals"}. Not written: ${count(skipped, "skipped file")}, ${count(waiting, "file")} not yet reviewed, and ${count(problems, "file")} that cannot be processed.${withdrawn ? ` To be removed from the output folder: ${count(withdrawn, "earlier copy", "earlier copies")} of files that are no longer approved.` : ""}`;
-  get("names").textContent = names.length ? some(names) : "(none)";
-  get("names").title = names.join("\n");
-  get("keep-names").disabled = !names.length;
+  get("saving-setup").textContent = [
+    FOLDERS[setup.folders],
+    setup.keeps_text && "Text was not removed from the images.",
+    setup.keeps_outside && "The area around the scan was not removed.",
+  ]
+    .filter(Boolean)
+    .join(" ");
   get("saving-fields").hidden = !dicom;
   get("saving-fields").textContent =
     `DICOM metadata, as selected in Setup: ${preset}. Kept: ${fields.length ? fields.join("; ") : "none of the optional fields"}.${scanners.length ? ` Scanner names that will be in the files: ${scanners.join(", ")}.` : ""}`;
@@ -798,8 +811,7 @@ async function askWhatToSave() {
 async function save() {
   get("saving").close();
   viewer.pause();
-  const sent = { keep_names: get("keep-names").checked };
-  const { summary, fields } = await waitFor(["Writing de-identified copies"], askJson("save", { json: sent }));
+  const { summary, fields } = await waitFor(["Writing de-identified copies"], askJson("save", { json: {} }));
   copied = new Set(files.flatMap(({ status }, n) => (status === "approved" ? [n] : [])));
   showDecision();
   get("saved-text").textContent = summary;

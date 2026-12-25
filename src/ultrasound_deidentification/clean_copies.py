@@ -29,10 +29,10 @@ import cv2
 import numpy as np
 
 from ultrasound_deidentification._slicer.dicom_header import OPTIONS, Copy, count_anew, write_clean_dicom
-from ultrasound_deidentification.files import DEFAULT_FPS, DataError, read_pixels
+from ultrasound_deidentification.files import DEFAULT_FPS, DataError, file_stem, read_pixels
 from ultrasound_deidentification.geometry import FANS_FILE, read_fans, write_fans
 from ultrasound_deidentification.item import APPROVED, SKIPPED, TO_REVIEW, Item
-from ultrasound_deidentification.names import is_harmless, label, new_ending, shown_name
+from ultrasound_deidentification.names import label, new_ending, shown_name
 from ultrasound_deidentification.originals import (
     WORKERS,
     FileProblem,
@@ -42,6 +42,19 @@ from ultrasound_deidentification.originals import (
     quiet,
     reason,
     unchanged,
+)
+from ultrasound_deidentification.output_folders import (
+    LAYOUTS,
+    MARK,
+    ORIGINAL,
+    RENAMED,
+    folder_of,
+    new_folders,
+    number_folders,
+    read_numbers,
+    with_earlier,
+    with_original_name,
+    write_folders,
 )
 from ultrasound_deidentification.privacy_check import field_report, removed_fields
 from ultrasound_deidentification.tables import locked, read_rows, take_lock, write_table
@@ -151,24 +164,26 @@ def export(
     session: Session,
     out_dir: str | Path | None,
     keys_dir: str | Path | None,
-    keep_names: bool,
+    folders: str,
     progress: Callable[[int, int], None] | None,
     options: frozenset[str],
 ) -> Summary:
     """See `Session.export`."""
     if unknown := options - OPTIONS.keys():
         raise DataError(f"Unknown field: {', '.join(sorted(unknown))}. Choose from: {', '.join(OPTIONS)}.")
+    if folders not in LAYOUTS:
+        raise DataError(f"Unknown kind of folders. Choose from: {', '.join(LAYOUTS)}.")
     if not session.folder.is_dir():
         raise DataError(
             "The folder with the original files no longer exists. If it was moved or renamed, choose it again."
         )
     keys_dir = Path(keys_dir or session.folder / PRIVATE_FOLDER).resolve()
     if out_dir:
-        _check_folders(session.folder, Path(out_dir).resolve(), keys_dir)
+        _check_folders(session.folder, Path(out_dir).resolve(), keys_dir, folders)
     session.make_private(keys_dir)
     with _only_export(keys_dir):
         try:
-            return _export(session, out_dir, keys_dir, keep_names, progress, options)
+            return _export(session, out_dir, keys_dir, folders, progress, options)
         except OSError as error:
             if error.errno in FULL:
                 raise DataError(DISK_IS_FULL) from None
@@ -179,7 +194,7 @@ def _export(
     session: Session,
     out_dir: str | Path | None,
     keys_dir: Path,
-    keep_names: bool,
+    folders: str,
     progress: Callable[[int, int], None] | None,
     options: frozenset[str],
 ) -> Summary:
@@ -187,8 +202,8 @@ def _export(
     withdrawn = _check_approvals(session)
     key_file = keys_dir / KEY_FILE
     rows = read_keys(key_file)
-    out_dir = Path(out_dir).resolve() if out_dir else usual_folder(session.folder, rows)
-    _check_folders(session.folder, out_dir, keys_dir)
+    out_dir = Path(out_dir).resolve() if out_dir else usual_folder(session.folder, rows, folders)
+    _check_folders(session.folder, out_dir, keys_dir, folders)
     approved = [item for item in session.items if item.status == APPROVED]
     if not out_dir.is_dir() and not approved and not copies_in(claim_copies(rows, out_dir, session.folder), rows):
         raise DataError(NOTHING_APPROVED)  # before the folder is made
@@ -203,7 +218,7 @@ def _export(
             )
         if not copies_in(claim_copies(rows, out_dir, session.folder), rows) and not approved:
             raise DataError(NOTHING_APPROVED)
-        summary = _replace_copies(session, approved, rows, out_dir, keys_dir, keep_names, progress, options)
+        summary = _replace_copies(session, approved, rows, out_dir, keys_dir, folders, progress, options)
     if withdrawn:
         summary.notes.append(
             f"WARNING: the approval of {counted(withdrawn, 'file')} was withdrawn, and no copy was written: the text "
@@ -229,7 +244,7 @@ def _replace_copies(
     rows: list[dict],
     out_dir: Path,
     keys_dir: Path,
-    keep_names: bool,
+    folders: str,
     progress: Callable[[int, int], None] | None,
     options: frozenset[str],
 ) -> Summary:
@@ -248,15 +263,22 @@ def _replace_copies(
     mine, orphans = _split(session.items, earlier)
     unchanged, changed, missing = look_at_copies(mine, out_dir)
     replaceable = {row["new_file"] for row in unchanged}
-    _choose_names(session, approved, rows, out_dir, keep_names, set(others.values()), replaceable)
+    numbers, new_folder = _new_folders(session, keys_dir) if folders == RENAMED else ({}, {})
+    _choose_names(session, approved, rows, out_dir, folders, new_folder, set(others.values()), replaceable)
+
+    if numbers:  # before any copy is touched: it cannot be written while Excel has it open
+        write_folders(keys_dir, numbers, new_folder)
 
     # Earlier copies that will look different go before anything is written: whatever happens next, none stays that
     # a person has withdrawn. The others stay until all new ones are there, so that a full disk costs nothing.
     approved_as = {item.new_file: _approved_as(item, options) for item in approved}
-    as_before, outdated = [], []
+    as_before, renamed, outdated = [], [], []
     for row in unchanged:
         before = row.get("approved_as")  # empty in tables of earlier versions
-        (as_before if before and before == approved_as.get(row["new_file"]) else outdated).append(row)
+        if before and before == approved_as.get(row["new_file"]):
+            as_before.append(row)
+        else:  # only its name or its folder changes, or its picture as well
+            (renamed if before and before in approved_as.values() else outdated).append(row)
     delete_copies(outdated, out_dir)
     write_table(key_file, KEY_COLUMNS, rows)
     write_patients(out_dir, copies_in(here, rows), others)
@@ -269,7 +291,11 @@ def _replace_copies(
         )
         new = {item.new_file: _row(item, copy, here, options, session.shifts) for item, copy in written}
         # Deleted and not only replaced: this fails if a file is open in another program, and then the rest stays
-        delete_copies([row for row in as_before if row["new_file"] in new], out_dir)
+        failed_as = {_approved_as(item, options) for item in approved if item.new_file not in new}
+        replaced = [row for row in renamed if row["approved_as"] not in failed_as]
+        as_before += [row for row in renamed if row["approved_as"] in failed_as]
+        outdated += replaced
+        delete_copies([row for row in as_before if row["new_file"] in new] + replaced, out_dir)
         # The private table before the files move: after a crash, every file in the clean folder can be traced back
         # and is known to be ours
         rows = [row for row in rows if row["new_file"] not in new or row["clean_folder"] != here]
@@ -284,7 +310,7 @@ def _replace_copies(
     _write_fans(out_dir, [item for item, _ in written])
     fields = field_report(out_dir, removed)
 
-    notes = [*session.notes, *_export_notes([item for item, _ in written], unclear, keep_names)]
+    notes = [*session.notes, *_export_notes([item for item, _ in written], unclear, folders)]
     if session.unsaved:
         notes.append(
             "The review decisions could not be saved in the private folder. They are lost when this session ends."
@@ -382,16 +408,18 @@ def _notes_on_the_folder(
     return notes
 
 
-def usual_folder(folder: Path, rows: list[dict] | None = None) -> Path:
+def usual_folder(folder: Path, rows: list[dict] | None = None, folders: str = RENAMED) -> Path:
     """Where the clean copies of a folder go unless another place is chosen: to the earlier ones, or into a new folder.
-    `rows`: of its private table."""
+    `rows`: of its private table. `folders`: see `Session.export`. Copies with original names never go to others."""
     parent, rows = folder.parent, read_keys(folder / PRIVATE_FOLDER / KEY_FILE) if rows is None else rows
     for name in dict.fromkeys(row["clean_folder"] for row in reversed(rows)):
         # Not on a drive that is not connected now: its folder would be made anew on this disk
-        if (place := recorded_place(name, folder)) and os.path.isdir(place.parent):
+        place = recorded_place(name, folder)
+        if place and os.path.isdir(place.parent) and (MARK in place.name) == (folders == ORIGINAL):
             return place
     # Never the folder of other originals with the same parent: patient01 there is another person
-    names = (f"{CLEAN_FOLDER}{f'_{n}' * (n > 1)}" for n in count(1))
+    marked = CLEAN_FOLDER + f"_{MARK}" * (folders == ORIGINAL)
+    names = (f"{marked}{f'_{n}' * (n > 1)}" for n in count(1))
     return next(
         parent / name
         for name in names
@@ -408,13 +436,18 @@ def withdrawn_copies(session: Session, out_dir: Path | None) -> int:
     return sum((out_dir / row["new_file"]).is_file() for row in withdrawn)
 
 
-def check_new_folder(folder: Path, out_dir: Path) -> None:
+def check_new_folder(folder: Path, out_dir: Path, folders: str = RENAMED) -> None:
     """Raises DataError if the clean copies of a folder should not go there. To report it before the review of all
     the files."""
-    _check_folders(folder, out_dir, folder / PRIVATE_FOLDER)
+    _check_folders(folder, out_dir, folder / PRIVATE_FOLDER, folders)
 
 
-def _check_folders(folder: Path, out_dir: Path, keys_dir: Path) -> None:
+def _check_folders(folder: Path, out_dir: Path, keys_dir: Path, folders: str) -> None:
+    if folders == ORIGINAL and MARK not in out_dir.name:
+        raise DataError(
+            f"Original names of folders and files may identify patients. The name of the output folder has to contain "
+            f"{MARK}, so that everyone who receives it knows."
+        )
     if out_dir.is_relative_to(folder) or folder.is_relative_to(out_dir):
         raise DataError(
             "The new files must be kept apart from the originals. Choose an output folder that is neither inside the "
@@ -448,17 +481,27 @@ def _listed_by_others(out_dir: Path, here: str, rows: list[dict]) -> dict[str, s
     }
 
 
-def with_harmless_names(items: list[Item]) -> list[Item]:
-    """The approved files whose original names can stay: they say nothing, and no other file would get the same."""
+def _new_folders(session: Session, keys_dir: Path) -> tuple[dict[str, int], dict[str, str]]:
+    # The number and the new path of every folder. Those of earlier exports stay the same, also if it holds nothing now
+    before = with_earlier(session.folder_numbers, read_numbers(keys_dir))
+    here = {folder_of(item.source.relative_to(session.folder)) for item in session.items}
+    numbers = before | number_folders(here | before.keys(), before)
+    session.folder_numbers = numbers
+    return numbers, new_folders(numbers, session.kept_folders)
+
+
+def _original_names(session: Session) -> dict[Path, tuple[str, str]]:
+    """The folder and the name of each file, as they are now. The name is "" if another copy would get the same."""
+    names = {}
+    for item in session.items:
+        stem = re.sub("[\ud800-\udfff]", "_", file_stem(item.source)).lstrip()
+        names[item.source] = with_original_name(item.source.relative_to(session.folder)), stem, item.kind
     # Windows and Google Drive folders treat A.dcm and a.dcm as one file
-    same = Counter((item.folder, item.source.stem.lower(), item.kind) for item in items)
-    return [
-        item
-        for item in items
-        if item.status == APPROVED
-        and is_harmless(item.source.stem)
-        and same[item.folder, item.source.stem.lower(), item.kind] == 1
-    ]
+    same = Counter((folder.lower(), stem.lower(), kind) for folder, stem, kind in names.values())
+    return {
+        source: (folder, stem if same[folder.lower(), stem.lower(), kind] == 1 else "")
+        for source, (folder, stem, kind) in names.items()
+    }
 
 
 def _choose_names(
@@ -466,7 +509,8 @@ def _choose_names(
     approved: list[Item],
     rows: list[dict],
     out_dir: Path,
-    keep_names: bool,
+    folders: str,
+    new_folder: dict[str, str],
     others: set[str],
     replaceable: set[str],
 ) -> None:
@@ -488,12 +532,13 @@ def _choose_names(
         # Drawn even if dates are not kept: a later export that keeps them must move them the same for this patient
         session.shifts.setdefault(patient, new_shift())
         item.name = f"{new_name[patient]}_{item.name.split('_')[1]}"
-    kept = {item.source for item in with_harmless_names(session.items)} if keep_names else set()
+    originals = _original_names(session) if folders == ORIGINAL else {}
     given = set()  # of two equal files, each takes any of the endings that both had
     for item in approved:
         if known := endings[item._digest]:
             item.name = f"{item.patient}_{known.pop(0)}"
-        item.kept_name = item.source.stem if item.source in kept else ""
+        place = new_folder.get(folder_of(item.source.relative_to(session.folder)), "")
+        item.folder, item.kept_name = originals.get(item.source, (place, ""))
         while item.new_file in given or item.new_file not in replaceable and (out_dir / item.new_file).exists():
             # A file of this name exists that this program did not write
             item.kept_name, item.name = "", f"{item.patient}_{new_ending()}"
@@ -526,7 +571,7 @@ def _dicom_copies(session: Session, approved: list[Item], secret: bytes, options
     numbers = count_anew(
         {item.source: (as_compared(item._patient), item._place) for item in session.items if item._place}
     )
-    text_stays = {item.source for item in approved if item._place and item.text_that_stays()}
+    text_stays = {item.source for item in approved if item._place and item.text_may_stay}
     patients = {item.patient for item in approved if item.source in text_stays}
     return {
         item.source: Copy(
@@ -610,14 +655,22 @@ def _write_fans(out_dir: Path, written: list[Item]) -> None:
         write_fans(out_dir / FANS_FILE, fans)
 
 
-def _export_notes(written: list[Item], unclear: int, keep_names: bool) -> list[str]:
+def _export_notes(written: list[Item], unclear: int, folders: str) -> list[str]:
     notes = []
-    if keep_names:
-        kept = sum(bool(item.kept_name) for item in written)
+    if folders == ORIGINAL:
+        n = sum(not item.kept_name for item in written)
         notes.append(
-            f"{kept} original file names were retained and {len(written) - kept} were replaced, because they were not "
-            "unique or did not consist only of known generic words and at most one short number. Anyone with access to "
-            "the originals can match the retained names. Check them before sharing."
+            "WARNING: folders and files have their original names, as selected in Setup. These may identify patients, "
+            "so the output folder is not de-identified."
+            + f" {counted(n, 'file')} received a new name, because two copies would have the same."
+            * bool(n)
+        )
+    if any(item.keeps_text for item in written):
+        notes.append("WARNING: text was not removed from the images, except where it was selected during the review.")
+    if any(item.keeps_outside for item in written):
+        notes.append(
+            "WARNING: the area around the scan was not removed, except where a region was selected during the review. "
+            "Text that was not detected is still visible there."
         )
     if n := sum(NO_RATE in item._notes for item in written):
         notes.append(
@@ -636,6 +689,8 @@ def _approved_as(item: Item, options: frozenset[str]) -> str:
     """A fingerprint of what was approved and how it is written. Another area or another option gives another one."""
     text = [sorted(boxes) for boxes in (item.text, item.dark_text, item.kept_text)]
     what = [item._digest, item.corners, *text, item._found.marked if item._found else "", sorted(options)]
+    if item.keeps_outside or item.keeps_text:  # these change what the header says
+        what += [item.keeps_outside, item.keeps_text]
     return hashlib.sha256(json.dumps(what, default=float).encode()).hexdigest()[:16]
 
 
@@ -716,7 +771,7 @@ def _is_full(error: Exception, folder: Path) -> bool:
 
 def _folder_name(out_dir: Path) -> str:
     # A name that the person chose could say too much
-    return out_dir.name if re.fullmatch(rf"{CLEAN_FOLDER}(_[0-9]+)?", out_dir.name) else "the output folder"
+    return out_dir.name if re.fullmatch(rf"{CLEAN_FOLDER}(_{MARK})?(_[0-9]+)?", out_dir.name) else "the output folder"
 
 
 def _some(names: Iterable[str]) -> str:

@@ -294,6 +294,65 @@ def test_the_metadata_to_keep_and_what_happens_to_the_rest(visit, raw_scans, tmp
     expect(page.locator("#saving-fields")).not_to_contain_text("Sex")
 
 
+def test_what_is_removed_and_what_the_folders_are_called(visit, raw_scans, tmp_path):
+    folder, front = tmp_path / "scans", StartPage(tmp_path)
+    for name in ("healthy/Doe_Jane", "disease/Roe_Richard"):
+        shutil.copytree(raw_scans / "Testcase_Anna_1950", folder / name)
+    page = visit(front)
+    begin, to, says = page.locator("#begin"), page.locator("#to"), page.locator("#image-says")
+    expect(page.locator("#tree")).to_be_hidden()
+    page.locator("#from").fill(str(folder))
+    page.locator("#from").press("Tab")
+    rows = page.locator("#tree tbody tr")
+    expect(rows).to_have_count(4)
+    new = [row.locator("td").nth(1).text_content() for row in rows.all()]
+    assert new == ["folder_01", "folder_01_01", "folder_02", "folder_02_01"]
+    expect(page.locator("#tree input")).to_have_count(2)  # the names of the classes can stay, and no others
+
+    # A kept name is also the first part of the names inside it
+    page.get_by_label("Keep the name healthy").check()
+    expect(page.locator("#tree")).to_contain_text("healthy_01")
+    expect(page.get_by_label("Keep the name healthy")).to_be_focused()
+
+    # One of the two always stays on
+    expect(says).to_be_hidden()
+    page.locator("#text").uncheck()
+    expect(says).to_contain_text("including any names")
+    page.locator("#outside").uncheck()
+    expect(says).to_contain_text("at least one")
+    expect(begin).to_be_disabled()
+    page.locator("#outside").check()
+    expect(begin).to_be_enabled()
+
+    # The output folder says when it holds the original names, whoever has chosen it
+    original, renamed = (page.locator(f"[value={each}]") for each in ("original", "renamed"))
+    original.check()
+    expect(to).to_have_value(str(tmp_path / "clean_files_MAY_CONTAIN_PHI"))
+    expect(page.locator("#folders-say")).to_be_visible()
+    expect(page.locator("#tree")).to_be_hidden()
+    renamed.check()
+    expect(to).to_have_value(str(tmp_path / "clean_files"))
+    to.fill(str(tmp_path / "results"))
+    original.check()
+    expect(to).to_have_value(str(tmp_path / "results_MAY_CONTAIN_PHI"))
+    page.locator("[value='one folder']").check()
+    expect(to).to_have_value(str(tmp_path / "results"))
+    renamed.check()
+
+    begin.click()
+    page.wait_for_selector("body[data-group='0 1']")
+    assert (front.outside, front.text, front.layout, front.kept_folders) == (True, False, "renamed", ("healthy",))
+    expect(page.locator("#approve")).to_have_text(re.compile("Approve all 2"))
+    page.wait_for_timeout(900)
+    page.keyboard.press("Enter")
+    page.locator("#save:enabled").click()
+    expect(page.locator("#saving-setup")).to_contain_text("Text was not removed")
+    page.locator("#saving-yes").click()
+    expect(page.locator("#saved-now")).to_be_visible()
+    copies = {path.relative_to(tmp_path / "results").parts[0] for path in (tmp_path / "results").rglob("*.dcm")}
+    assert "healthy" in copies and len(copies) == 2 and not copies & {"disease", "Doe_Jane"}
+
+
 def test_a_folder_without_dicom_files_has_no_metadata_to_keep(visit, tmp_path):
     page = visit(StartPage(tmp_path))
     page.locator("#from").fill(str(tmp_path))

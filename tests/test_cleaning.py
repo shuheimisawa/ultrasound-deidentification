@@ -364,7 +364,7 @@ def test_class_folders(tmp_path):
     assert "No folder is named disease" in " ".join(session.notes)
     done = session.export()
     pictures = [name for name in files_in(done.out_dir) if name.endswith(".png")]
-    assert sorted("/" in name for name in pictures) == [False, True] and all("Jane" not in name for name in pictures)
+    assert all("/" in name and "Jane" not in name for name in pictures)
     assert any(name.startswith("healthy/") for name in pictures)
 
 
@@ -1099,18 +1099,6 @@ def test_a_changed_private_table_is_refused(tmp_path):
     key_file.write_text(key_file.read_text().replace(session.items[0].patient, "Jane Doe"))
     with pytest.raises(DataError, match="was modified and cannot be used"):
         session.export()
-
-
-def test_names_are_kept_only_if_they_say_nothing(tmp_path):
-    folder = tmp_path / "scans"
-    for k, name in enumerate(("left_view_1", "jane_doe", "Right", "right")):
-        photo(folder / f"{name}.png", k)
-    n = len(list(folder.glob("*.png")))  # macOS and Windows see Right and right as one
-    session = approved(folder)
-    done = session.export(keep_names=True)
-    names = {path.stem for path in done.out_dir.glob("*.png")}
-    assert "left_view_1" in names and "jane_doe" not in names and len(names) == n
-    assert n < 4 or not {"Right", "right"} & names
 
 
 def test_the_area_a_person_set_becomes_the_fan(tmp_path):

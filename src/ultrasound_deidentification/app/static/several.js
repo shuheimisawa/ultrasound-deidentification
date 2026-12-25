@@ -15,6 +15,9 @@ export const asShown = ({ corners, text }) => ({
   stays: text.filter(({ stays }) => stays).map(({ box }) => box),
 });
 
+/** Whether there is everything that an approval needs. Text that stays has to be marked on the screen first. */
+export const isReady = ({ shape, search, waits }) => Boolean(shape) && search !== "failed" && !waits;
+
 export class Several {
   /** `open(n)` shows file n alone, and `skip(n)` leaves it out. */
   constructor({ open, skip }) {
@@ -203,6 +206,7 @@ export class Several {
     if (!this.ready.has(n)) return;
     const { file } = await this.ready.get(n),
       tile = this.tiles.get(n);
+    if (file.waits && !values.waits && tile) tile.since = performance.now(); // the marks of its text are new
     Object.assign(file, values);
     if (!tile?.picture) return;
     tile.area = asPath(file.area);
@@ -254,7 +258,9 @@ export class Several {
             ? ["cannot be approved"]
             : !shape
               ? ["region required"]
-              : [frames > 1 ? count(frames, "frame") : "image"]),
+              : file.waits
+                ? ["detecting text"]
+                : [frames > 1 ? count(frames, "frame") : "image"]),
     );
   }
 
@@ -267,8 +273,7 @@ export class Several {
           ([, { file, since }]) =>
             file &&
             file.status === "to review" &&
-            file.shape &&
-            file.search !== "failed" &&
+            isReady(file) &&
             performance.now() - since >= after,
         )
         .map(([n, { file }]) => [n, asShown(file)]),

@@ -13,6 +13,7 @@ import pytest
 from ultrasound_deidentification import __version__
 from ultrasound_deidentification.__main__ import _parser
 from ultrasound_deidentification.clean_copies import CLEAN_FOLDER
+from ultrasound_deidentification.output_folders import FOLDERS_FILE
 from ultrasound_deidentification.search import FOUND_FILE
 from ultrasound_deidentification.session import DECISIONS_FILE
 from ultrasound_deidentification.who_is_who import KEY_FILE, PRIVATE_FOLDER, UID_KEY_FILE
@@ -70,7 +71,10 @@ def test_commands_exist():
 
 @pytest.mark.skipif(not (ROOT / ".git").exists() or not shutil.which("git"), reason="needs git and the repository")
 def test_git_leaves_out_what_links_copies_to_patients():
-    private = [f"my_scans/{PRIVATE_FOLDER}/{name}" for name in (KEY_FILE, UID_KEY_FILE, DECISIONS_FILE, FOUND_FILE)]
+    private = [
+        f"my_scans/{PRIVATE_FOLDER}/{name}"
+        for name in (KEY_FILE, UID_KEY_FILE, DECISIONS_FILE, FOUND_FILE, FOLDERS_FILE)
+    ]
     paths = [*private, f"{CLEAN_FOLDER}/patient1.png"]
     done = subprocess.run(["git", "check-ignore", *paths], cwd=ROOT, capture_output=True, text=True)
     assert done.stdout.split() == paths
@@ -81,7 +85,7 @@ def test_the_example_of_the_readme_runs(raw_scans, tmp_path, monkeypatch, capsys
     shutil.copytree(raw_scans, tmp_path / "my_scans")
     monkeypatch.chdir(tmp_path)
     exec(example, {})
-    copies = [path for path in (tmp_path / CLEAN_FOLDER).iterdir() if path.suffix in (".dcm", ".png", ".avi")]
+    copies = [path for path in (tmp_path / CLEAN_FOLDER).rglob("*") if path.suffix in (".dcm", ".png", ".avi")]
     assert len(copies) == 4 and "4 approved files" in capsys.readouterr().out
 
 
@@ -99,6 +103,7 @@ def test_git_leaves_out_private_files_and_nothing_of_the_program(tmp_path):
         "PRIVATE_do_not_share/PRIVATE_names.csv",
         "clean_files/scan_1.png",
         "clean_files_2/scan_1.png",
+        "clean_files_MAY_CONTAIN_PHI/scan_1.png",
     ]
     shutil.copy(ROOT / ".gitignore", tmp_path)
     subprocess.run(["git", "init", "-q", tmp_path], check=True)

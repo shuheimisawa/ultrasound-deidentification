@@ -58,6 +58,7 @@ from ultrasound_deidentification.names import (
     NEW_FILE,
     NEW_PATIENT,
     is_harmless,
+    is_new_folder,
     label,
     may_name_someone,
     shown_name,
@@ -236,7 +237,8 @@ def find_patient_details(
     findings = Findings(
         Finding(named, "folder names with words or numbers that may identify a patient", path=path)
         for named, path in folders
-        if path.name.lower() not in known and not _name_passes(path.name)
+        if path.name.lower() not in known
+        and not _folder_passes(path.name, "" if path.parent == root else path.parent.name)
     )
     others = [("the folder itself", root), *folders, *((shown_name(path), path) for path in inside.others)]
     findings += [Finding(named, what, path=path) for named, path in others for what in _around(path, inside)]
@@ -267,6 +269,10 @@ def _around(path: Path, inside: Listing) -> Iterator[str]:
 
 def _name_passes(name: str) -> bool:
     return bool(NEW_FILE.fullmatch(name)) or is_harmless(name)
+
+
+def _folder_passes(name: str, around: str) -> bool:
+    return is_new_folder(name, around) or _name_passes(name)
 
 
 def _details(path: Path) -> Iterator[tuple[str, str]]:
@@ -332,8 +338,8 @@ def _table_details(path: Path, header: list[str], rows: list[dict]) -> Iterator[
         yield f"{path.name} contains cells outside its columns", ""
     names = {table_key(row["file"]) for row in rows if row.get("file")}
     gone = names - {listed_as(names, file.relative_to(path.parent)) for file in path.parent.rglob("*")}
-    parts = {part for name in gone for part in name.split("/") if len(part) > 1}  # a single letter names no person
-    if not all(map(_name_passes, parts)):
+    parts = {pair for name in gone for pair in zip(name.split("/"), ["", *name.split("/")]) if len(pair[0]) > 1}
+    if not all(_folder_passes(*pair) for pair in parts):  # a single letter names no person
         yield f"{path.name} lists files that are not in the folder, and their names may identify a patient", ""
 
 
@@ -343,6 +349,8 @@ def _private_list(path: Path) -> str:
         start = file.read(1 << 12).replace(b"\0", b"")  # Excel may save it with two bytes for each letter
     if b"original_file" in start and b"original_patient" in start:
         return "THE PRIVATE LINKAGE TABLE with the original names. Never share it"
+    if b"original_folder" in start and b"new_folder" in start:
+        return "THE PRIVATE TABLE OF FOLDERS with the original names. Never share it"
     if b'"sha256"' in start and b'"status"' in start and b'"corners"' in start:
         return "THE PRIVATE LIST OF REVIEW DECISIONS with the original file names. Never share it"
     if b'"search"' in start and b'"found"' in start:

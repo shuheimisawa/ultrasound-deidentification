@@ -35,6 +35,27 @@
       </div>
     </section>
     <section>
+      <h2 class="over-ticks">Remove from image</h2>
+      <div class="choices">
+        <label class="tick"><input id="outside" type="checkbox"><span>Everything outside the scan area<span class="quiet">Names, dates and settings around the image become black.</span></span></label>
+        <label class="tick"><input id="text" type="checkbox"><span>Text<span class="quiet">Detected letters and numbers become black, also inside the scan area.</span></span></label>
+        <p id="image-says" class="caution" role="status" hidden></p>
+      </div>
+    </section>
+    <section>
+      <h2 class="over-ticks">Folders</h2>
+      <div class="choices">
+        <label class="tick"><input type="radio" name="layout" value="renamed"><span>Keep the original structure, rename folders and files<span class="quiet">Same folders inside folders, with new names. A subfolder carries the name of its folder.</span></span></label>
+        <label class="tick"><input type="radio" name="layout" value="original"><span>Keep the original structure and names<span class="tag">May contain PHI</span><span class="quiet">Folders and files keep the names they have now.</span></span></label>
+        <label class="tick"><input type="radio" name="layout" value="one folder"><span>Put all files in one folder<span class="quiet">Files get new names, and no folders are made.</span></span></label>
+        <p id="folders-say" class="caution" role="status" hidden></p>
+        <div id="tree" hidden>
+          <table><thead><tr><th>Original name</th><th>New name</th><th>Keep name</th></tr></thead><tbody></tbody></table>
+          <p class="quiet">A private table records which folder became which. It stays with your originals, never in the output folder.</p>
+        </div>
+      </div>
+    </section>
+    <section>
       <h2>Keep in DICOM metadata</h2>
       <div>
         <div id="presets" role="toolbar" aria-label="Metadata to keep"></div>

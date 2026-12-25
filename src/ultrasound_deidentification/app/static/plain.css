@@ -28,6 +28,18 @@ body.plain { display: block; height: auto; min-height: 100vh; overflow: auto; ba
 #step summary { width: max-content; cursor: pointer; font-weight: 500; }
 #step #field-count { margin-top: 24px; }
 
+/* Choices below each other, each with a line that explains it */
+#step section > h2.over-ticks { padding-top: 0; }
+.choices > .tick + .tick { margin-top: 16px; }
+.choices .tick .quiet { display: block; }
+.tag { margin-left: 8px; padding: 2px 8px; border: 1px solid var(--ink); border-radius: 2px; font-size: 12px; line-height: 16px; font-weight: 500; white-space: nowrap; }
+#step .caution { margin-top: 16px; padding-left: 12px; border-left: 3px solid var(--ink); }
+#tree { margin-top: 24px; }
+#tree table { width: 100%; border-collapse: collapse; }
+#tree th { padding: 0 16px 8px 0; font-size: 13px; line-height: 20px; font-weight: 500; color: var(--quiet); text-align: left; }
+#tree td { padding: 8px 16px 8px calc(24px * var(--level, 0)); border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+#tree th:last-child, #tree td:last-child { width: 128px; padding-right: 0; }
+
 /* A few choices beside each other: one is pressed */
 #presets { display: flex; width: max-content; max-width: 100%; border: 1px solid var(--ink); border-radius: 2px; }
 #presets button { height: 38px; padding: 0 16px; background: var(--panel); border: 0; border-radius: 0; font-weight: 500; }

@@ -73,7 +73,8 @@ class StartPage(FolderPage):
         warning = check_folder(path, out)
         check_new_folder(path, out)
         session = load_in_background(path, self.classes)
-        session.notes += [warning] if warning else []
+        with session.lock:  # it may be complete already, with notes of its own
+            session.notes += [warning] if warning else []
         session.remember_decisions()
         self._opening.add(session)
         is_there = session.wait_for_a_file()

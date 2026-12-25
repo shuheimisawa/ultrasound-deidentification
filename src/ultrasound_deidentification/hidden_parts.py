@@ -27,6 +27,7 @@ import re
 import struct
 import zlib
 from collections.abc import Iterator
+from copy import deepcopy
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -37,6 +38,7 @@ from ultrasound_deidentification.names import is_harmless
 
 if TYPE_CHECKING:
     from pydicom.dataset import Dataset
+    from pydicom.tag import BaseTag
 
 Content = bytes | mmap.mmap
 Found = Iterator[tuple[str, str]]
@@ -89,7 +91,6 @@ AVI_FORMS = {
     b"avih": NUMBER * 10 + rb"\0{16}",
     b"strh": rb"vidsMJPG\0{12}" + NUMBER * 5 + rb"\xff{4}" + NUMBER * 3,
     b"strf": rb"\x28\0{3}" + NUMBER * 3 + rb"MJPG" + NUMBER + rb"\0{16}",
-    b"indx": rb"\x04\0{3}" + NUMBER + rb"00dc\0{12}(?:.{4}" + NUMBER * 3 + rb")*",
     b"dmlh": NUMBER + rb"\0*",
     b"vprp": NUMBER * 17,
     b"JUNK": rb"(?:\x04\0{7}00dc|odmldmlh\xf8\0{3})?\0*",  # empty, but for what FFmpeg leaves there
@@ -101,6 +102,9 @@ TEXTS = {"data_type", "db_name", "descrip", "aux_file", "intent_name", "unused_s
 GZIP = b"\x1f\x8b"
 EXTRA, NAME, COMMENT = 4, 8, 16
 PIECE = 1 << 20  # bytes that are unpacked at once
+
+# DICOM: the only sequences that `privacy_check` can pass over. It reports every other one as a whole
+SEQUENCES = {"SequenceOfUltrasoundRegions", "DeidentificationMethodCodeSequence"}
 
 # Words in a table of numbers
 LETTERS = 10
@@ -131,6 +135,9 @@ def photo_parts(path: Path) -> Found:
 
 def video_parts(path: Path) -> Found:
     """What a video holds beside its pictures."""
+    if not path.stat().st_size:  # an empty file cannot be mapped
+        yield "hidden metadata in the video file", DAMAGED
+        return
     with path.open("rb") as file, mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as content:
         if content[:4] == b"RIFF":
             yield from _told(_avi_parts(content), "hidden metadata in the video file")
@@ -145,6 +152,9 @@ def dicom_parts(path: Path, ds: Dataset) -> Found:
 
 def nifti_parts(path: Path) -> Found:
     """What a NIfTI file holds beside its numbers."""
+    if not path.stat().st_size:
+        yield "hidden metadata in the NIfTI file", DAMAGED
+        return
     with path.open("rb") as file, mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as content:
         yield from _told(_nifti_parts(path, content), "hidden metadata in the NIfTI file")
 
@@ -285,6 +295,7 @@ def _is_complete(content: bytes) -> bool:
 def _avi_parts(content: Content) -> Iterator[str]:
     """A row of parts, each with a name of four letters and its length in front. A list only says what comes next."""
     at, base, frames, places, ends = 0, 0, [], {len(content)}, set()
+    lists, lists_of_lists = {}, []
     while at < len(content):
         places.add(at)
         name, size = struct.unpack("<4sI", _take(content, at, 8))
@@ -296,6 +307,8 @@ def _avi_parts(content: Content) -> Iterator[str]:
             continue
         start, part = at + 8, _take(content, at + 8, size)
         at = start + size + size % 2
+        if not _is_empty(content[start + size : at]):  # a part of odd length is followed by one empty byte
+            yield BETWEEN
         if name == b"00dc":
             frames.append((start, size))
             yield from _jpeg_parts(part)
@@ -304,13 +317,43 @@ def _avi_parts(content: Content) -> Iterator[str]:
             raise _OtherKind("AVI with audio, or with frames that are not JPEG")
         if name in (b"idx1", b"ix00"):
             is_known = part == _list_of_frames(name, base, frames)
+            lists[start - 8] = size + 8, len(frames)
+        elif name == b"indx":  # its lists come later in the file
+            is_known = True
+            lists_of_lists.append(part)
         else:
-            is_known = _has_form(AVI_FORMS.get(name, NO_FORM), part)
+            # The highest byte of a number is no letter, so without these bytes a text in several numbers is whole again
+            is_known = _has_form(AVI_FORMS.get(name, NO_FORM), part) and not _has_words(
+                re.sub(rb"[\0-\x1f]", b"", part)
+            )
         if not is_known:
             yield UNKNOWN
             return
     if not ends <= places:  # every list ends where a part does
         raise _Damaged
+    if not all(_names_lists(part, lists) for part in lists_of_lists):
+        yield UNKNOWN
+
+
+def _names_lists(part: bytes, lists: dict[int, tuple[int, int]]) -> bool:
+    """Whether the list of the lists of frames, in a film above 1 GB, says where they are and nothing else.
+
+    `lists`: where each one starts -> its size, and how many frames it names."""
+    if len(part) < 24:
+        return False
+    count = int.from_bytes(part[4:8], "little")
+    entries = part[24 : 24 + 16 * count]
+    return (
+        part[:4] == b"\x04\0\0\0"
+        and part[8:24] == b"00dc" + bytes(12)
+        and len(entries) == 16 * count
+        and _is_empty(part[24 + 16 * count :])
+        and all(
+            # Some programs give the size without the name and the length in front
+            start in lists and size in (lists[start][0], lists[start][0] - 8) and frames == lists[start][1]
+            for start, size, frames in struct.iter_unpack("<Q2I", entries)
+        )
+    )
 
 
 def _list_of_frames(name: bytes, base: int, frames: list[tuple[int, int]]) -> bytes:
@@ -345,14 +388,18 @@ def _dicom_parts(path: Path, ds: Dataset) -> Iterator[str]:
     if not {first + start for start in starts} <= {*parse_fragments(file)[1]}:
         yield UNKNOWN
     file.seek(0)
+    number = -1
     for number, frame in enumerate(generate_frames(file, number_of_frames=count)):
         if number == count:
             yield "more frames than the header specifies"
         yield from _jpeg_parts(frame)
+    if number + 1 < count:  # viewers show what there is, so a date can stand there unnoticed
+        yield "fewer frames than the header specifies"
 
 
 def _between_the_fields(path: Path, ds: Dataset) -> Iterator[str]:
     """What pydicom passes over without a word: the first of two equal fields, and what follows the last field."""
+    from pydicom.datadict import keyword_for_tag
     from pydicom.filereader import data_element_generator
 
     with path.open("rb") as file:
@@ -361,7 +408,14 @@ def _between_the_fields(path: Path, ds: Dataset) -> Iterator[str]:
         end = file.tell()
         for field in data_element_generator(file, *ds.original_encoding, defer_size=0):  # 0: only where it ends
             tags.append(field.tag)
-            end = file.tell()
+            start, end = end, file.tell()
+            if keyword_for_tag(field.tag) in SEQUENCES:
+                if field.tag not in ds:  # pydicom gives up on the fields if the last one has no end
+                    raise _Damaged
+                file.seek(start)
+                if file.read(end - start) not in _as_written(ds, field.tag):
+                    yield "unknown data inside a sequence"
+                file.seek(end)
         if end > file.seek(0, io.SEEK_END):
             raise _Damaged
         file.seek(end)
@@ -370,6 +424,23 @@ def _between_the_fields(path: Path, ds: Dataset) -> Iterator[str]:
     tags = [tag for tag in tags if tag != 0]  # zeros at the end of a file read like fields
     if len({*tags}) < len(tags):
         yield "a duplicate field"
+
+
+def _as_written(ds: Dataset, tag: BaseTag) -> Iterator[bytes]:
+    """The bytes of a sequence that holds what pydicom reads from it and nothing else. The sequence and its entries can
+    each give their length, or have a mark at the end."""
+    from pydicom.filebase import DicomBytesIO
+    from pydicom.filewriter import write_data_element
+
+    sequence = deepcopy(ds[tag])
+    for sequence.is_undefined_length in (False, True):
+        for is_open in (False, True):
+            for entry in sequence.value if sequence.VR == "SQ" else ():
+                entry.is_undefined_length_sequence_item = is_open
+            file = DicomBytesIO()
+            file.is_implicit_VR, file.is_little_endian = ds.original_encoding
+            write_data_element(file, sequence)
+            yield file.getvalue()
 
 
 def _nifti_parts(path: Path, content: Content) -> Iterator[str]:
@@ -402,8 +473,11 @@ def _gzip_parts(start: bytes, stem: str) -> Iterator[str]:
         yield "extra field of the gzip header"
         at += 2 + int.from_bytes(start[10:12], "little")
     if flags & NAME:
-        earlier = file_stem(Path(start[at:].split(b"\0")[0].decode("latin-1")))
-        if earlier != stem and not is_harmless(earlier):
+        *folders, name = re.split(r"[/\\]", start[at:].split(b"\0")[0].decode("latin-1"))
+        name = file_stem(Path(name))
+        earlier = [*folders, *[name] * (name != stem)]
+        # Together, because the numbers of several folders can be a date
+        if any(earlier) and not is_harmless("_".join(earlier)):
             yield "original file name in the gzip header"
     if flags & COMMENT:
         yield "comment in the gzip header"

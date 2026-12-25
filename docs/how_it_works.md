@@ -37,7 +37,7 @@ flowchart LR
 | 6. Review | `CleanPage` in `app/clean.py`, displayed by `app/static/clean.js` | clicks and keys → `Session.set_corners`, `set_shape`, `set_layout`, `keep_text`, `approve`, `skip`, `take_back` | region, shape, layout, text to retain, approve or skip |
 | 7. Save | `CleanPage.save` → `Session.export` → `clean_copies.export` | session → `Summary` | scanner name, shifted dates, age and sex, file names |
 | 8. Write | `clean_copies._write` | approved `Item` → copy in a temporary folder inside the output folder; pixels outside `Item.keep` are 0 | none |
-| 9. Read again | `clean_copies._verify` | copy → refused if frames are missing or a pixel outside the region is not black | none |
+| 9. Read again | `clean_copies._verify` | copy → refused if frames are missing or content remains outside the region | none |
 | 10. Tables | end of `clean_copies._export` | copies → private linkage table, then the copies move to their names, then `patients.csv`, `fans.csv`, `fields_report.csv` | none |
 | 11. Check | `LastSearch` in `app/last_search.py` → `privacy_check.find_patient_details` | output folder → findings on the page | reads the result before sharing |
 
@@ -139,12 +139,12 @@ Each rule has one place that enforces it, and a test that fails without it.
 | Rule | Enforced in | Test |
 |---|---|---|
 | No copy of a file that is not approved | `clean_copies._export`: `item.status == APPROVED` | `test_safety.py::test_only_approved_files_are_written` |
-| Nothing is approved without a region, with a failed text search, or with an empty region | `session._why_not_approvable`, used by `Session.approve` and `Session._check_approval` | `test_cleaning.py::test_nothing_is_approved_without_an_area`, `test_background.py::test_a_file_that_could_not_be_searched_is_never_approved`, `test_background.py::test_an_approval_ends_if_nothing_would_be_left` |
+| Nothing is approved without a region, with a failed text search, or with an empty region | `session._why_not_approvable`, used by `Session.approve` and `Session._check_approval`, which `clean_copies._check_approvals` calls again before every export | `test_cleaning.py::test_nothing_is_approved_without_an_area`, `test_background.py::test_a_file_that_could_not_be_searched_is_never_approved`, `test_background.py::test_an_approval_ends_if_nothing_would_be_left`, `test_cleaning.py::test_an_approval_that_is_not_valid_is_never_exported` |
 | Every change after an approval withdraws it | `Session._change` | `test_cleaning.py::test_every_change_withdraws_the_approval` |
 | An approval covers what the person saw, never more | `CleanPage._approve` compares corners and retained text with the page; `Item.shows_more` | `test_app.py::test_approving_and_taking_it_back`, `test_app.py::test_several_files_at_once`, `test_approvals.py` |
 | No copy while files are still being opened | `Session.export`: `is_complete` | `test_background.py::test_what_is_found_after_the_approval_becomes_black` |
 | No copy of an original that changed after the review | `originals.unchanged`: SHA-256 | `test_cleaning.py::test_a_file_that_changed_after_approval_is_not_written` |
-| Outside the retained region, every pixel of the copy is black | `clean_copies._write`: `frames[:, ~keep] = 0`; `clean_copies._verify` reads the copy again | `test_safety.py::test_every_pixel_outside_the_approved_region_is_black_in_the_copy`, `test_cleaning.py::test_a_copy_with_anything_left_outside_the_area_is_refused` |
+| Outside the retained region, every pixel of the copy is black | `clean_copies._write`: `frames[:, ~keep] = 0`; `clean_copies._verify` reads the copy again | `test_safety.py::test_every_pixel_outside_the_approved_region_is_black_in_the_copy`, `test_cleaning.py::test_a_copy_with_anything_left_outside_the_area_is_refused`, `test_cleaning.py::test_a_copy_with_text_left_in_a_black_box_is_refused` |
 | No header field that is not listed | `dicom_header.write_clean_dicom` starts from an empty `Dataset` | `test_dicom_privacy.py::test_no_field_of_the_whole_standard_gets_through` |
 | No original is changed, and nothing is written beside it except the private folder | originals are opened for reading; `clean_copies._check_folders` separates the folders | `test_safety.py::test_no_original_is_changed_by_opening_approving_and_writing`, `test_cleaning.py::test_folders_that_would_mix_private_and_clean` |
 | No copy is lost if writing fails | temporary folder, then `os.replace`; earlier copies stay until then | `test_trouble.py::test_a_full_disk_costs_no_clean_file` |
@@ -175,7 +175,7 @@ every other one with its number and the reason.
 | "it was changed after loading" | `originals.unchanged` |
 | "it was not written completely", "the area outside the retained region is not completely black" | `clean_copies._verify` |
 | the approval was withdrawn: the page shows the file as not reviewed | `Session._check_approval` |
-| nothing was written at all: files still loading, a full disk, a second export at the same time, a changed private table | `Session.export`, `clean_copies.export`, `clean_copies._only_export`, `who_is_who.read_keys` |
+| nothing was written at all: files still loading, a full disk, a second export at the same time, a changed private table | `Session.export`, `clean_copies.export`, `clean_copies._only_export`, `clean_copies._alone_in`, `who_is_who.read_keys` |
 
 ## Browsers
 

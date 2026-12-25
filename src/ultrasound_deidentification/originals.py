@@ -234,21 +234,23 @@ def header_of(path: Path) -> Dataset:
 
 
 def size_when_open(path: Path, kind: str) -> float:
-    """How many bytes the pictures of a DICOM file or a video take, roughly. 0 for anything else."""
+    """How many bytes the pictures of a DICOM file or a video take, roughly. 0 for anything else, and for a file that
+    does not say it."""
     if kind == "DICOM":
         header = header_of(path)
         depth = 1 if header.BitsAllocated <= 8 else 4
         # int: of a damaged file, a field can hold a list, and that times the other numbers would fill the memory
         sizes = (header.Rows, header.Columns, header.SamplesPerPixel, header.get("NumberOfFrames") or 1)
-        return math.prod(map(int, sizes)) * depth
+        return math.prod(max(0, int(size)) for size in sizes) * depth
     if kind != "video":
         return 0
     video = cv2.VideoCapture(str(path), cv2.CAP_FFMPEG)
-    size = np.prod(
-        [video.get(prop) for prop in (cv2.CAP_PROP_FRAME_WIDTH, cv2.CAP_PROP_FRAME_HEIGHT, cv2.CAP_PROP_FRAME_COUNT)]
-    )
+    sizes = [
+        video.get(prop) for prop in (cv2.CAP_PROP_FRAME_WIDTH, cv2.CAP_PROP_FRAME_HEIGHT, cv2.CAP_PROP_FRAME_COUNT)
+    ]
     video.release()
-    return 3 * size
+    # OpenCV gives a negative number of frames, or none, for a video that does not say how long it is
+    return 3 * math.prod(sizes) if all(math.isfinite(size) and size > 0 for size in sizes) else 0
 
 
 def reason(error: Exception) -> str:

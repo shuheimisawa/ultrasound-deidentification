@@ -16,13 +16,14 @@ import re
 import secrets
 import shutil
 import tempfile
+import time
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from itertools import count
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import IO, TYPE_CHECKING
 
 import cv2
 import numpy as np
@@ -43,7 +44,7 @@ from ultrasound_deidentification.originals import (
     unchanged,
 )
 from ultrasound_deidentification.privacy_check import field_report, removed_fields
-from ultrasound_deidentification.tables import locked, read_rows, write_table
+from ultrasound_deidentification.tables import locked, read_rows, take_lock, write_table
 from ultrasound_deidentification.who_is_who import (
     KEY_COLUMNS,
     KEY_FILE,
@@ -52,6 +53,8 @@ from ultrasound_deidentification.who_is_who import (
     REPORT_FILE,
     WRITTEN,
     as_compared,
+    as_recorded,
+    claim_copies,
     copies_in,
     counted,
     delete_copies,
@@ -61,6 +64,7 @@ from ultrasound_deidentification.who_is_who import (
     new_patient,
     new_shift,
     read_keys,
+    recorded_place,
     uid_key,
     write_patients,
     written_path,
@@ -72,12 +76,20 @@ if TYPE_CHECKING:
 CLEAN_FOLDER = "clean_files"
 # New files, until all of them are written and listed in the private table
 UNFINISHED = ".ultrasound_deidentification_unfinished"
+OUTPUT_LOCK = f"{UNFINISHED}.lock"  # in the output folder during an export, and removed at its end
 LOCK_FILE = "PRIVATE_export.lock"  # it may stay there: only the lock on it counts, and that ends with the program
 FULL = {errno.ENOSPC, errno.EDQUOT}  # no space on the disk, or none left for this user
 DISK_IS_FULL = (
     "The disk is full, so no new file was written. Earlier de-identified files remain, except those withdrawn or "
     "changed since. Free disk space, and repeat this step."
 )
+# How far a copy with JPEG images can differ from black where nothing was retained. Content stays inside its blocks of 8
+# pixels. Its colour also spreads over the blocks of SHARED rows and columns that have it in common, and CLOSE pixels
+# further when it is enlarged again; without brightness, no colour gives a grey above 79.
+BLOCK, CLOSE = 8, 3
+SHARED = {".dcm": (8, 16), ".avi": (16, 16)}
+BLACK, ONLY_COLOUR = 8, 80  # the brightest grey far from everything retained, and in a block without retained pixels
+NOTHING_APPROVED = "No file is approved yet, so nothing was written. Review the files first."
 NO_RATE = f"The file does not specify a frame rate. A rate of {DEFAULT_FPS:g} frames per second is assumed."
 
 
@@ -172,26 +184,62 @@ def _export(
     options: frozenset[str],
 ) -> Summary:
     session.read_decisions()  # a file that was withdrawn in another tab must not be written again
+    withdrawn = _check_approvals(session)
     key_file = keys_dir / KEY_FILE
     rows = read_keys(key_file)
     out_dir = Path(out_dir).resolve() if out_dir else usual_folder(session.folder, rows)
     _check_folders(session.folder, out_dir, keys_dir)
-    if (table := out_dir / PATIENTS_FILE).exists() and set(read_rows(table)[0]) - {"file", "patient", ""}:
-        raise DataError(
-            f"{PATIENTS_FILE} in the output folder has columns other than file and patient. This step rewrites the "
-            "table, and they would be lost. Move the table to another folder first, then repeat this step."
-        )
     approved = [item for item in session.items if item.status == APPROVED]
-    earlier = [row for row in rows if row["clean_folder"] == out_dir.name and row["state"] == WRITTEN]
-    if not approved and not earlier:
-        raise DataError("No file is approved yet, so nothing was written. Review the files first.")
+    if not out_dir.is_dir() and not approved and not copies_in(claim_copies(rows, out_dir, session.folder), rows):
+        raise DataError(NOTHING_APPROVED)  # before the folder is made
     session.forget_frames()
     out_dir.mkdir(parents=True, exist_ok=True)
+    # Alone already while looking at what is there: it could be the unfinished work of another export
+    with _alone_in(out_dir):
+        if (table := out_dir / PATIENTS_FILE).exists() and set(read_rows(table)[0]) - {"file", "patient", ""}:
+            raise DataError(
+                f"{PATIENTS_FILE} in the output folder has columns other than file and patient. This step rewrites the "
+                "table, and they would be lost. Move the table to another folder first, then repeat this step."
+            )
+        if not copies_in(claim_copies(rows, out_dir, session.folder), rows) and not approved:
+            raise DataError(NOTHING_APPROVED)
+        summary = _replace_copies(session, approved, rows, out_dir, keys_dir, keep_names, progress, options)
+    if withdrawn:
+        summary.notes.append(
+            f"WARNING: the approval of {counted(withdrawn, 'file')} was withdrawn, and no copy was written: the text "
+            "detection failed, the retained region is empty, or more text would be retained than was displayed. Review "
+            "again, or skip."
+        )
+    return summary
+
+
+def _check_approvals(session: Session) -> int:
+    """Withdraw approvals that are not valid. The session does so itself with every change; this is for the case that it
+    has missed one. Returns their number."""
+    with session.lock:
+        approved = [item for item in session.items if item.status == APPROVED]
+        for item in approved:
+            session._check_approval(item)
+        return sum(item.status != APPROVED for item in approved)
+
+
+def _replace_copies(
+    session: Session,
+    approved: list[Item],
+    rows: list[dict],
+    out_dir: Path,
+    keys_dir: Path,
+    keep_names: bool,
+    progress: Callable[[int, int], None] | None,
+    options: frozenset[str],
+) -> Summary:
+    key_file, here = keys_dir / KEY_FILE, as_recorded(out_dir, session.folder)
+    earlier = copies_in(here, rows)
     secret = uid_key(keys_dir) if any(item._place for item in approved) else b""
     # Both tables first, as they are: if Excel has them open, they cannot be replaced, and then nothing may change
     write_table(key_file, KEY_COLUMNS, rows)
-    others = _listed_by_others(out_dir, rows)
-    write_patients(out_dir, rows, others)
+    others = _listed_by_others(out_dir, here, rows)
+    write_patients(out_dir, earlier, others)
     try:
         (out_dir / REPORT_FILE).unlink(missing_ok=True)  # after a crash, an old report would describe other files
     except PermissionError as error:
@@ -211,20 +259,20 @@ def _export(
         (as_before if before and before == approved_as.get(row["new_file"]) else outdated).append(row)
     delete_copies(outdated, out_dir)
     write_table(key_file, KEY_COLUMNS, rows)
-    write_patients(out_dir, rows, others)
-    for old in out_dir.glob(f"{UNFINISHED}*"):  # from a run that was cut short
+    write_patients(out_dir, copies_in(here, rows), others)
+    for old in out_dir.glob(f"{UNFINISHED}_*"):  # from a run that was cut short
         shutil.rmtree(old, ignore_errors=True)
     staging = out_dir / f"{UNFINISHED}_{secrets.token_hex(4)}"
     try:
         written, failed, unclear, refused, removed = _write_all(
             approved, staging, progress, _dicom_copies(session, approved, secret, options)
         )
-        new = {item.new_file: _row(item, copy, out_dir, options, session.shifts) for item, copy in written}
+        new = {item.new_file: _row(item, copy, here, options, session.shifts) for item, copy in written}
         # Deleted and not only replaced: this fails if a file is open in another program, and then the rest stays
         delete_copies([row for row in as_before if row["new_file"] in new], out_dir)
         # The private table before the files move: after a crash, every file in the clean folder can be traced back
         # and is known to be ours
-        rows = [row for row in rows if row["new_file"] not in new or row["clean_folder"] != out_dir.name]
+        rows = [row for row in rows if row["new_file"] not in new or row["clean_folder"] != here]
         rows += [new[name] for name in sorted(new)]
         write_table(key_file, KEY_COLUMNS, rows)
         for item, copy in written:
@@ -232,7 +280,7 @@ def _export(
             os.replace(copy, out_dir / item.new_file)
     finally:
         shutil.rmtree(staging, ignore_errors=True)
-    write_patients(out_dir, rows, others)
+    write_patients(out_dir, copies_in(here, rows), others)
     _write_fans(out_dir, [item for item, _ in written])
     fields = field_report(out_dir, removed)
 
@@ -246,8 +294,10 @@ def _export(
             f"{counted(refused, 'DICOM file')}: scanner manufacturer or model omitted, because the value "
             "resembles a name, a date or a number."
         )
-    notes += _notes_on_the_folder(out_dir, rows, others, new, outdated, as_before, changed, missing, orphans)
-    elsewhere = [row for row in rows if row["clean_folder"] != out_dir.name and row["state"] == WRITTEN]
+    notes += _notes_on_the_folder(
+        out_dir, copies_in(here, rows), others, new, outdated, as_before, changed, missing, orphans
+    )
+    elsewhere = [row for row in rows if row["clean_folder"] != here and row["state"] == WRITTEN]
     # As in the output folder: of two files with the same content, one that is approved is enough
     if withdrawn := _split(approved, _split(session.items, elsewhere)[0])[1]:
         notes.append(
@@ -272,7 +322,7 @@ def _export(
 
 def _notes_on_the_folder(
     out_dir: Path,
-    rows: list[dict],
+    copies: list[dict],
     others: dict[str, str],
     new: dict[str, dict],
     outdated: list[dict],
@@ -315,8 +365,9 @@ def _notes_on_the_folder(
         PATIENTS_FILE,
         REPORT_FILE,
         FANS_FILE,
+        OUTPUT_LOCK,
         *others,
-        *(row["new_file"] for row in copies_in(out_dir, rows)),
+        *(row["new_file"] for row in copies),
     }
     if other := [
         path.relative_to(out_dir).as_posix()
@@ -335,8 +386,10 @@ def usual_folder(folder: Path, rows: list[dict] | None = None) -> Path:
     """Where the clean copies of a folder go unless another place is chosen: to the earlier ones, or into a new folder.
     `rows`: of its private table."""
     parent, rows = folder.parent, read_keys(folder / PRIVATE_FOLDER / KEY_FILE) if rows is None else rows
-    if rows:
-        return parent / rows[-1]["clean_folder"]
+    for name in dict.fromkeys(row["clean_folder"] for row in reversed(rows)):
+        # Not on a drive that is not connected now: its folder would be made anew on this disk
+        if (place := recorded_place(name, folder)) and os.path.isdir(place.parent):
+            return place
     # Never the folder of other originals with the same parent: patient01 there is another person
     names = (f"{CLEAN_FOLDER}{f'_{n}' * (n > 1)}" for n in count(1))
     return next(
@@ -349,8 +402,8 @@ def usual_folder(folder: Path, rows: list[dict] | None = None) -> Path:
 def withdrawn_copies(session: Session, out_dir: Path | None) -> int:
     """How many copies of earlier exports the next one only takes away, because their file is not approved any more."""
     rows = read_keys(session.folder / PRIVATE_FOLDER / KEY_FILE)
-    out_dir = out_dir or usual_folder(session.folder, rows)
-    mine, _ = _split(session.items, copies_in(out_dir, rows))
+    out_dir = Path(out_dir).resolve() if out_dir else usual_folder(session.folder, rows)
+    mine, _ = _split(session.items, copies_in(claim_copies(rows, out_dir, session.folder), rows))
     _, withdrawn = _split([item for item in session.items if item.status == APPROVED], mine)
     return sum((out_dir / row["new_file"]).is_file() for row in withdrawn)
 
@@ -383,10 +436,10 @@ def _split(items: list[Item], earlier: list[dict]) -> tuple[list[dict], list[dic
     return mine, orphans
 
 
-def _listed_by_others(out_dir: Path, rows: list[dict]) -> dict[str, str]:
+def _listed_by_others(out_dir: Path, here: str, rows: list[dict]) -> dict[str, str]:
     # Files in patients.csv that this private table does not know, such as after it was lost
     table = out_dir / PATIENTS_FILE
-    ours = {row["new_file"] for row in rows if row["clean_folder"] == out_dir.name}
+    ours = {row["new_file"] for row in rows if row["clean_folder"] == here}
     listed = read_rows(table)[1] if table.exists() else []
     return {
         row["file"]: row["patient"]
@@ -447,7 +500,7 @@ def _choose_names(
         given.add(item.new_file)
 
 
-def _row(item: Item, copy: Path, out_dir: Path, options: frozenset[str], shifts: dict[str, int]) -> dict:
+def _row(item: Item, copy: Path, here: str, options: frozenset[str], shifts: dict[str, int]) -> dict:
     return dict(
         zip(
             KEY_COLUMNS,
@@ -457,7 +510,7 @@ def _row(item: Item, copy: Path, out_dir: Path, options: frozenset[str], shifts:
                 written_path(item.source),
                 item._patient,
                 item._digest,
-                out_dir.name,
+                here,
                 digest_of(copy),
                 WRITTEN,
                 str(shifts[as_compared(item._patient)]),
@@ -598,6 +651,57 @@ def _only_export(keys_dir: Path) -> Iterator[None]:
         yield
 
 
+@contextlib.contextmanager
+def _alone_in(out_dir: Path) -> Iterator[None]:
+    """Two exports of different input folders into one output folder would delete each other's unfinished files, and
+    each would write the tables without the files of the other.
+
+    The lock file is gone afterwards, because the folder is shared. After a crash it stays, but its lock does not, and
+    the next export removes it.
+    """
+    path, windows = out_dir / OUTPUT_LOCK, os.name == "nt"
+    try:
+        with contextlib.ExitStack() as held:
+            for tries_left in reversed(range(20)):  # after that, this drive gives a file no lasting number to compare
+                try:
+                    file = held.enter_context(path.open("a"))
+                except PermissionError:
+                    raise DataError(
+                        "The output folder is read-only, or another export has just used it. Repeat this step, or "
+                        "choose another output folder."
+                    ) from None
+                with contextlib.suppress(OSError):  # whoever can write in the folder can use the file after a crash
+                    path.chmod(out_dir.stat().st_mode & 0o666)
+                if not take_lock(file):
+                    raise DataError(
+                        "Another export into this output folder is in progress. Wait until it is complete, and repeat "
+                        "this step."
+                    )
+                # The export before may have removed the file after it was opened here. Then the lock on it means
+                # nothing, unless `file` is still the one in the folder
+                if windows or not tries_left or _is_at(file, path):
+                    break
+                held.close()
+                time.sleep(0.01)
+            try:
+                yield
+            finally:
+                if not windows:  # before the lock ends, or it could be the file of the next export
+                    with contextlib.suppress(OSError):
+                        path.unlink()
+    finally:
+        if windows:  # there, no open file can be removed: not before the lock ends, and not if another export has it
+            with contextlib.suppress(OSError):
+                path.unlink()
+
+
+def _is_at(file: IO, path: Path) -> bool:
+    try:
+        return os.path.samestat(os.fstat(file.fileno()), path.stat())
+    except FileNotFoundError:
+        return False
+
+
 def _is_full(error: Exception, folder: Path) -> bool:
     # Whether nothing could be written because the disk is full. OpenCV does not say why it failed, so this tries again.
     if isinstance(error, OSError) and error.errno in FULL:
@@ -639,8 +743,22 @@ def _verify(path: Path, shape: tuple[int, ...], keep: np.ndarray) -> None:
         frames = read_pixels(path).frames
         if len(frames) != shape[0] or any(not 0 <= new - old <= 1 for new, old in zip(frames.shape[1:], shape[1:3])):
             raise FileProblem("it was not written completely")
-        # JPEG works on blocks of 16 pixels, and smears what stays over all of a block. PNG keeps every pixel as it is.
-        reach, level = (0, 0) if path.suffix == ".png" else (16, 8)
-        beyond = cv2.dilate(keep.astype(np.uint8), np.ones((2 * reach + 1, 2 * reach + 1), np.uint8)) == 0
-        if any(frame[: shape[1], : shape[2]][beyond].max(initial=0) > level for frame in frames):
-            raise FileProblem("the area outside the retained region is not completely black")
+        if path.suffix == ".png":  # keeps every pixel as it is
+            black = [(~keep, 0)]
+        else:
+            black = [
+                (_blocks_without(keep, (BLOCK, BLOCK)), ONLY_COLOUR),
+                (_blocks_without(keep, SHARED[path.suffix], CLOSE), BLACK),
+            ]
+        for frame in frames:
+            if any(frame[: shape[1], : shape[2]][area].max(initial=0) > level for area, level in black):
+                raise FileProblem("the area outside the retained region is not completely black")
+
+
+def _blocks_without(keep: np.ndarray, size: tuple[int, int], close: int = 0) -> np.ndarray:
+    """The pixels, bool (H, W), in JPEG blocks of this size that hold none of `keep`, and more than `close` pixels away
+    from the other blocks."""
+    rows, columns = (range(0, side, step) for side, step in zip(keep.shape, size))
+    held = np.logical_or.reduceat(np.logical_or.reduceat(keep, rows, axis=0), columns, axis=1)
+    held = held.repeat(size[0], 0).repeat(size[1], 1)[: keep.shape[0], : keep.shape[1]].astype(np.uint8)
+    return cv2.dilate(held, np.ones((2 * close + 1, 2 * close + 1), np.uint8)) == 0

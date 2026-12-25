@@ -2,7 +2,6 @@
 import { askJson, attempt, count, get, icon, make, setIcon, typing } from "./common.js";
 import { Film } from "./film.js";
 import { showGrid, tileOf } from "./grid.js";
-import { last } from "./picker.js";
 
 const moves = !matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -82,7 +81,7 @@ function pressed(event) {
 
 const addressOf = i => `small/${shown.number}/${i}`;
 
-/** Show every image in a folder of original scans. Their names stay hidden. */
+/** Show every image in a folder of original scans. Their names, and those of the folders, stay hidden. */
 export async function showGallery(folder) {
   if (!get("one-of-them")) build();
   const found = await askJson("gallery", { json: { folder } }),
@@ -90,7 +89,7 @@ export async function showGallery(folder) {
   shown = Object.assign(found, { count: all.length });
   tiles = all.map(([i, name]) => tileOf(addressOf(i), name, () => openOne(i)));
   showGrid({
-    name: found.folder || last(folder),
+    name: found.folder || "All images", // a drive has no name
     about:
       found.total > all.length
         ? `First ${all.length.toLocaleString("en")} of ${count(found.total, "image")}`

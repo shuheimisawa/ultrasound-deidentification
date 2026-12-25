@@ -10,7 +10,7 @@ from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from pydicom.uid import PYDICOM_IMPLEMENTATION_UID, UID_dictionary
 
@@ -33,6 +33,7 @@ from ultrasound_deidentification._slicer.dicom_header import (
     STAGE_AND_VIEW,
     WHOLE_PICTURE,
     WORDS,
+    _code,
     checked_age,
     how_made,
     region_spacing,
@@ -104,28 +105,48 @@ STRUCTURE = {
     "PixelRepresentation",
     "PixelData",
 }
-LARGEST_NUMBER = 1_000_000  # below any date with eight digits
+LARGEST_NUMBER = 65_535  # what Rows and Columns can hold, and below nearly every date with six digits
+# Other limits. Most are lower, because a program that shows the picture may pass over a wrong number in these fields
+LARGEST = {
+    "NumberOfFrames": 999_999,  # `dicom_parts` compares it with the frames
+    "FileMetaInformationGroupLength": 9999,
+    "SamplesPerPixel": 4,
+    "PlanarConfiguration": 1,
+    "BitsAllocated": 64,
+    "BitsStored": 64,
+    "HighBit": 63,
+    "PixelRepresentation": 1,
+}
+VERSION = r"[0-9]\.[0-9]{1,2}\.[0-9]{1,2}"
+MODES = "0[0-7]{2}[0-9A-F]"  # of the scanner, in ImageType
+# The defined terms of the DICOM standard (PS3.3, C.12.1.1.2). 6 is no term, but some programs name plain ASCII so
+CHARACTER_SETS = "6|13|58|87|100|101|109|110|126|127|138|144|148|149|159|166|192|203"
+KINDS_OF_PICTURE = "|".join(("ORIGINAL", "DERIVED", "PRIMARY", "SECONDARY", *sorted(KINDS_OF_EXAM)))
 # These too, but only with the content that this tool or any scanner writes
 HARMLESS_VALUES = {
     "FileMetaInformationVersion": re.escape(str(b"\0\1")),
-    "ImplementationVersionName": r"(PYDICOM|US_DEID) [0-9.]+",
+    "ImplementationVersionName": rf"(PYDICOM|US_DEID) {VERSION}",
     "ImplementationClassUID": "|".join(map(re.escape, (PYDICOM_IMPLEMENTATION_UID, IMPLEMENTATION))),
     # Only the numbers that the DICOM standard knows, because any other one can end like a date
     **dict.fromkeys(
         ("SOPClassUID", "MediaStorageSOPClassUID", "TransferSyntaxUID"), "|".join(map(re.escape, UID_dictionary))
     ),
-    "SpecificCharacterSet": r"(\W*(ISO_IR|ISO 2022 IR) [0-9]+|\W*GB18030|\W*GBK)*\W*",
+    "SpecificCharacterSet": rf"(\W*(ISO_IR|ISO 2022 IR) ({CHARACTER_SETS})\b|\W*GB18030|\W*GBK)*\W*",
     "LossyImageCompression": "0[01]",
     # The kinds of pictures of the DICOM standard
     "Modality": "US|IVUS|BMUS|BDUS|OT|SC|CR|CT|DX|ES|GM|IO|MG|MR|NM|OCT|OP|OPT|PT|PX|RF|RTDOSE|RTIMAGE|SEG|SM|XA|XC",
-    "ImageType": rf"\W*((ORIGINAL|DERIVED|PRIMARY|SECONDARY|{'|'.join(KINDS_OF_EXAM)}|0[0-7]{{2}}[0-9A-F])\W*)*",
+    # The modes only once, because several such numbers can be a date
+    "ImageType": rf"\W*(({KINDS_OF_PICTURE})\W*)*({MODES}\W*)?(({KINDS_OF_PICTURE})\W*)*",
     **{keyword: "|".join(words) for keyword, words in WORDS.items()},
     **dict.fromkeys(PLACE_IN_THE_EXAM, "[0-9]{1,3}"),
     **dict.fromkeys(STAGE_AND_VIEW, "[0-9]{1,2}"),
     "PixelAspectRatio": r"\W*[0-9]{1,5}\W+[0-9]{1,5}\W*",
     "DerivationDescription": SENTENCES.pattern,
-    "PhotometricInterpretation": r"MONOCHROME[12]|RGB|PALETTE COLOR|YBR_\w{2,12}",
-    "LossyImageCompressionMethod": r"ISO_\d+_\d+",
+    "PhotometricInterpretation": (
+        r"MONOCHROME[12]|RGB|PALETTE COLOR|YBR_(FULL|FULL_422|PARTIAL_422|PARTIAL_420|ICT|RCT)"
+    ),
+    # JPEG, JPEG-LS, JPEG 2000, HTJ2K, JPEG XL, MPEG-2, H.264 and H.265 (PS3.3, C.7.6.1.1.5.1)
+    "LossyImageCompressionMethod": "ISO_(10918_1|14495_1|15444_1|15444_15|18181_1|13818_2|14496_10|23008_2)",
     "LossyImageCompressionRatio": r"[0-9]{1,3}(\.[0-9]{1,3})?",
     "PatientIdentityRemoved": "YES|NO",
     "BurnedInAnnotation": "YES|NO",
@@ -136,7 +157,8 @@ HARMLESS_VALUES = {
 }
 OUR_UID = re.compile(r"2\.25\.[0-9]{30,39}")  # other programs write short numbers here, some of them dates
 OUR_UIDS = {"StudyInstanceUID", "SeriesInstanceUID", "SOPInstanceUID", "MediaStorageSOPInstanceUID"}
-OUR_CODES = {code[0] for code in (PROFILE, CLEAN_PIXELS, KEEPS_AGE_AND_SEX, OPTIONS[KEEP_DATES].code)}
+OUR_CODES = (PROFILE, CLEAN_PIXELS, KEEPS_AGE_AND_SEX, OPTIONS[KEEP_DATES].code)
+OUR_COUNT = "[1-9][0-9]{0,3}"  # of the series and pictures of our files. Longer numbers can be a date or a patient's
 INNER_FILES = {
     "IconImageSequence",
     "EncapsulatedDocument",
@@ -251,8 +273,11 @@ def _details(path: Path) -> Iterator[tuple[str, str]]:
         return
     if path.name == REPORT_FILE:
         header, rows = read_rows(path)
-        if not _is_own_report(header, rows) or any(_table_details(path, header, rows)):
-            yield f"{REPORT_FILE} was modified. Inspect the added content", ""
+        if not _is_own_report(header, rows, path.parent) or any(_table_details(path, header, rows)):
+            yield (
+                f"{REPORT_FILE} was modified, or does not match the files beside it any more. Inspect or delete it",
+                "",
+            )
         return
     if path.name == PATIENTS_FILE:
         header, rows = read_rows(path)
@@ -375,27 +400,46 @@ def _element(ds: Dataset, tag: BaseTag) -> DataElement:
     return (ds.file_meta if tag.group == 2 else ds)[tag]
 
 
+def _has_usual_type(element: DataElement) -> bool:
+    # A file says itself of what type a value is, so a text or a date can stand in the field of a number
+    from pydicom.datadict import dictionary_VR
+
+    return element.VR == dictionary_VR(element.tag)
+
+
+def _digits(number: object) -> int:
+    # How exact a number is. `dicom_header` writes 8 digits of a time and 4 of a size, and more could hide a date
+    return len(re.sub(r"[^0-9]", "", str(number)).strip("0"))
+
+
 def _is_structure(ds: Dataset, element: DataElement, ours: bool) -> bool:
     if element.is_empty or element.keyword == "PixelData":  # of the picture, `dicom_parts` looks at every byte
         return True
+    if not element.keyword or not _has_usual_type(element):
+        return False
     if element.keyword == "FrameIncrementPointer":  # the names of other fields, as numbers
         from pydicom.datadict import dictionary_has_tag
 
         fields = element.value if element.VM > 1 else [element.value]
-        return element.VR == "AT" and all(dictionary_has_tag(field) for field in fields)
-    if element.keyword in STRUCTURE:  # the file says itself of what kind a value is, so a text or a date can stand here
-        return isinstance(element.value, int | float) and 0 <= element.value < LARGEST_NUMBER
+        return all(dictionary_has_tag(field) for field in fields)
+    if element.keyword in STRUCTURE:
+        most = LARGEST.get(element.keyword, LARGEST_NUMBER)
+        is_number = isinstance(element.value, int | float) and 0 <= element.value <= most
+        # 010287 is a date
+        return is_number and not re.match("0[0-9]", str(element.value)) and _digits(element.value) <= 8
     if element.keyword == REGION:
         return ours and region_spacing(ds) is not None
     if element.keyword == "PixelSpacing":
         sizes = header_numbers(ds, "PixelSpacing")
-        return len(sizes) == 2 and all(PIXEL_MM[0] <= mm <= PIXEL_MM[1] for mm in sizes)
-    if element.keyword in PLACE_IN_THE_EXAM and ours:  # counted anew, so a long number is no date or patient
-        return True
+        is_size = len(sizes) == 2 and all(PIXEL_MM[0] <= mm <= PIXEL_MM[1] for mm in sizes)
+        return is_size and all(_digits(mm) <= 4 for mm in element.value)
+    if element.keyword in PLACE_IN_THE_EXAM and ours:  # counted anew, so more digits are allowed than elsewhere
+        return bool(re.fullmatch(OUR_COUNT, str(element.value)))
     if element.keyword == "DeidentificationMethod":
-        return ours
+        first = element.value if isinstance(element.value, str) else element.value[0]
+        return ours and bool(re.match(rf"US_DEID {VERSION}:", first))
     if element.keyword == "DeidentificationMethodCodeSequence":
-        return ours and all(code.get("CodeValue") in OUR_CODES and len(code) == 3 for code in element.value)
+        return ours and all(code in [_code(*entry) for entry in OUR_CODES] for code in element.value)
     value = str(element.value)
     if element.keyword in ("PatientName", "PatientID") and not ours:  # some hospitals write patient773194 as well
         return False
@@ -468,6 +512,9 @@ WITH_UNIT = {
     **dict(zip(STAGE_AND_VIEW, ("stage {}", "of {}", "view {}", "of {}"))),
 }
 NOT_SHOWN = "not shown; inspect the file"
+NOT_OURS = "not written by this program"
+ON_REQUEST = "removed on request"
+REMOVED = ("removed", ON_REQUEST)  # what happened to fields that no file holds any more
 VALUES_SHOWN = ("kept", COUNTED, CHOSEN)  # what may have happened to fields whose values are in the report
 # What the note on removed fields may name, in this order, and how to know it by DICOM name and kind of value
 REMOVED_KINDS = (
@@ -536,7 +583,18 @@ def field_report(folder: str | Path, removed: Counter | None = None) -> str:
         return _field_report(Path(folder), removed or Counter())
 
 
-def _field_report(root: Path, removed: Counter) -> str:
+class Contents(NamedTuple):
+    """What the clean files of a folder hold."""
+
+    table: list[tuple]  # the lines for the person
+    rows: list[tuple]  # those of fields_report.csv ...
+    pictures: list[tuple]  # ... and, at its end, on the files without fields
+    dicom: int  # number of files
+    other_files: Counter
+    without_age: int
+
+
+def _contents(root: Path) -> Contents:
     import pydicom
 
     present, empty, shown = Counter(), Counter(), defaultdict(list)
@@ -576,7 +634,7 @@ def _field_report(root: Path, removed: Counter) -> str:
         per_row.update(in_file)
         if maker := [kept[name] for name in OPTIONS[KEEP_SCANNER].fields if name in kept]:
             scanners.append(None if None in maker else " ".join(maker))
-        pictures[next((how for text, how in PICTURE.items() if text in says), "not written by this program")] += 1
+        pictures[next((how for text, how in PICTURE.items() if text in says), NOT_OURS)] += 1
         without_age += NO_AGE_SEX in (options or ())
 
     unknown = defaultdict(list)
@@ -594,7 +652,7 @@ def _field_report(root: Path, removed: Counter) -> str:
             csv_rows += [(IMAGE, "PixelData", "kept", how, n) for how, n in pictures.most_common()]
             continue
         if field == AGE_AND_SEX and without_age:
-            table.append((field, "removed on request", without_age))
+            table.append((field, ON_REQUEST, without_age))
         if not per_row[field]:
             continue
         files = {
@@ -620,14 +678,20 @@ def _field_report(root: Path, removed: Counter) -> str:
             *[("", what, "")] * (what == CHOSEN),
         ]
         csv_rows += [(field, name, what, values.get(name, ""), n) for name, n in files.items()]
-    by_choice = set(OPTIONS[NO_AGE_SEX].fields) if without_age else set()
-    csv_rows += [
-        (_kind(name) or "other", name, "removed on request" if name in by_choice else "removed", "", n)
-        for name, n in sorted(removed.items())
-    ]
-    csv_rows += [
+    pictures_only = [
         (f"{kind} files", "", "picture only", "", other_files[kind]) for kind in ("PNG", "video") if other_files[kind]
     ]
+    return Contents(table, csv_rows, pictures_only, dicom, other_files, without_age)
+
+
+def _field_report(root: Path, removed: Counter) -> str:
+    table, csv_rows, pictures_only, dicom, other_files, without_age = _contents(root)
+    by_choice = set(OPTIONS[NO_AGE_SEX].fields) if without_age else set()
+    csv_rows += [
+        (_kind(name) or "other", name, ON_REQUEST if name in by_choice else "removed", "", n)
+        for name, n in sorted(removed.items())
+    ]
+    csv_rows += pictures_only
     write_table(root / REPORT_FILE, REPORT_COLUMNS, [dict(zip(REPORT_COLUMNS, row)) for row in csv_rows])
 
     total = dicom + sum(other_files.values())
@@ -663,22 +727,25 @@ def _field_report(root: Path, removed: Counter) -> str:
     return "\n".join(lines)
 
 
-def _is_own_report(header: list[str], rows: list[dict]) -> bool:
-    """Whether a table is as `field_report` writes it. What stands in the column of values cannot be judged here."""
+def _is_own_report(header: list[str], rows: list[dict], folder: Path) -> bool:
+    """Whether every row of a table is one that `field_report` writes for the files in `folder`. More files may have
+    come since: they are reported by themselves. What was removed is in no file, but these rows hold no values."""
     from pydicom.datadict import tag_for_keyword
 
-    fields = (
-        {row[0] for row in ROWS} | {kind for kind, _ in REMOVED_KINDS} | {EMPTY, "other", "PNG files", "video files"}
-    )
-    without_value = {"added, empty", "not checked", "removed", "removed on request", "picture only"}
-    return tuple(header) == REPORT_COLUMNS and all(
-        set(row) == set(REPORT_COLUMNS)
-        and (row["keyword"] in ("", PRIVATE, DRAWINGS, "(unknown)") or tag_for_keyword(row["keyword"]) is not None)
-        and (row["field"] in fields or row["field"] == _plain_name(row["keyword"]))
-        and (row["what_happened"] in without_value and not row["value"] or row["what_happened"] in {r[1] for r in ROWS})
-        and row["files"].isdecimal()
-        for row in rows
-    )
+    if tuple(header) != REPORT_COLUMNS or any(set(row) != set(REPORT_COLUMNS) for row in rows):
+        return False
+    contents, n_files = _contents(folder), len(list_files(folder))
+    held = {row[:-1] for row in contents.rows + contents.pictures}
+
+    def is_ours(field: str, keyword: str, what: str, value: str, files: str) -> bool:
+        if not re.fullmatch("[1-9][0-9]*", files) or len(files) > 5 and int(files) > n_files:
+            return False  # a longer number can be a date, unless there are as many files
+        if what not in REMOVED:
+            return (field, keyword, what, value) in held
+        is_field = keyword in (PRIVATE, DRAWINGS, "(unknown)") or tag_for_keyword(keyword) is not None
+        return is_field and field == (_kind(keyword) or "other") and not value
+
+    return all(is_ours(*(row[column] for column in REPORT_COLUMNS)) for row in rows)
 
 
 def _plain_name(name: str) -> str:
@@ -704,6 +771,10 @@ def _kind(name: str) -> str:
 
 def _shown(ds: Dataset, keyword: str, element: DataElement) -> str | None:
     # A kept value as the report shows it, or None if it may hold a patient detail
+    if not _has_usual_type(element):
+        return None
+    if keyword in ("PixelSpacing", "FrameTime") and not _is_structure(ds, element, ours=False):
+        return None
     try:
         if keyword in (REGION, "PixelSpacing"):
             sizes = (region_spacing(ds) if keyword == REGION else element.value) or ()
@@ -722,7 +793,7 @@ def _shown(ds: Dataset, keyword: str, element: DataElement) -> str | None:
     if keyword in OPTIONS[KEEP_DATES].fields:
         return f"{value[:4]}-{value[4:6]}-{value[6:]}" if shifted(value, 0) == value else None
     if keyword in PLACE_IN_THE_EXAM and how_made(ds) is not None:
-        passes = True  # as in `_is_structure`
+        passes = _is_structure(ds, element, ours=True)
     elif keyword in HARMLESS_VALUES:
         passes = bool(re.fullmatch(HARMLESS_VALUES[keyword], value))
     elif keyword == "PatientAge":

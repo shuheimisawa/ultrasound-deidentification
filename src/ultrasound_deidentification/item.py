@@ -19,6 +19,7 @@ from ultrasound_deidentification._slicer.image_area import (
     area_pixels,
     corners_to_fan,
     is_pointed,
+    is_upright,
     is_upside_down,
     on_one_fan,
     rectangle_corners,
@@ -155,10 +156,10 @@ class Item:
 
     @property
     def fan(self) -> Fan | None:
-        """Where the beams start and end. None if there are none, if they are those of two pictures, or if the file was
-        stretched, so that the beams are not equally long."""
+        """Where the beams start and end. None if there are none, if they are those of two pictures, if the file was
+        stretched, so that the beams are not equally long, or if the fan is so narrow that a rectangle is kept."""
         is_plain = self.area_shape in FANS and not self.has_two and STRETCH not in self.corners
-        return corners_to_fan(self.corners) if is_plain else None
+        return corners_to_fan(self.corners) if is_plain and not is_upright(self.corners) else None
 
     def moved(self, corner: str, x: float, y: float) -> Corners:
         """The corners after one of them was moved. A rectangle stays a rectangle, and a fan a fan.

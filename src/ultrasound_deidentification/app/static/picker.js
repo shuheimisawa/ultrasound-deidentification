@@ -121,8 +121,10 @@ async function fromWindow(title) {
     get("window-list").onclick = () => done(LIST);
     get("window-no").onclick = box.oncancel = () => done(null);
   });
+  let over = false;
   try {
-    const chosen = await Promise.race([given, answered()]);
+    const chosen = await Promise.race([given, answered(() => over)]);
+    over = true;
     if (chosen === LIST || chosen === null) await ask("close_window", { json: {} });
     return chosen;
   } finally {
@@ -131,10 +133,12 @@ async function fromWindow(title) {
   }
 }
 
-/** What came out of the window. The server answers after a while in any case, because browsers do not wait forever. */
-async function answered() {
+/** What came out of the window. The server answers after a while in any case, because browsers do not wait forever.
+ * isOver(): nobody waits for this window any more. The next answer would be that of another one. */
+async function answered(isOver) {
   for (;;) {
     const { waits, opens, folder: chosen, empty } = await askJson("window");
+    if (isOver()) return null;
     if (opens === false) return LIST;
     if (!waits) return chosen ? { folder: chosen, empty } : null;
   }

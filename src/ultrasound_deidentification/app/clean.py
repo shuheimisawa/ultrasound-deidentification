@@ -71,7 +71,7 @@ class CleanPage(Page):
                 "to_come": session.to_come,
                 "complete": session.is_complete,
                 "problems": [str(problem) for problem in session.problems],
-                "notes": session.notes,
+                "notes": [*session.notes],  # a copy, because more may come before it is sent
             }
 
     @reads
@@ -87,7 +87,7 @@ class CleanPage(Page):
         with self._one_at_a_time:
             self._overviews.clear()
             self._frames(i)
-        return self._file(i)
+            return self._file(i)
 
     @reads
     def frame(self, i: int, t: int) -> File:
@@ -129,8 +129,8 @@ class CleanPage(Page):
         scale = SMALL / max(glance.shape[:2])
         small = cv2.resize(glance, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA) if scale < 1 else glance
         if not item.undecided:
-            shape = small.shape[:2]
-            corners = item.corners and resized(item.corners, item.shape, shape)
+            shape, corners = small.shape[:2], item.corners  # once, because they can change meanwhile
+            corners = corners and resized(corners, item.shape, shape)
             small = draw_outlines(small, area_pixels(corners, shape), YELLOW)
         return File(cv2.imencode(".jpg", small[..., ::-1], [cv2.IMWRITE_JPEG_QUALITY, 84])[1].tobytes(), "image/jpeg")
 
@@ -156,7 +156,7 @@ class CleanPage(Page):
         """Move a corner of the area."""
         with self._one_at_a_time:
             self.session.set_corners(i, self._moved(i, corner, x, y))
-        return self._file(i)
+            return self._file(i)
 
     @changes
     def shape(self, i: int, shape: str) -> dict:
@@ -166,15 +166,14 @@ class CleanPage(Page):
             raise LookupError
         with self._one_at_a_time:
             self.session.set_shape(i, shape)
-        return self._file(i)
+            return self._file(i)
 
     @changes
     def layout(self, i: int, upside_down: bool, two: bool) -> dict:
         """The probe is at the lower end, or two pictures are beside each other: look for the best area of this kind."""
         self._known(i)
-        with self._one_at_a_time:
-            self.session.set_layout(i, upside_down is True, two is True)
-        return self._file(i)
+        self.session.set_layout(i, upside_down is True, two is True)  # takes the lock itself, but not for the network
+        return self.facts(i)
 
     @changes
     def text(self, i: int, boxes: list, keep: bool) -> dict:
@@ -184,7 +183,7 @@ class CleanPage(Page):
             raise LookupError
         with self._one_at_a_time:
             self.session.keep_text(i, map(tuple, boxes), keep is True)
-        return self._file(i)
+            return self._file(i)
 
     @changes
     def approve(self, i: int, corners: dict | None, stays: list) -> dict:
@@ -208,7 +207,7 @@ class CleanPage(Page):
         self._known(i)
         with self._one_at_a_time:
             self.session.skip(i)
-        return self._short(i)
+            return self._short(i)
 
     @changes
     def back(self) -> dict:
@@ -219,19 +218,21 @@ class CleanPage(Page):
     @reads
     def before_saving(self) -> dict:
         """What would be written, and how many earlier copies would only be removed."""
-        states = Counter(item.status for item in self.session.items)
-        approved = [item for item in self.session.items if item.status == APPROVED]
-        return {
-            "approved": states[APPROVED],
-            "skipped": states[SKIPPED],
-            "waiting": states[TO_REVIEW],
-            "problems": len(self.session.problems),
-            "withdrawn": withdrawn_copies(self.session, self.out_dir),
-            "to": self.out_dir and str(self.out_dir),
-            "names": self.session.names_to_keep(),
-            "scanners": self.session.scanners_to_keep(),
-            "dicom": any(item.kind == "DICOM" for item in approved),
-        }
+        # Without the lock: it looks for every copy on the disk, and an approval must not wait for that
+        withdrawn = withdrawn_copies(self.session, self.out_dir)
+        with self._one_at_a_time:
+            states = Counter(item.status for item in self.session.items)
+            return {
+                "approved": states[APPROVED],
+                "skipped": states[SKIPPED],
+                "waiting": states[TO_REVIEW],
+                "problems": len(self.session.problems),
+                "withdrawn": withdrawn,
+                "to": self.out_dir and str(self.out_dir),
+                "names": self.session.names_to_keep(),
+                "scanners": self.session.scanners_to_keep(),
+                "dicom": any(item.kind == "DICOM" and item.status == APPROVED for item in self.session.items),
+            }
 
     @changes
     def save(
@@ -276,7 +277,7 @@ class CleanPage(Page):
                 )
             self.session.approve(*files)
             self.session.now = self.session.items[max(files)].number + 1  # what is looked at next is searched first
-        return {i: self._short(i) for i in files}
+            return {i: self._short(i) for i in files}
 
     def _known(self, i: int) -> Item:
         if not 0 <= i < len(self.session.items):

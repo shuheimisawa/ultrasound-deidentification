@@ -7,10 +7,12 @@ that is accessed over the network, `ask` returns None, and the page shows its ow
 
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -29,7 +31,7 @@ class FolderWindow:
     """One open window."""
 
     def __init__(self, command: list[str]):
-        self._began = time.monotonic()
+        self._began, self._reading = time.monotonic(), threading.Lock()
         self._process = subprocess.Popen(
             command,
             stdin=subprocess.DEVNULL,
@@ -42,7 +44,8 @@ class FolderWindow:
         """The path of the folder, or "" if the window was closed. None if it is still open after `patience`
         seconds. Raises OSError if the window could not be shown."""
         try:
-            said, complaint = self._process.communicate(timeout=patience)
+            with self._reading:
+                said, complaint = self._process.communicate(timeout=patience)
         except subprocess.TimeoutExpired:
             return None
         if self._process.returncode == 0:
@@ -57,8 +60,18 @@ class FolderWindow:
 
     def close(self) -> None:
         """Take the window away, if it is still there."""
-        if self._process.poll() is None:
-            self._process.terminate()
+        for end in (self._process.terminate, self._process.kill):  # the second one if it does not listen to the first
+            if self._process.poll() is None:
+                end()
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    self._process.wait(SOON)
+        # Reads the rest and closes the pipes. If `answer` is still reading in another thread, it does that itself
+        if self._reading.acquire(timeout=SOON):
+            try:
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    self._process.communicate(timeout=SOON)
+            finally:
+                self._reading.release()
 
 
 def has_screen() -> bool:

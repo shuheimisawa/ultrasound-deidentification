@@ -877,7 +877,9 @@ def test_all_images_of_a_folder_at_once(visit, tmp_path):
     page.locator("#from").press("Tab")
     page.get_by_role("button", name="View all images").click()
     expect(page.locator("#grid-count")).to_have_text("50 images")
-    expect(page.locator("#images-there h3")).to_have_text([re.compile("liver.*30"), re.compile("nerve.*20")])
+    expect(page.locator("#images-there h3")).to_have_text(
+        [re.compile("^liver.*30"), re.compile(r"^folder 2 \(\*\*\*\).*20")]
+    )
     tiles = page.locator("#images-there button")
     expect(tiles).to_have_count(50)
     assert missing_room(page) <= 0  # so many fit on this screen, and are on it at once
@@ -972,6 +974,65 @@ def test_a_folder_is_chosen_in_the_window_of_the_system(visit, raw_scans, tmp_pa
         page.get_by_role("button", name="Use this folder").click()
     expect(page.locator("#picker:visible")).to_have_count(0)
     expect(page.locator("#from")).to_have_value("" if answer in ("closed", "cancel") else str(raw_scans))
+
+
+def test_a_window_that_was_given_up_does_not_take_the_answer_of_the_next_one(visit, tmp_path, monkeypatch):
+    """The page asks again and again whether the window has an answer. That must end with the window."""
+    wait = [sys.executable, "-c", "import time; time.sleep(60)"]
+    monkeypatch.setattr(folder_window, "ask", lambda title, folder: folder_window.FolderWindow(wait))
+    page, asked = visit(start.StartPage(tmp_path)), []
+    held = threading.Event()
+
+    def window(self):
+        asked.append(self._window)
+        held.wait(20)
+        return {"waits": True}
+
+    window.verb = "GET"
+    monkeypatch.setattr(start.StartPage, "window", window)
+    page.locator("[data-for=from]").click()
+    until(page, lambda: len(asked) == 1)
+    page.locator("#window-no").click()
+    expect(page.locator("#window-open")).to_have_count(0)
+    held.set()  # only now it is told that the window is still open
+    page.wait_for_timeout(500)
+    assert len(asked) == 1
+
+
+def test_a_picture_that_arrives_too_late_is_closed(visit, tmp_path):
+    """Pictures of a recording that is no longer on the screen would fill the memory."""
+    page = visit(start.StartPage(tmp_path))
+    late_is_closed, now_is_open = page.evaluate("""async () => {
+      const { Viewer } = await import(new URL("viewer.js", document.baseURI));
+      const made = [], real = createImageBitmap, answers = {};
+      window.createImageBitmap = async blob => { const bitmap = await real(blob); made.push(bitmap); return bitmap; };
+      window.fetch = address => new Promise(done => (answers[address] = done));
+      const canvas = new OffscreenCanvas(8, 8);
+      canvas.getContext("2d");
+      const picture = await canvas.convertToBlob();
+      const viewer = new Viewer(document.body.appendChild(document.createElement("div")),
+        { paint() {}, shown() {}, played() {} });
+      const recording = name => ({ frames: 1, width: 8, height: 8, fps: 1, address: () => name });
+      const first = viewer.open(recording("first")), second = viewer.open(recording("second"));
+      answers.second(new Response(picture)); await second;
+      answers.first(new Response(picture)); await first;
+      return [made[1].width === 0, made[0].width === 8 && viewer.bitmap === made[0]]; // a closed one has no size
+    }""")
+    assert late_is_closed and now_is_open
+
+
+def test_the_first_file_can_arrive_in_an_open_overview(visit, tmp_path):
+    visit.expected = "404"  # the made-up file has no picture
+    page = visit(start.StartPage(tmp_path))
+    number = page.evaluate("""async () => {
+      const { Overview } = await import(new URL("overview.js", document.baseURI));
+      const files = [], overview = new Overview(files, () => {});
+      overview.show(0, 1);
+      files.push({ old: "file 1", status: "to review", shape: "Rectangle", drawn: 0 });
+      overview.update([0], 0);
+      return document.querySelectorAll("#images-there button").length;
+    }""")
+    assert number == 1
 
 
 def test_an_empty_folder_becomes_the_output_folder_itself(visit, raw_scans, tmp_path, monkeypatch):

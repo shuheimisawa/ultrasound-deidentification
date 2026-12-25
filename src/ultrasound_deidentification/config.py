@@ -12,11 +12,14 @@ from pathlib import Path
 
 def _limits(root: Path, name: str) -> Iterator[list[str]]:
     """What a file of the control groups (version 2) says on Linux. Every level above this program can set a limit."""
-    group = (root / "proc/self/cgroup").read_text(encoding="ascii").rsplit("::", 1)[1].strip()
-    level = root / "sys/fs/cgroup" / group.lstrip("/")
-    for folder in (level, *level.parents[: len(Path(group).parts) - 1]):
-        if (limit := folder / name).is_file():
-            yield limit.read_text(encoding="ascii").split()
+    for line in (root / "proc/self/cgroup").read_text(encoding="ascii").splitlines():
+        if not line.startswith("0::"):  # the other lines are of version 1, which some computers use as well
+            continue
+        group = line.removeprefix("0::").strip()
+        level = root / "sys/fs/cgroup" / group.lstrip("/")
+        for folder in (level, *level.parents[: len(Path(group).parts) - 1]):
+            if (limit := folder / name).is_file():
+                yield limit.read_text(encoding="ascii").split()
 
 
 def usable_cores(root: Path = Path("/")) -> float:

@@ -24,7 +24,7 @@ from ultrasound_deidentification.files import (
     preview,
     read_pixels,
 )
-from ultrasound_deidentification.names import is_outline, label
+from ultrasound_deidentification.names import is_outline, label, shown_name
 from ultrasound_deidentification.originals import is_hidden
 from ultrasound_deidentification.who_is_who import PRIVATE_FOLDER
 
@@ -44,7 +44,8 @@ class Entry:
 
 
 class Gallery:
-    """The images in `folder` and in the folders inside it. `hides_names`: the file names may name patients."""
+    """The images in `folder` and in the folders inside it. `hides_names`: the names of files and folders may name
+    patients."""
 
     def __init__(self, folder: Path, hides_names: bool = False):
         self.number = next(_numbers)  # in every address: the browser would show the picture of the last folder again
@@ -55,11 +56,13 @@ class Gallery:
 
     def in_words(self) -> dict:
         """What the page needs to show everything."""
+        by_group = groupby(enumerate(self.entries), lambda pair: pair[1].group)
         groups = [
-            {"name": name, "images": [[i, self._name(i)] for i, _ in entries]}
-            for name, entries in groupby(enumerate(self.entries), lambda pair: pair[1].group)
+            {"name": self._heading(name, number), "images": [[i, self._name(i)] for i, _ in entries]}
+            for number, (name, entries) in enumerate(by_group, 1)
         ]
-        return {"number": self.number, "folder": self.folder.name, "total": self.total, "groups": groups}
+        folder = shown_name(self.folder) if self.hides_names else self.folder.name
+        return {"number": self.number, "folder": folder, "total": self.total, "groups": groups}
 
     def small(self, i: int) -> File:
         """An image among the others. Of a video, the frame in the middle."""
@@ -101,6 +104,11 @@ class Gallery:
         if not 0 <= i < len(self.entries):
             raise LookupError
         return self.entries[i]
+
+    def _heading(self, group: str, number: int) -> str:
+        """The name of a folder inside. If something in it is hidden, its number tells it from the others."""
+        shown = shown_name(Path(group)) if self.hides_names else group
+        return group if shown == group else f"folder {number} ({shown})"
 
     def _name(self, i: int) -> str:
         path = self.entries[i].path

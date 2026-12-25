@@ -1,5 +1,6 @@
 """The app: its server lets nobody else in, and its pages do what their buttons say."""
 
+import contextlib
 import http.client
 import json
 import math
@@ -12,6 +13,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 
 import cv2
 import numpy as np
@@ -165,11 +167,33 @@ def test_the_address_for_the_browser_is_only_for_us(small, monkeypatch):
     once = opened[0].partition(str(small.server.port))[2]
     with socket.create_connection(("127.0.0.1", small.server.port)) as line:
         assert server._user_at(line.getsockname()[1], small.server.port) == os.getuid()
-        assert server._user_at(line.getsockname()[1], small.server.port + 1) is None
+        assert server._user_at(line.getsockname()[1], small.server.port + 1) == server.NOBODY
+        line.shutdown(socket.SHUT_WR)  # after this and `close`, Linux lists the connection under user 0
+        assert server._user_at(line.getsockname()[1], small.server.port) == server.NOBODY
+    with socket.create_connection(("127.0.0.1", small.server.port), source_address=("127.0.0.2", 0)) as line:
+        # The same port at another address of this computer is another program
+        assert server._user_at(line.getsockname()[1], small.server.port) == server.NOBODY
+    monkeypatch.setattr(server.platform, "release", lambda: "6.6.87.2-microsoft-standard-WSL2")
+    assert server._user_at(1, small.server.port) is None  # there, the browser of Windows may not be listed
+    monkeypatch.setattr(server, "_user_at", lambda *_: server.NOBODY)
+    assert small.raw("GET", once)[0] == 403
     monkeypatch.setattr(server, "_user_at", lambda *_: os.getuid() + 1)
     assert small.raw("GET", once)[0] == 403
     monkeypatch.setattr(server, "_user_at", lambda *_: None)
     assert small.raw("GET", once)[0] == 302  # the attempt has not used it up
+
+
+def test_of_two_who_ask_at_once_only_one_gets_in(small, monkeypatch):
+    small.server._once.add("key")
+    both = threading.Barrier(2)
+
+    def asks(*_: object) -> None:
+        with contextlib.suppress(threading.BrokenBarrierError):  # the second one has to wait for the first
+            both.wait(0.5)
+
+    monkeypatch.setattr(server, "_user_at", asks)
+    with ThreadPoolExecutor(2) as pool:
+        assert sorted(pool.map(small.server.use_up, ["key"] * 2, [1, 2])) == [False, True]
 
 
 def test_only_the_newest_copy_of_a_page_is_listened_to(small):
@@ -266,6 +290,7 @@ def test_the_browser_keeps_and_loads_nothing(small):
         headers = small.raw("GET", address)[1]
         assert headers["Cache-Control"] == "no-store" and headers["Referrer-Policy"] == "no-referrer"
         assert "default-src 'none'" in headers["Content-Security-Policy"]
+        assert "frame-ancestors 'none'" in headers["Content-Security-Policy"]  # not covered by default-src
 
 
 def test_every_page_finds_its_files_and_loads_nothing_from_elsewhere():

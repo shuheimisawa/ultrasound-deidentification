@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import functools
 import json
 import math
 import os
@@ -49,7 +50,7 @@ from ultrasound_deidentification.item import (
     brightest_of,
     small_video,
 )
-from ultrasound_deidentification.originals import Finding, quiet, unchanged
+from ultrasound_deidentification.originals import Finding, is_hidden, look_into, quiet, unchanged
 from ultrasound_deidentification.search import Found, corners_from, packed, unpacked
 from ultrasound_deidentification.tables import locked, whole_or_nothing
 from ultrasound_deidentification.text_search import Box
@@ -60,12 +61,25 @@ NOT_SEARCHED = "Text detection failed for this file, so it cannot be approved. S
 NOW_AND_THEN = 30  # seconds: how often it is saved what was found, while files are still being opened
 
 
+def _one_at_a_time(method: Callable) -> Callable:
+    """Marks a method of `Session` that holds its `lock` from the first look to the last change. Otherwise, a file whose
+    search for text fails between the two could stay approved."""
+
+    @functools.wraps(method)
+    def alone(self: Session, *args: object, **kwargs: object) -> object:
+        with self.lock:
+            return method(self, *args, **kwargs)
+
+    return alone
+
+
 class Session:
     """The files of one folder and the decisions about them. `i` counts from 0.
 
     The files can arrive one after the other, while the user already looks at the first ones: see `arrived` and
     `searched`. These two are called by the threads that open the files, and everything else by the one that serves the
-    person. So every change is made while holding `lock`.
+    person. So every change is made while holding `lock`: the methods take it themselves. Only `frames`, `forget_frames`
+    and `export` do not, because they open files: whoever calls them from several threads holds it.
     """
 
     def __init__(self, folder: Path, to_come: int = 0, found_before: dict[str, Found] | None = None):
@@ -89,6 +103,7 @@ class Session:
         self._written: tuple[int, ...] | None = None  # what the file of decisions was like when this session wrote it
         self._entries: dict[Path, tuple[tuple, str]] = {}  # see `_entry`
         self.unsaved = False  # decisions that last only as long as the program
+        self._only_mine: set[Path] = set()  # private folders of this session that no group can open yet
 
     def arrived(self, result: Item | Finding) -> None:
         """One more file is open, or cannot be used."""
@@ -140,6 +155,8 @@ class Session:
         """Open no more files. What was decided stays saved."""
         with self.lock:
             self.stopped = True
+            if self.unsaved:  # the last chance
+                self._save_decisions()
             self._arrival.notify_all()
 
     def _announce(self, item: Item) -> None:
@@ -162,6 +179,7 @@ class Session:
         elif searched:
             item._was_black = packed(item.black_text())
 
+    @_one_at_a_time
     def __repr__(self) -> str:
         states = Counter(item.status for item in self.items)
         lines = [
@@ -175,6 +193,7 @@ class Session:
             ]
         return "\n".join(lines + self.notes)
 
+    @_one_at_a_time
     def approve(self, *files: int) -> None:
         """A person has reviewed the file, or several at once, and found no identifiers in the retained region.
 
@@ -191,11 +210,13 @@ class Session:
         self._decide(files, APPROVED)
         self._save_decisions()
 
+    @_one_at_a_time
     def skip(self, i: int) -> None:
         """Leave the file out of the export."""
         self._decide([i], SKIPPED)
         self._save_decisions()
 
+    @_one_at_a_time
     def take_back(self) -> list[int]:
         """Take back the newest decision. Returns the numbers of its files: several if they were approved at once."""
         decided = {i: item._decided for i, item in enumerate(self.items) if item.status != TO_REVIEW}
@@ -205,6 +226,7 @@ class Session:
             self._save_decisions()
         return newest
 
+    @_one_at_a_time
     def set_corners(self, i: int, corners: Corners) -> None:
         """Change the area to keep. `corners`: upper_left, upper_right, lower_left, lower_right -> (x, y) in pixels.
 
@@ -216,6 +238,7 @@ class Session:
             raise DataError("Every corner requires two numbers, x and y.")
         self._change(i, corners=points, undecided=False)
 
+    @_one_at_a_time
     def set_shape(self, i: int, shape: str) -> None:
         """Keep one of the two kinds of FANS, a rectangle around the present area, or the whole image.
 
@@ -247,12 +270,23 @@ class Session:
         The network looks again for the best area of this kind. If it finds none, the present area is turned over or
         divided, for a person to correct. The approval is withdrawn.
         """
+        with self.lock:
+            item = self.items[i]
+            if (upside_down, two) == (item.upside_down, item.has_two):
+                return
+            decided = item._decided
+        # Without the lock, because the network takes a while, and files that arrive must not wait for it
+        found = in_layout(small := brightest_of(item._glance), upside_down, two) if item._glance else None
+        with self.lock:
+            if item._decided != decided:  # something newer was chosen meanwhile
+                return
+            if found:
+                self.set_corners(i, resized(found, small.shape, item.shape))
+            else:
+                self._turn_or_divide(i, upside_down, two)
+
+    def _turn_or_divide(self, i: int, upside_down: bool, two: bool) -> None:
         item = self.items[i]
-        if (upside_down, two) == (item.upside_down, item.has_two):
-            return
-        if item._glance and (found := in_layout(small := brightest_of(item._glance), upside_down, two)):
-            self.set_corners(i, resized(found, small.shape, item.shape))
-            return
         left, top, right, bottom = _bounds_of(item)
         shape = item.area_shape if item.area_shape in (*FANS, RECTANGLE) else RECTANGLE
         corners = {name: point for name, point in (item.corners or {}).items() if name != SECOND}
@@ -269,10 +303,12 @@ class Session:
             corners = turned_over(corners, (top + bottom) / 2)
         self.set_corners(i, corners)
 
+    @_one_at_a_time
     def keep_whole_image(self, i: int) -> None:
         """Remove nothing, for pictures that are already cropped. The approval is withdrawn."""
         self._change(i, corners=None, undecided=False)
 
+    @_one_at_a_time
     def keep_text(self, i: int, boxes: Iterable[Box], keep: bool = True) -> None:
         """Keep the text in these boxes of `Item.text`, or make it black again, in all frames.
 
@@ -283,6 +319,7 @@ class Session:
             raise DataError("No text was detected at this position.")
         self._change(i, kept_text=item.kept_text | boxes if keep else item.kept_text - boxes)
 
+    @_one_at_a_time
     def remember_decisions(self) -> int:
         """From now on, save every decision in the private folder, and take over the saved ones of unchanged files.
 
@@ -292,6 +329,7 @@ class Session:
         self._save_decisions()
         return sum(item.status != TO_REVIEW for item in self.items)
 
+    @_one_at_a_time
     def read_decisions(self) -> None:
         """Take over what was decided in another tab or program since."""
         if self._decisions is None:
@@ -330,10 +368,12 @@ class Session:
             name = self._names[item.source] = item.source.relative_to(self.folder).as_posix()
         return name
 
+    @_one_at_a_time
     def scanners_to_keep(self) -> list[str]:
         """Maker and model of the scanners of the approved files, as an export with the option "scanner" keeps them."""
         return sorted({item.scanner for item in self.items if item.status == APPROVED and item.scanner})
 
+    @_one_at_a_time
     def names_to_keep(self) -> list[str]:
         """The original names of the approved files that an export with `keep_names` keeps."""
         return sorted(
@@ -384,6 +424,8 @@ class Session:
                 "Some files are still being opened, and the assignment of patients depends on them. Wait until all "
                 "files are loaded."
             )
+        if self.unsaved:
+            self._save_decisions()
         return clean_copies.export(self, out_dir, keys_dir, keep_names, progress, frozenset(options))
 
     def _decide(self, files: Iterable[int], status: str) -> None:
@@ -402,13 +444,16 @@ class Session:
         self._decide([i], TO_REVIEW)
         self._save_decisions()
 
+    @_one_at_a_time
     def _save_decisions(self) -> None:
         if self._decisions is None:
             return
         try:
             self.make_private(self._decisions.parent)
-            # `lock` also for a caller without it: a file that is just arriving does not have its saved decision yet
-            with self.lock, locked(self._decisions.with_name(DECISIONS_LOCK), patience=2):
+            with locked(self._decisions.with_name(DECISIONS_LOCK), patience=2) as is_mine:
+                if not is_mine:  # what the other program is writing would be lost. The next save has all of it
+                    self.unsaved = True
+                    return
                 if self._written is None or self._on_disk() != self._written:  # another tab has decided since
                     self.read_decisions()
                 self._write_decisions()
@@ -468,15 +513,46 @@ class Session:
         for item in new:
             item._found_is_saved = True
 
+    @_one_at_a_time
     def make_private(self, folder: Path) -> None:
-        """Make the folder for the private files. Accounts without access to the originals have none to these either."""
-        if folder.is_dir():
+        """Make the folder for the private files. Accounts without access to the originals have none to these either.
+
+        Only the user can open it at first, and a whole group as soon as all files are here and it can read all of them.
+        A folder that was there before keeps its rights.
+        """
+        if not folder.is_dir():
+            with contextlib.suppress(FileExistsError):  # another tab was faster, and decides about its rights
+                folder.mkdir(stat.S_IRWXU, parents=True)
+                self._only_mine.add(folder)
+        if folder not in self._only_mine or not self.is_complete:
             return
-        folder.mkdir(parents=True)
-        with contextlib.suppress(OSError):  # some drives know no rights
-            folder.chmod(stat.S_IRWXU)
-            if all(item.source.stat().st_mode & stat.S_IRGRP for item in self.items):  # a folder of a whole group
+        self._only_mine.remove(folder)
+        with contextlib.suppress(OSError, DataError):  # some drives know no rights
+            still_mine = stat.S_IMODE(folder.stat().st_mode) & 0o777 == stat.S_IRWXU  # nobody has changed it since
+            if self.items and still_mine and _is_for_the_group(self.folder, folder):
                 folder.chmod(stat.S_IRWXU | self.folder.stat().st_mode & (stat.S_IRWXG | stat.S_ISGID))
+
+
+def _is_for_the_group(originals: Path, private: Path) -> bool:
+    """Whether the group of the private folder can read all originals, and enter every folder on the way to them that is
+    not on the way to the private folder as well."""
+    listing, group = look_into(originals), private.stat().st_gid
+
+    def may(path: Path, for_group: int, for_others: int) -> bool:
+        facts = path.stat()
+        return bool(facts.st_mode & (for_group if facts.st_gid == group else for_others))
+
+    def counts(path: Path) -> bool:
+        inside = path.relative_to(originals)
+        return not is_hidden(inside) and PRIVATE_FOLDER not in inside.parts
+
+    if any(map(counts, listing.closed)):  # nobody knows what is in there
+        return False
+    files = [path.resolve() for path in filter(counts, listing.files)]  # a link leads to another folder
+    on_the_way = {folder for path in files for folder in path.parents} - {*private.resolve().parents}
+    return all(may(path, stat.S_IRGRP, stat.S_IROTH) for path in files) and all(
+        may(path, stat.S_IXGRP, stat.S_IXOTH) for path in on_the_way
+    )
 
 
 def _why_not_approvable(item: Item) -> str:

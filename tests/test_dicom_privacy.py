@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import uuid
 from dataclasses import replace
 from pathlib import Path
@@ -10,6 +11,7 @@ from pathlib import Path
 import numpy as np
 import pydicom
 import pytest
+from PIL import Image
 from pydicom.datadict import DicomDictionary
 from pydicom.dataset import Dataset
 from pydicom.sequence import Sequence
@@ -26,6 +28,7 @@ from ultrasound_deidentification._slicer.dicom_header import (
     WHOLE_PICTURE,
     Copy,
     Place,
+    _jpeg,
     checked_age,
     count_anew,
     how_made,
@@ -39,6 +42,7 @@ from ultrasound_deidentification._slicer.dicom_header import (
 from ultrasound_deidentification.files import scales_on_screen
 from ultrasound_deidentification.names import is_harmless, may_name_someone, shown_name
 from ultrasound_deidentification.privacy_check import OUR_UID, field_report, find_patient_details
+from ultrasound_deidentification.who_is_who import REPORT_FILE
 
 ALL = np.ones((32, 32), bool)
 COPY = Copy("patient000001", original="0" * 64, secret=b"k" * 32)
@@ -327,9 +331,39 @@ def test_the_name_of_a_scanner_holds_no_other_name() -> None:
         ("ECHO-ROOM-3", False),
         ("E95 General Hospital", False),
         ("Vivid 19300514", False),
+        ("E" * 64, True),
+        ("E" * 65, False),  # more than the standard allows, as is each of the next ones
+        ("Vivid\\E95", False),
+        ("Vivid \x1b E95", False),
     ):
         src.ManufacturerModelName = model
         assert (scanner_names(src)[0].get("ManufacturerModelName") == model) is passes, model
+
+
+def test_a_series_never_spans_two_studies(tmp_path: Path) -> None:
+    """Some files name their series and no study."""
+    src, uids = _make_phi_source(), {}
+    for study in ("1.2.3", "1.2.4", ""):
+        for series in ("1.2.3.1", "1.2.3.2", ""):
+            for original in "12":
+                src.StudyInstanceUID, src.SeriesInstanceUID = study, series
+                clean = _clean(tmp_path, src, about=replace(COPY, original=f"{study} {series} {original}"))
+                uids[study, series, original] = clean.StudyInstanceUID, clean.SeriesInstanceUID
+    assert uids["", "1.2.3.1", "1"] == uids["", "1.2.3.1", "2"] != uids["", "1.2.3.2", "1"]
+    assert uids["", "", "1"] != uids["", "", "2"]
+    of_files_without_study = {uid for key, pair in uids.items() if not key[0] for uid in pair}
+    assert not of_files_without_study & {uid for key, pair in uids.items() if key[0] for uid in pair}
+    studies = {}
+    for key, (study, series) in uids.items():
+        if not key[0]:
+            assert studies.setdefault(series, study) == study
+    # As in every version so far, or later files of an exam would not belong to the earlier ones
+    assert uids["1.2.3", "1.2.3.1", "1"] == (
+        "2.25.80865713352719731499166020320604840902",
+        "2.25.222923171270419714983227962203356158671",
+    )
+    counted = count_anew({series: ("Jane", Place("", series, 7, 5)) for series in ("1.2.3.1", "1.2.3.2")})
+    assert counted == {"1.2.3.1": (1, 1), "1.2.3.2": (1, 1)}  # two studies, so each has a first series
 
 
 def test_write_clean_dicom_scanner_refuses_embedded_phi(tmp_path: Path) -> None:
@@ -365,6 +399,15 @@ def _clean(folder: Path, source: Dataset, frames: int = 1, fps: float | None = 2
     path = folder / "patient000001_0123abcd.dcm"
     write_clean_dicom(path, np.full((frames, 32, 32), 9, np.uint8), source, ALL, fps, about)
     return pydicom.dcmread(path)
+
+
+def test_only_the_jfif_part_is_taken_out_of_a_jpeg(monkeypatch) -> None:
+    frame = np.full((16, 16), 90, np.uint8)
+    without = _jpeg(frame)
+    assert without[:4] == b"\xff\xd8\xff\xdb" and Image.open(io.BytesIO(without)).getpixel((0, 0)) == 90
+    # A version of Pillow that writes no JFIF part: what comes first there is needed to open the picture
+    monkeypatch.setattr(Image.Image, "save", lambda self, file, *_, **__: file.write(without))
+    assert _jpeg(frame) == without
 
 
 def test_series_and_pictures_are_counted_anew(tmp_path: Path) -> None:
@@ -534,6 +577,8 @@ def test_a_size_has_four_digits_and_unequal_sides_stay_unequal(tmp_path: Path) -
     del src.PixelSpacing
     src.PixelAspectRatio = [4, 3]
     assert list(_clean(tmp_path, src).PixelAspectRatio) == [1333, 1000]
+    src.PixelAspectRatio = [10001, 10000]
+    assert "PixelAspectRatio" not in _clean(tmp_path, src)  # the standard forbids it for 1:1
     assert not find_patient_details(tmp_path)
 
 
@@ -545,3 +590,36 @@ def test_filename_and_text_phi_scrubbing() -> None:
     assert may_name_someone("Dr. House") is True
     assert "jane" not in shown_name(Path("jane_doe_20250101.png")).lower()
     assert shown_name(Path("patient000012_abcd1234.dcm")) == "patient000012_abcd1234.dcm"
+
+
+def test_the_report_on_files_with_every_option_is_clean(tmp_path: Path) -> None:
+    src = _make_phi_source()
+    src.PixelSpacing, src.BodyPartExamined, src.ImageType = (
+        [0.29, 0.31],
+        "HEART",
+        ["ORIGINAL", "PRIMARY", "TTE", "0011"],
+    )
+    src.StageNumber = src.ViewNumber = 1
+    makers = ("GE Healthcare", "Philips, Inc. or so", "Siemens (Acuson)", "Esaote", "Mindray")
+    scans = [(maker, frames, colour) for maker in makers for frames in (1, 3) for colour in (False, True)]
+    for count in range(1, len(scans) + 1):  # a report names up to three scanners, and counts the others
+        maker, frames, colour = scans[count - 1]
+        src.Manufacturer, src.StudyDate = maker, f"202506{count:02}"
+        about = replace(COPY, options=frozenset([KEEP_SCANNER, KEEP_DATES]), shift=-400, numbers=(1, 499 * count))
+        shape = (frames, 32, 32, 3) if colour else (frames, 32, 32)
+        path = tmp_path / f"patient000001_{count:07x}a.dcm"
+        write_clean_dicom(path, np.full(shape, 9, np.uint8), src, ALL, 25.0, about)
+        if count % 4 == 0:
+            field_report(tmp_path)
+            assert not find_patient_details(tmp_path), count
+    report = tmp_path / REPORT_FILE
+    assert "and 2 others" in (text := report.read_text(encoding="utf-8-sig"))
+    report.write_text(text.replace("Esaote", "Jane Doe"), encoding="utf-8")
+    assert "was modified" in str(find_patient_details(tmp_path))
+
+
+def test_the_report_shows_no_date_in_the_field_of_a_number(tmp_path: Path) -> None:
+    clean = _clean(tmp_path, _make_phi_source(), frames=3)
+    clean.FrameTime, clean.PixelSpacing = "19300514", ["19300514", "19300514"]
+    clean.save_as(clean.filename)
+    assert "19300514" not in field_report(tmp_path) + (tmp_path / REPORT_FILE).read_text(encoding="utf-8-sig")

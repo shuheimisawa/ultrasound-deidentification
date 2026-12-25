@@ -3,18 +3,22 @@
 import json
 import shutil
 import threading
+import time
 
 import cv2
 import numpy as np
 import pytest
 
 from ultrasound_deidentification import deidentify, find_area
+from ultrasound_deidentification import session as sessions
 from ultrasound_deidentification._slicer.image_area import rectangle_corners
+from ultrasound_deidentification.app.clean import CleanPage
 from ultrasound_deidentification.deidentify import APPROVED, SKIPPED, TO_REVIEW, load_files, load_in_background
 from ultrasound_deidentification.files import DataError
 from ultrasound_deidentification.item import FAILED, SEARCHED, SEARCHING
 from ultrasound_deidentification.search import packed
 from ultrasound_deidentification.session import Session
+from ultrasound_deidentification.text_search import Stopped
 from ultrasound_deidentification.who_is_who import PRIVATE_FOLDER
 
 PATIENCE = 60  # seconds
@@ -139,6 +143,49 @@ def test_a_file_that_could_not_be_searched_is_never_approved(scans, monkeypatch,
     assert not list((scans / PRIVATE_FOLDER).glob("PRIVATE_found.json"))  # and the next session tries it again
 
 
+def test_a_search_that_fails_during_the_approval_ends_it(scans, monkeypatch):
+    """It failed after the question whether the file can be approved, and the answer came later than the failure."""
+    session = load_files(scans)
+    item, really, failures = session.items[0], sessions._why_not_approvable, []
+    item.search = SEARCHING
+
+    def meanwhile(asked):
+        answer = really(asked)
+        if not failures:
+            failures.append(threading.Thread(target=session.not_searched, args=[item]))
+            failures[0].start()
+            failures[0].join(0.3)
+        return answer
+
+    monkeypatch.setattr(sessions, "_why_not_approvable", meanwhile)
+    session.approve(0)
+    failures[0].join(PATIENCE)
+    assert item.search == FAILED and item.status == TO_REVIEW
+
+
+@pytest.mark.parametrize("newer", [False, True])
+def test_files_arrive_and_decisions_count_while_a_layout_is_searched(scans, monkeypatch, newer):
+    session = load_files(scans)
+    page, item, is_searching, go_on = CleanPage(session), session.items[0], threading.Event(), threading.Event()
+
+    def slowly(*_):
+        is_searching.set()
+        go_on.wait(PATIENCE)
+
+    monkeypatch.setattr(sessions, "in_layout", slowly)
+    asked = threading.Thread(target=page.layout, args=[0, not item.upside_down, item.has_two])
+    before = item.upside_down
+    asked.start()
+    assert is_searching.wait(PATIENCE)
+    assert session.lock.acquire(timeout=PATIENCE / 10)
+    session.lock.release()
+    if newer:
+        session.skip(0)
+    go_on.set()
+    asked.join(PATIENCE)
+    assert (item.upside_down, item.status) == ((before, SKIPPED) if newer else (not before, TO_REVIEW))
+
+
 def test_decisions_of_an_earlier_session_come_with_the_files(scans, held):
     held.set()
     first = load_files(scans)
@@ -214,6 +261,47 @@ def test_ending_early_opens_no_more_files_and_loses_no_decision(scans, held, mon
     again = load_files(scans)
     again.remember_decisions()
     assert again.items[0].status == SKIPPED
+
+
+def test_after_the_end_no_other_file_is_looked_at(tmp_path, monkeypatch):
+    """While the first file was still being opened, the program went through all others of a large folder."""
+    for n in range(20):
+        cv2.imwrite(str(tmp_path / f"{n:02}.png"), np.zeros((20, 30), np.uint8))
+    looked_at, third, go_on = [], threading.Event(), threading.Event()
+
+    def size(path):
+        looked_at.append(path)
+        if len(looked_at) == 3:
+            third.set()
+            go_on.wait(PATIENCE)
+        return 1
+
+    def opens(*_):
+        go_on.wait(PATIENCE)
+        time.sleep(0.5)
+        raise Stopped
+
+    monkeypatch.setattr(deidentify, "_memory", size)
+    monkeypatch.setattr(deidentify, "_open", opens)
+    opening = deidentify._Opening(tmp_path, ())
+    run = threading.Thread(target=opening.run, args=[None], daemon=True)
+    run.start()
+    assert third.wait(PATIENCE)
+    opening.session.stop()
+    go_on.set()
+    run.join(PATIENCE)
+    assert not run.is_alive() and len(looked_at) == 3
+
+
+def test_the_end_comes_also_for_a_file_that_was_never_opened(tmp_path, monkeypatch):
+    cv2.imwrite(str(tmp_path / "a.png"), np.zeros((20, 30), np.uint8))
+    opening = deidentify._Opening(tmp_path, ())
+    opening.session.stop()  # before the first one is looked at
+    monkeypatch.setattr(deidentify, "_memory", lambda _: 1 / 0)
+    run = threading.Thread(target=opening.run, args=[None], daemon=True)
+    run.start()
+    run.join(PATIENCE / 6)
+    assert not run.is_alive()
 
 
 def test_a_folder_without_any_scan(tmp_path):

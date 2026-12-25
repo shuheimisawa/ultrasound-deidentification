@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import sys
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -12,6 +15,7 @@ from ultrasound_deidentification.app.folder_window import (  # `ask` as it is, b
     FolderWindow,
     ask,
 )
+from ultrasound_deidentification.app.folders import scans_in_words
 from ultrasound_deidentification.app.start import StartPage
 from ultrasound_deidentification.files import DataError
 
@@ -97,6 +101,31 @@ def test_an_open_window_is_waited_for_and_can_be_closed():
     window.close()  # a second time does no harm
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no signal that a program could ignore")
+def test_nothing_is_left_of_a_closed_window():
+    """Neither the process nor its pipes, also if it does not listen or its answer is waited for at that moment."""
+    deaf = "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); print(1, flush=True); time.sleep(60)"
+    for code, is_read in (("import time; time.sleep(60)", False), ("import time; time.sleep(60)", True), (deaf, False)):
+        window = FolderWindow(python(code))
+        reader = threading.Thread(target=lambda window=window: suppressed(window), daemon=True)
+        if is_read:
+            reader.start()
+        time.sleep(0.5)
+        began = time.monotonic()
+        window.close()
+        assert time.monotonic() - began < 5
+        if is_read:
+            reader.join(5)
+            assert not reader.is_alive()
+        assert window._process.returncode is not None  # not asked for here: somebody has waited for its end
+        assert window._process.stdout.closed and window._process.stderr.closed
+
+
+def suppressed(window: FolderWindow) -> None:
+    with contextlib.suppress(OSError):
+        window.answer(20)
+
+
 @pytest.fixture
 def page(tmp_path, monkeypatch):
     """The front page. Its window is the program in `page.program`, and `page.began` has the folders it began in."""
@@ -124,6 +153,16 @@ def test_the_page_learns_what_was_chosen(page, tmp_path):
             pass
         assert answer == {"folder": str(chosen), "empty": is_empty}
     assert page.began == [full, full]  # the nearest folder that exists
+
+
+def test_the_files_of_this_program_are_no_scans(tmp_path, monkeypatch):
+    private, hidden = tmp_path / "scans" / "PRIVATE_do_not_share", tmp_path / "scans" / ".hidden"
+    for folder in (private, hidden, tmp_path / "scans" / "liver"):
+        folder.mkdir(parents=True)
+        for i in range(3):
+            (folder / f"{i}.png").touch()
+    monkeypatch.setattr("ultrasound_deidentification.app.folders.ENOUGH", 4)
+    assert scans_in_words(tmp_path / "scans") == "3 images"
 
 
 def test_the_list_begins_in_a_folder_that_exists(tmp_path):

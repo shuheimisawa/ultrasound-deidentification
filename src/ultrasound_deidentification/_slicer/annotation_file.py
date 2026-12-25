@@ -41,7 +41,7 @@ def texts_in(path: Path) -> list[str] | None:
     """Names of the fields that hold typed text, such as labels. None if this is another kind of file."""
     try:
         fields = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_all_values)
-        if "mask_type" not in fields and "frame_annotations" not in fields:
+        if not isinstance(fields, dict) or "mask_type" not in fields and "frame_annotations" not in fields:
             return None
         found: list[str] = []
         waiting: list[tuple[str, object]] = [("", fields)]

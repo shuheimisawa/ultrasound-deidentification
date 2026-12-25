@@ -9,6 +9,7 @@ import json
 import math
 import os
 import shutil
+import sys
 import time
 import warnings
 from collections.abc import Iterator
@@ -23,8 +24,18 @@ from pydicom.encaps import encapsulate
 from pydicom.uid import MPEG2MPML
 
 from synthetic import write_dicom
-from ultrasound_deidentification import deidentify, find_area, search
-from ultrasound_deidentification.clean_copies import _only_export, _verify, write_video
+from ultrasound_deidentification import clean_copies, deidentify, find_area, search, tables
+from ultrasound_deidentification._slicer.dicom_header import Copy, write_clean_dicom
+from ultrasound_deidentification.clean_copies import (
+    OUTPUT_LOCK,
+    UNFINISHED,
+    _alone_in,
+    _only_export,
+    _verify,
+    usual_folder,
+    withdrawn_copies,
+    write_video,
+)
 from ultrasound_deidentification.config import Fan
 from ultrasound_deidentification.deidentify import (
     APPROVED,
@@ -39,11 +50,22 @@ from ultrasound_deidentification.deidentify import (
 )
 from ultrasound_deidentification.files import DataError, read_pixels
 from ultrasound_deidentification.geometry import read_fans, render_fan
+from ultrasound_deidentification.item import FAILED
 from ultrasound_deidentification.originals import FileProblem
 from ultrasound_deidentification.privacy_check import field_report, find_patient_details
 from ultrasound_deidentification.search import FOUND_FILE
+from ultrasound_deidentification.tables import listed_as, read_rows, write_table
 from ultrasound_deidentification.text_search import text_in_frames
-from ultrasound_deidentification.who_is_who import PRIVATE_FOLDER, UID_KEY_FILE
+from ultrasound_deidentification.who_is_who import (
+    KEY_COLUMNS,
+    PRIVATE_FOLDER,
+    REMOVED,
+    UID_KEY_FILE,
+    WRITTEN,
+    patient_table,
+    read_keys,
+    table_notes,
+)
 
 FAN_THERE = Fan(160, 10, -0.6, 0.6, 5, 200)
 
@@ -170,6 +192,25 @@ def test_a_table_of_patients_wins_over_header_and_name(tmp_path):
     who = patients_of(session)
     assert who["a.dcm"] == who["patient07_left.png"] != who["b.dcm"]
     assert "patients.csv" not in who and not session.problems and not session.notes
+
+
+@pytest.mark.parametrize(
+    "rows, expected",
+    [
+        ([("clip_01", "Anna")], "Anna"),  # as for images, the ending can be left out
+        ([("ward/clip_01", "Anna"), ("clip_01.MP4", "Berta")], "Anna"),  # with the folder, it is closer to this file
+        ([("clip_01.mp4", "Anna")], "Anna"),
+        ([("clip_01.png", "Anna"), ("clip_01.mp4", "Berta")], "Berta"),  # a picture and a video of different people
+        ([("clip_01.avi", "Anna")], None),
+        ([("clip", "Anna")], None),
+    ],
+)
+def test_a_video_in_the_table_of_patients(rows, expected, tmp_path):
+    table(tmp_path, *rows)
+    listed = patient_table(tmp_path)
+    key = listed_as(listed, Path("ward/clip_01.mp4"))
+    assert listed.get(key) == (expected and f"listed {expected}")
+    assert bool(table_notes(listed, [Path("ward/clip_01.mp4")])) == (expected is None or len(rows) > 1)
 
 
 @pytest.mark.parametrize(
@@ -450,6 +491,55 @@ def test_a_copy_with_anything_left_outside_the_area_is_refused(tmp_path):
             _verify(path, frames.shape, keep)
 
 
+def _saved(path: Path, frames: np.ndarray, keep: np.ndarray) -> Path:
+    if path.suffix == ".avi":
+        write_video(path, frames, 25)
+    else:
+        write_clean_dicom(path, frames, pydicom.Dataset(), keep, 25.0, Copy("patient000001", "0" * 64, b"secret"))
+    return path
+
+
+@pytest.mark.parametrize("name", ["grey.dcm", "colour.dcm", "colour.avi"])
+def test_a_copy_with_text_left_in_a_black_box_is_refused(name, tmp_path):
+    """The boxes of removed text lie inside the region, and most are less than 32 pixels high."""
+    colour = name.startswith("colour")
+    for down, across in ((0, 0), (3, 5), (7, 9), (11, 2), (13, 15)):  # wherever the blocks of the JPEG begin
+        keep = np.ones((242, 323), bool)
+        box = slice(90 + down, 118 + down), slice(100 + across, 220 + across)
+        keep[box] = False
+        shown = np.full((*keep.shape, 3) if colour else keep.shape, 90, np.uint8)
+        shown[~keep] = 0
+        _verify(_saved(tmp_path / name, np.stack([shown] * 2), keep), (2, *shown.shape), keep)
+        left = shown.copy()
+        cv2.putText(left, "DOE J", (box[1].start + 4, box[0].stop - 6), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255,) * 3, 2)
+        with pytest.raises(FileProblem, match="not completely black"):
+            _verify(_saved(tmp_path / name, np.stack([shown, left]), keep), (2, *shown.shape), keep)
+
+
+@pytest.mark.parametrize("name", ["grey.dcm", "colour.dcm", "colour.avi"])
+def test_a_good_copy_is_never_refused_for_what_jpeg_does(name, tmp_path):
+    """The hardest content: every pixel black or as bright as possible, and full colours, around small black areas."""
+    rng, colour = np.random.default_rng(0), name.startswith("colour")
+    size = (482, 643)
+    written_on = np.zeros(size, np.uint8)
+    for line in range(1, 12):
+        cv2.putText(written_on, "DOE JANE 0312", (line, 40 * line), cv2.FONT_HERSHEY_SIMPLEX, 0.4 + 0.2 * line, 1, 9)
+    grid = np.ones(size, bool)
+    grid[::17], grid[:, ::19] = False, False
+    ways = [[red, green, blue] for red in (0, 255) for green in (0, 255) for blue in (0, 255)]
+    if colour:
+        shown = np.stack(
+            [*(np.broadcast_to(np.uint8(way), (*size, 3)) for way in ways), 255 * rng.integers(0, 2, (*size, 3))]
+        )
+    else:
+        shown = np.stack([np.full(size, 255), 255 * rng.integers(0, 2, size), rng.integers(0, 256, size)])
+    shown = shown.astype(np.uint8)
+    for keep in (written_on == 0, written_on > 0, ~grid, grid, rng.random(size) < 0.001):
+        frames = shown.copy()
+        frames[:, ~keep] = 0
+        _verify(_saved(tmp_path / name, frames, keep), frames.shape, keep)
+
+
 def test_every_change_withdraws_the_approval(tmp_path):
     photo(tmp_path / "scans" / "a.png")
     session = approved(tmp_path / "scans")
@@ -665,6 +755,174 @@ def test_two_exports_at_once_are_refused(tmp_path):
     with _only_export(session.folder / PRIVATE_FOLDER), pytest.raises(DataError, match="already in progress"):
         session.export()
     assert session.export().exported == 1
+
+
+def test_two_exports_into_one_output_folder_are_refused(tmp_path):
+    """They have different private folders, but would delete each other's unfinished files."""
+    photo(tmp_path / "one" / "a.png")
+    photo(tmp_path / "two" / "b.png", 1)
+    one, two = approved(tmp_path / "one"), approved(tmp_path / "two")
+    out_dir, tried = tmp_path / "shared", []
+
+    def meanwhile(done: int, total: int) -> None:
+        unfinished = list(out_dir.glob(f"{UNFINISHED}_*/*"))
+        with pytest.raises(DataError, match="Another export into this output folder"):
+            two.export(out_dir)
+        tried.append(unfinished and unfinished == list(out_dir.glob(f"{UNFINISHED}_*/*")))
+
+    assert one.export(out_dir, progress=meanwhile).exported == 1 and tried == [True]
+    (out_dir / OUTPUT_LOCK).touch()  # as after a crash
+    done = two.export(out_dir)
+    assert done.exported == 1 and "other file" not in str(done)
+    listed = {row["file"] for row in read_rows(out_dir / "patients.csv")[1]}
+    assert listed == {one.items[0].new_file, two.items[0].new_file}
+    assert set(files_in(out_dir)) == {*listed, "patients.csv", "fans.csv", "fields_report.csv"}
+
+
+def test_nothing_in_an_output_folder_is_read_while_another_export_writes_there(tmp_path, monkeypatch):
+    photo(tmp_path / "scans" / "a.png")
+    session = approved(tmp_path / "scans")
+    out_dir = session.export(tmp_path / "shared").out_dir
+    monkeypatch.setattr(clean_copies, "claim_copies", lambda *_: pytest.fail("too early"))
+    monkeypatch.setattr(clean_copies, "read_rows", lambda *_: pytest.fail("too early"))
+    with _alone_in(out_dir), pytest.raises(DataError, match="Another export into this output folder"):
+        session.export(out_dir)
+
+
+def test_nothing_is_made_if_nothing_is_approved(tmp_path):
+    photo(tmp_path / "scans" / "a.png")
+    with pytest.raises(DataError, match="No file is approved yet"):
+        load_files(tmp_path / "scans").export(tmp_path / "shared")
+    assert not (tmp_path / "shared").exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no such rights")
+@pytest.mark.parametrize("rights", [0o700, 0o770, 0o755])
+def test_the_lock_file_is_no_more_open_than_its_folder(rights, tmp_path):
+    (tmp_path / "shared").mkdir()
+    (tmp_path / "shared").chmod(rights)
+    with _alone_in(tmp_path / "shared"):
+        assert (tmp_path / "shared" / OUTPUT_LOCK).stat().st_mode & 0o777 == rights & 0o666
+
+
+def test_the_lock_on_an_output_folder_holds_although_its_file_goes(tmp_path, monkeypatch):
+    """One export opens the lock file, and the one before removes it in this moment. The lock on it is worth nothing."""
+    before, asked = _alone_in(tmp_path), []
+    before.__enter__()
+
+    def late(file, real=tables.take_lock):
+        if not asked:
+            before.__exit__(None, None, None)
+        asked.append(file)
+        return real(file)
+
+    monkeypatch.setattr(clean_copies, "take_lock", late)
+    with _alone_in(tmp_path):
+        with pytest.raises(DataError, match="Another export"), _alone_in(tmp_path):
+            pass
+        assert (tmp_path / OUTPUT_LOCK).exists()
+    assert not list(tmp_path.iterdir())
+
+
+def test_an_approval_that_is_not_valid_is_never_exported(tmp_path):
+    photo(tmp_path / "scans" / "a.png")
+    photo(tmp_path / "scans" / "b.png", 1)
+    session = approved(tmp_path / "scans")
+    out_dir = session.export().out_dir
+    copies = [item.new_file for item in session.items]
+    session.items[0].search = FAILED  # past the session, which would withdraw the approval
+    done = session.export()
+    assert done.exported == done.not_reviewed == 1 and session.items[0].status == TO_REVIEW
+    assert "the approval of 1 file was withdrawn" in str(done)
+    assert copies[0] not in files_in(out_dir) and copies[1] in files_in(out_dir)
+
+
+def test_output_folders_of_the_same_name_are_kept_apart(tmp_path):
+    photo(tmp_path / "in" / "scans" / "a.png")
+    photo(tmp_path / "in" / "scans" / "b.png", 1)
+    session = approved(tmp_path / "in" / "scans")
+    first, second = tmp_path / "x" / "shared", tmp_path / "y" / "shared"
+    session.export(first)
+    assert usual_folder(session.folder) == first
+    assert "not found" not in str(session.export(second))
+    session.skip(0)
+    assert "another output folder, used earlier, received 1 copy" in str(session.export(second))
+    assert withdrawn_copies(session, first) == 1
+    session.export(first)
+    assert len(list(first.glob("*.png"))) == len(list(second.glob("*.png"))) == 1
+
+
+def test_an_output_folder_next_to_the_originals_can_be_moved_with_them(tmp_path):
+    photo(tmp_path / "in" / "scans" / "a.png")
+    session = approved(tmp_path / "in" / "scans")
+    session.export(tmp_path / "in" / "clean")
+    (tmp_path / "in").rename(tmp_path / "moved")
+    again = load_files(tmp_path / "moved" / "scans")
+    assert usual_folder(again.folder) == tmp_path / "moved" / "clean" and withdrawn_copies(again, None) == 1
+    again.export()
+    assert not list((tmp_path / "moved" / "clean").glob("*.png"))
+
+
+@pytest.mark.parametrize("state", [WRITTEN, REMOVED])
+def test_withdrawn_copies_of_an_earlier_version_or_in_a_moved_folder_are_found(state, tmp_path):
+    """Earlier versions wrote only the name of an output folder, wherever it was, and called the copies removed when
+    another folder of that name was used."""
+    photo(tmp_path / "in" / "scans" / "a.png")
+    session = approved(tmp_path / "in" / "scans")
+    done = session.export(tmp_path / "x" / "shared")
+    rows = [row | {"clean_folder": "shared", "state": state} for row in read_keys(done.key_file)]
+    write_table(done.key_file, KEY_COLUMNS, rows)
+    session.skip(0)
+    assert withdrawn_copies(session, done.out_dir) == 1
+    session.export(done.out_dir)
+    assert not list(done.out_dir.glob("*.png"))
+
+    session.approve(0)
+    session.export(done.out_dir)
+    (tmp_path / "x").rename(tmp_path / "y")
+    (tmp_path / "x").mkdir()
+    session.skip(0)
+    said = str(session.export(tmp_path / "y" / "shared"))
+    # x/shared may only be away for now, so its copy is not forgotten
+    assert not list((tmp_path / "y" / "shared").glob("*.png")) and "another output folder" in said
+
+
+def test_withdrawn_copies_in_a_folder_that_was_away_are_not_forgotten(tmp_path):
+    photo(tmp_path / "in" / "scans" / "a.png")
+    photo(tmp_path / "in" / "scans" / "b.png", 1)
+    session = approved(tmp_path / "in" / "scans")
+    first, second = tmp_path / "x" / "clean", tmp_path / "y" / "clean"
+    session.export(first)
+    shutil.copytree(first, second)
+    first.rename(tmp_path / "x" / "away")
+    session.skip(0)
+    session.export(second)
+    (tmp_path / "x" / "away").rename(first)
+    assert withdrawn_copies(session, first) == 1
+    assert "another output folder, used earlier, received 1 copy" in str(session.export(second))
+    session.export(first)
+    assert len(list(first.glob("*.png"))) == 1
+
+
+def test_a_row_for_a_picture_says_nothing_about_a_video_of_that_name(tmp_path):
+    table(tmp_path, ("clip_01.png", "Anna"), ("clip_02", "Berta"))
+    listed = patient_table(tmp_path)
+    assert listed_as(listed, Path("clip_01.png")) and not listed_as(listed, Path("clip_01.mp4"))
+    assert listed[listed_as(listed, Path("clip_02.mp4"))] == listed[listed_as(listed, Path("clip_02.png"))]
+    assert not table_notes(listed, [Path("clip_01.png"), Path("clip_02.mp4")])
+
+
+def test_the_private_table_can_name_a_folder_of_another_system(tmp_path):
+    photo(tmp_path / "scans" / "a.png")
+    done = approved(tmp_path / "scans").export()
+    rows = read_keys(done.key_file)
+    for name in ("E:\\", "E:\\studies\\clean", "\\\\server\\share\\clean", "/no/such/drive/clean"):
+        write_table(done.key_file, KEY_COLUMNS, [rows[0] | {"clean_folder": name}])
+        assert usual_folder(tmp_path / "scans") == tmp_path / "clean_files_2"  # not on a drive that is not there
+    for name in ("", "a/b", "../clean"):
+        write_table(done.key_file, KEY_COLUMNS, [rows[0] | {"clean_folder": name}])
+        with pytest.raises(DataError, match="was modified"):
+            read_keys(done.key_file)
 
 
 def test_a_file_that_changed_after_approval_is_not_written(tmp_path):

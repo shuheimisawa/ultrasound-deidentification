@@ -3,6 +3,7 @@
 import gzip
 import io
 import os
+import re
 import struct
 import zlib
 from pathlib import Path
@@ -22,12 +23,13 @@ from ultrasound_deidentification.clean_copies import write_video
 from ultrasound_deidentification.hidden_parts import (
     AFTER_THE_END,
     BETWEEN,
+    DAMAGED,
     OTHER_KIND,
     nifti_parts,
     photo_parts,
     video_parts,
 )
-from ultrasound_deidentification.privacy_check import find_patient_details
+from ultrasound_deidentification.privacy_check import HARMLESS_VALUES, find_patient_details
 
 NAME = b"MUSTERMANN ERIKA"
 GREY = np.pad(np.full((60, 200), 80, np.uint8), 20)
@@ -120,6 +122,9 @@ def packed(flag: int, field: bytes) -> bytes:
         (nifti() + NAME, ".nii", AFTER_THE_END),
         (packed(4, struct.pack("<H", len(NAME)) + NAME), ".nii.gz", "extra field of the gzip header"),
         (packed(8, b"mustermann_erika.nii\0"), ".nii.gz", "original file name in the gzip header"),
+        (packed(8, b"/data/mustermann_erika/scan_1.nii\0"), ".nii.gz", "original file name in the gzip header"),
+        (packed(8, b"C:\\mustermann_erika\\scan_1.nii\0"), ".nii.gz", "original file name in the gzip header"),
+        (packed(8, b"scan77/scan03/scan_1.nii\0"), ".nii.gz", "original file name in the gzip header"),
         (packed(16, NAME + b"\0"), ".nii.gz", "comment in the gzip header"),
         (gzip.compress(nifti() + NAME), ".nii.gz", AFTER_THE_END),
         (gzip.compress(nifti()) + gzip.compress(NAME), ".nii.gz", AFTER_THE_END),
@@ -180,6 +185,8 @@ def before(content: bytes, name: bytes, new: bytes) -> bytes:
         (lambda avi: before(avi, b"00dc", part(b"JUNK", NAME)), "unknown field"),
         (lambda avi: with_bytes(avi, avi.index(b"strh") + 28, b"JOESMITH"), "unknown field"),  # in place of numbers
         (lambda avi: avi + part(b"JUNK", NAME), "unknown field"),
+        (lambda avi: with_bytes(avi, avi.index(b"avih") + 8, b"MUS\0TER\1MAN\0NER\0"), "unknown field"),
+        (lambda avi: avi + part(b"JUNK", b"\0")[:-1] + b"M", BETWEEN),  # behind a part of odd length
         (lambda avi: avi.replace(b"Lavc", b"JOHN", 1), "comment"),  # in the first frame
         (lambda avi: avi + NAME, "damaged, so not all segments could be searched"),
         (lambda avi: avi[: avi.index(b"idx1")], "damaged, so not all segments could be searched"),
@@ -198,6 +205,46 @@ def test_a_film_above_1_gb(avi, tmp_path):
         movi = b"movi" + part(b"00dc", frame) + part(b"ix00", place + more)
         content = avi + part(b"RIFF", b"AVIX" + part(b"LIST", movi))
         assert len(found_in(content, ".avi", tmp_path)) == count
+
+
+def test_the_list_of_lists_in_a_film_above_1_gb(avi, tmp_path):
+    frame, base = saved("JPEG"), len(avi) + 20
+    place = struct.pack("<HBBI4sQI2I", 2, 0, 1, 1, b"00dc", base, 0, 12, len(frame))
+    first = b"movi" + part(b"00dc", frame)
+    more = part(b"RIFF", b"AVIX" + part(b"LIST", first + part(b"ix00", place)))
+
+    def film(count: int, entries: bytes) -> bytes:
+        # In the place of the empty part, so that nothing behind it moves
+        at = avi.index(b"JUNK")
+        size = int.from_bytes(avi[at + 4 : at + 8], "little")
+        head = struct.pack("<HBBI4s12x", 4, 0, 0, count, b"00dc")
+        return with_bytes(avi, at, part(b"indx", (head + entries).ljust(size, b"\0"))) + more
+
+    start = len(avi) + 20 + len(first)
+    for size in (len(place), len(place) + 8):  # programs differ in whether they count the first eight bytes
+        assert not found_in(film(1, struct.pack("<Q2I", start, size, 1)), ".avi", tmp_path)
+    assert not found_in(film(0, b""), ".avi", tmp_path)
+    for count, entries in (
+        (2, b"Erika Musterman\0born 1977-03-09\0"),
+        (0, b"Erika Musterman\0"),
+        (1, struct.pack("<Q2I", start, len(place), 19770309)),
+        (1, struct.pack("<Q2I", start, len(place), 1) + b"Erika Musterman\0"),
+        (19770309, struct.pack("<Q2I", start, len(place), 1)),
+    ):
+        assert [where for _, where in found_in(film(count, entries), ".avi", tmp_path)] == ["unknown field"]
+
+
+@pytest.mark.parametrize("shape", [(48, 64), (47, 63), (33, 50)])
+def test_films_of_this_program_are_clean(shape, tmp_path):
+    for seed in range(4):  # the frames have odd and even lengths
+        frames = np.random.default_rng(seed).integers(0, 255, (5, *shape, 3), np.uint8)
+        write_video(tmp_path / "a.avi", frames, 12.5 + seed)
+        assert not list(video_parts(tmp_path / "a.avi"))
+
+
+@pytest.mark.parametrize("ending", [".avi", ".nii", ".nii.gz"])
+def test_empty_files_are_damaged(ending, tmp_path):
+    assert [where for _, where in found_in(b"", ending, tmp_path)] == [DAMAGED]
 
 
 @pytest.fixture(scope="module")
@@ -223,6 +270,15 @@ def not_packed(ds: pydicom.Dataset, pixels: np.ndarray = GREY, behind: bytes = b
     ds.HighBit, ds.PixelData = ds.BitsStored - 1, pixels.tobytes() + behind
 
 
+def codes(ds: pydicom.Dataset) -> pydicom.Sequence:
+    return ds.DeidentificationMethodCodeSequence
+
+
+def replaced_by_a_name(code: pydicom.Dataset) -> None:
+    del code.CodingSchemeDesignator, code.CodeMeaning  # so that there are three fields again
+    code.PatientName, code.PatientID = "Mustermann^Erika", "4711-0815"
+
+
 FIELDS = "DICOM fields that may identify the patient"
 MODALITY = b"\x08\0\x60\0CS"  # the start of this field
 NUMBER = "1.2.840.10008.19770309"  # an identity number that ends like a date
@@ -238,6 +294,7 @@ NUMBER = "1.2.840.10008.19770309"  # an identity number that ends like a date
             "unknown field",
         ),  # list of frames
         (lambda ds: setattr(ds, "NumberOfFrames", 1), "more frames than the header specifies"),
+        (lambda ds: setattr(ds, "NumberOfFrames", 770309), "fewer frames than the header specifies"),
         (lambda ds: not_packed(ds, behind=NAME), AFTER_THE_END),
         (lambda ds: not_packed(ds, GREY.astype("<u2")), OTHER_KIND),
         (lambda ds: setattr(ds.file_meta, "TransferSyntaxUID", JPEG2000Lossless), OTHER_KIND),
@@ -257,6 +314,52 @@ NUMBER = "1.2.840.10008.19770309"  # an identity number that ends like a date
             "Frame Increment Pointer",
         ),
         (lambda ds: setattr(ds, "FrameIncrementPointer", [0x00181063, 0x00181065]), None),
+        # Our own files say what stands where, and nothing else may stand there
+        *(
+            (lambda ds, name=name, value=value: setattr(codes(ds)[0], name, value), "Method Code Sequence")
+            for name, value in (("CodeMeaning", "Erika Mustermann"), ("CodingSchemeDesignator", "MUSTERMANN"))
+        ),
+        (lambda ds: replaced_by_a_name(codes(ds)[0]), "Method Code Sequence"),
+        *(
+            (lambda ds, value=value: setattr(ds, "InstanceNumber", value), said)
+            for value, said in (
+                (1, None),
+                (9999, None),
+                ("19770309", "Instance Number"),
+                ("770309", "Instance Number"),
+                ("0309", "Instance Number"),
+                ("-1", "Instance Number"),
+            )
+        ),
+        (lambda ds: ds.add(DataElement("SeriesNumber", "LO", "Erika Mustermann")), "Series Number"),
+        (lambda ds: ds.add(DataElement("SeriesNumber", "LO", "1")), "Series Number"),
+        (lambda ds: setattr(ds, "LossyImageCompressionMethod", "ISO_19770309_4711"), "Compression Method"),
+        *(
+            (lambda ds, value=value: setattr(ds, "LossyImageCompressionMethod", value), None)
+            for value in ("ISO_14495_1", "ISO_15444_1", "ISO_13818_2", "ISO_14496_10", "ISO_23008_2")
+        ),
+        (lambda ds: setattr(ds, "SpecificCharacterSet", "ISO_IR 19770309"), FIELDS),
+        (lambda ds: setattr(ds, "SpecificCharacterSet", ["", "ISO 2022 IR 87"]), None),
+        (lambda ds: setattr(ds, "SpecificCharacterSet", "ISO_IR 192"), None),
+        (lambda ds: setattr(ds, "ImageType", ["DERIVED", "PRIMARY", "0309", "0017", "0077"]), "Image Type"),
+        (lambda ds: setattr(ds, "ImageType", ["DERIVED", "PRIMARY", "", "0011"]), None),
+        (lambda ds: setattr(ds, "PlanarConfiguration", 7715), "Planar Configuration"),
+        (lambda ds: setattr(ds, "FrameTime", "770309"), "Frame Time"),
+        (lambda ds: setattr(ds, "FrameTime", "010277"), "Frame Time"),
+        (lambda ds: setattr(ds, "FrameTime", "33.366700"), None),
+        (lambda ds: setattr(ds, "FrameTime", "33.19770309"), "Frame Time"),  # more digits than this program writes
+        (lambda ds: setattr(ds, "PixelSpacing", ["0.200019770309", "0.2"]), "Pixel Spacing"),
+        (lambda ds: setattr(ds, "PixelSpacing", ["0.2917", "0.30"]), None),
+        (lambda ds: setattr(ds.file_meta, "ImplementationVersionName", "PYDICOM 19770309"), "Version Name"),
+        (lambda ds: setattr(ds.file_meta, "ImplementationVersionName", "PYDICOM 3.0.1"), None),
+        (
+            lambda ds: setattr(
+                ds,
+                "DeidentificationMethod",
+                [ds.DeidentificationMethod[0].replace(" 0.", " 19770309."), *ds.DeidentificationMethod[1:]],
+            ),
+            "De-identification Method",
+        ),
     ],
 )
 def test_dicom_with_a_name(change, said, small_dicom, tmp_path):
@@ -278,6 +381,37 @@ def test_dicom_with_a_name(change, said, small_dicom, tmp_path):
 def test_dicom_with_bytes_that_pydicom_passes_over(change, said, small_dicom, tmp_path):
     (tmp_path / small_dicom.name).write_bytes(change(small_dicom.read_bytes()))
     assert said in str(find_patient_details(tmp_path))
+
+
+def test_pictures_with_the_colours_of_the_standard():
+    for word in ("RGB", "YBR_FULL_422", "YBR_PARTIAL_422", "YBR_PARTIAL_420", "YBR_ICT", "YBR_RCT"):
+        assert re.fullmatch(HARMLESS_VALUES["PhotometricInterpretation"], word)
+    assert not re.fullmatch(HARMLESS_VALUES["PhotometricInterpretation"], "YBR_MUSTERMANN")
+
+
+@pytest.mark.parametrize("is_open", [False, True])  # with a mark at the end, or with a length
+def test_a_field_that_stands_twice_inside_a_sequence(is_open, small_dicom, tmp_path):
+    ds, path = pydicom.dcmread(small_dicom), tmp_path / small_dicom.name
+    ds["DeidentificationMethodCodeSequence"].is_undefined_length = is_open
+    for code in codes(ds):
+        code.is_undefined_length_sequence_item = is_open
+    ds.save_as(path)
+    assert not find_patient_details(tmp_path)
+
+    # The last of two equal fields is the one that pydicom gives, so the name has to come first
+    whole = path.read_bytes()
+    meaning = b"\x08\0\x04\x01LO"
+    first = whole.index(meaning)
+    name = meaning + struct.pack("<H", len(NAME)) + NAME
+    changed = whole[:first] + name + whole[first:]
+    if not is_open:  # the sequence and its first entry become longer
+        item = whole.rindex(b"\xfe\xff\0\xe0", 0, first) + 4
+        for at in (item, item - 8):
+            size = int.from_bytes(whole[at : at + 4], "little") + len(name)
+            changed = with_bytes(changed, at, struct.pack("<I", size))
+    path.write_bytes(changed)
+    assert b"MUSTERMANN" not in str(pydicom.dcmread(path)).encode()
+    assert "unknown data inside a sequence" in str(find_patient_details(tmp_path))
 
 
 @pytest.mark.parametrize(
@@ -392,3 +526,10 @@ def test_both_values_of_a_name_that_stands_twice_in_a_label_file_are_looked_at(t
     number = "2.25." + "1" * 35
     path.write_text(f'{{"mask_type": "fan", "SOPInstanceUID": "Jane Doe", "SOPInstanceUID": "{number}"}}')
     assert texts_in(path) == ["SOPInstanceUID"]
+
+
+def test_a_list_in_a_json_file_is_no_label_file(tmp_path):
+    path = tmp_path / "scan_1.json"
+    path.write_text('["mask_type", "Erika Mustermann"]')
+    assert texts_in(path) is None
+    assert "files that are not images" in str(find_patient_details(tmp_path))

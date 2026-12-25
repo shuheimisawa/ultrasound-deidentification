@@ -109,6 +109,10 @@ export class Viewer {
   async fetchFrame(t, store, loading) {
     try {
       const bitmap = await fetchPicture(this.address(t));
+      if (this.store !== store) {
+        bitmap.close(); // another recording is open by now, and nobody else would free the memory
+        return bitmap;
+      }
       store.set(t, bitmap);
       while (store.size * this.width * this.height * 4 > MEMORY && store.size > 2 * AHEAD) {
         const oldest = [...store.keys()].find(key => key !== this.t);

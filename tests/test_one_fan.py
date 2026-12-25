@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from ultrasound_deidentification._slicer.image_area import CORNERS
 from ultrasound_deidentification.config import Fan
 from ultrasound_deidentification.deidentify import RECTANGLE, load_files
 from ultrasound_deidentification.geometry import (
@@ -16,7 +17,7 @@ from ultrasound_deidentification.geometry import (
     read_fans,
     render_fan,
 )
-from ultrasound_deidentification.item import FANS
+from ultrasound_deidentification.item import FAN, FANS
 from ultrasound_deidentification.privacy_check import field_report, find_patient_details
 from ultrasound_deidentification.who_is_who import REPORT_FILE
 
@@ -82,6 +83,20 @@ def test_words_in_the_table_of_fans_are_reported(cleaned, tmp_path):
         "Image,PixelData,Anna Testcase,,1",
         "Image,PixelData,kept,,Anna",
         "other,OperatorsName,removed,,1,Anna Testcase",
+        "Patient age and sex,PatientSex,kept,Anna Testcase,1",
+        "Patient age and sex,PatientAge,kept,19500201,1",
+        "Position in examination,SeriesNumber,counted anew,series 19500201,1",
+        "Position in examination,PatientName,kept,Anna Testcase,1",
+        "Pixel size,PixelSpacing,kept,Anna Testcase,1",
+        "Frame time (cine loops),FrameTime,kept,19500201 ms,1",
+        "Examination type,BodyPartExamined,kept,HEART or ANNA,1",
+        "Image,PixelData,kept,Anna Testcase,1",
+        "Patient name and ID,PatientName,replaced,Anna Testcase,1",
+        "Scanner maker and model,Manufacturer,retained on request,Anna Testcase,1",
+        "other,OperatorsName,removed,,19500201",
+        '"Dates, shifted",StudyDate,retained on request,1950-02-01,1',
+        "Patient age and sex,PatientAge,kept,095Y,1",
+        "Patient age and sex,PatientAge,removed on request,095Y,1",
     ],
 )
 def test_words_in_the_field_report_are_reported(cleaned, tmp_path, row):
@@ -91,6 +106,32 @@ def test_words_in_the_field_report_are_reported(cleaned, tmp_path, row):
     with (folder / REPORT_FILE).open("a", encoding="utf-8") as file:
         file.write(row + "\n")
     assert any("was modified" in str(finding) for finding in find_patient_details(folder))
+
+
+def test_a_field_report_without_its_files_is_reported(cleaned, tmp_path):
+    folder = shutil.copytree(cleaned[0], tmp_path / "clean")
+    field_report(folder)
+    (tmp_path / "other" / "healthy").mkdir(parents=True)
+    shutil.copy(folder / REPORT_FILE, tmp_path / "other" / "healthy")
+    assert "does not match" in str(find_patient_details(tmp_path / "other"))
+
+
+def test_a_fan_that_is_kept_as_a_rectangle_is_not_in_the_table(raw_scans, tmp_path):
+    """Its sides lean by less than a tenth of their height. The table said fan, and the copy held the rectangle."""
+    (tmp_path / "scans").mkdir()
+    shutil.copy(raw_scans / "maria_example_breast.png", tmp_path / "scans")
+    session = load_files(tmp_path / "scans")
+    item = session.items[0]
+    for lean, is_fan in ((40, False), (90, True)):
+        ends = ((400, 100), (600, 100), (400 - lean, 700), (600 + lean, 700))
+        session.set_corners(0, dict(zip(CORNERS, ends)))
+        assert item.area_shape == FAN and (item.fan is not None) == is_fan
+        session.approve(0)
+        fans = read_fans(session.export().out_dir / FANS_FILE)
+        assert len(fans) == is_fan
+        for fan in fans.values():
+            assert np.mean(render_fan(fan, item.shape) != item.area) < 1e-3
+        session.set_corners(0, {name: (x, y - 1) for name, (x, y) in item.corners.items()})
 
 
 def test_a_new_export_keeps_the_fans_of_files_that_stay_and_drops_the_others(raw_scans, tmp_path):

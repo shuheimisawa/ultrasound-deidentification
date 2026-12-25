@@ -8,6 +8,7 @@ from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 
+from ultrasound_deidentification.decoder import leave_no_memory
 from ultrasound_deidentification.files import DataError
 
 ABOUT = """De-identify ultrasound images in the browser.
@@ -18,6 +19,7 @@ def main(words: Sequence[str] | None = None) -> int:
     """Run the command. Returns 0 if all went well, 1 if something is wrong, 2 if the check found something, 130
     after Ctrl+C."""
     asked = _parser().parse_args(words)
+    leave_no_memory()
     try:
         return asked.do(asked) or 0
     except KeyboardInterrupt:

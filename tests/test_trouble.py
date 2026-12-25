@@ -27,8 +27,9 @@ from ultrasound_deidentification.app.clean import CleanPage
 from ultrasound_deidentification.clean_copies import write_video
 from ultrasound_deidentification.deidentify import Session, check_folder, load_files
 from ultrasound_deidentification.files import DataError, read_dicom, read_pixels
+from ultrasound_deidentification.item import APPROVED
 from ultrasound_deidentification.originals import FileProblem
-from ultrasound_deidentification.tables import write_table
+from ultrasound_deidentification.tables import locked, write_table
 from ultrasound_deidentification.who_is_who import KEY_FILE, PRIVATE_FOLDER, uid_key
 
 needs_rights = pytest.mark.skipif(
@@ -256,6 +257,26 @@ def test_a_list_in_the_field_of_a_number_does_not_fill_the_memory(tmp_path):
     assert "Anna" not in problem.what
 
 
+@pytest.mark.parametrize("said", [(640, 480, -9e18), (-1, -1, 30), (640, 480, np.nan), (640, 480, np.inf), (0, 0, 0)])
+def test_a_video_that_does_not_say_how_long_it_is_takes_the_usual_room(said, monkeypatch, tmp_path):
+    """A negative size made room for files that did not fit, and the next file waited forever after one that is NaN."""
+
+    class Video:
+        def __init__(self, *_: object):
+            self.left = list(said)
+
+        def get(self, _: int) -> float:
+            return self.left.pop(0)
+
+        def release(self) -> None:
+            pass
+
+    path = tmp_path / "a.mp4"
+    path.write_bytes(b"")
+    monkeypatch.setattr(originals.cv2, "VideoCapture", Video)
+    assert originals.size_when_open(path, "video") == 0 and deidentify._memory(path) == deidentify.A_PHOTO
+
+
 @needs_rights
 def test_a_folder_that_nobody_may_open(tmp_path):
     folder = photo(tmp_path / "scans/a.png").parent
@@ -307,6 +328,69 @@ def test_the_private_table_is_only_for_those_who_can_read_the_scans(
     assert session.export().key_file == folder / PRIVATE_FOLDER / KEY_FILE
 
 
+def rights_of(folder: Path) -> int:
+    return stat.S_IMODE(folder.stat().st_mode)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows has other rights")
+@pytest.mark.parametrize(
+    "closed, at_the_end",
+    [("", 0o750), ("ward/b.png", 0o700), ("ward", 0o700), ("broken.png", 0o700), (".hidden.png", 0o750)],
+)
+def test_a_private_table_is_only_for_the_user_until_all_scans_are_there(closed, at_the_end, tmp_path):
+    """The app makes this folder before the first file is open. It was open to a group that could not read the scans."""
+    folder = photo(tmp_path / "scans/a.png").parent
+    photo(folder / "ward/b.png", 1)
+    photo(folder / ".hidden.png", 2)
+    (folder / "broken.png").write_bytes(b"\x89PNG\r\n\x1a\nbroken")
+    for path in (folder, folder / "ward"):
+        path.chmod(0o750)
+    for path in folder.rglob("*.png"):
+        path.chmod(0o640)
+    if closed:
+        (folder / closed).chmod(0o700)
+    files = load_files(folder).items
+    session = Session(folder, to_come=len(files))
+    session.remember_decisions()
+    for item in files:
+        assert rights_of(folder / PRIVATE_FOLDER) == 0o700
+        session.arrived(item)
+        session.skip(0)
+    assert rights_of(folder / PRIVATE_FOLDER) == 0o700
+    session.complete([], [])
+    assert rights_of(folder / PRIVATE_FOLDER) == at_the_end
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows has other rights")
+def test_the_rights_that_a_person_gave_the_private_folder_stay(tmp_path):
+    folder = photo(tmp_path / "scans/a.png").parent
+    folder.chmod(0o750)
+    private = folder / PRIVATE_FOLDER
+    private.mkdir()
+    private.chmod(0o700)  # in an earlier session
+    approved(folder).remember_decisions()
+    assert rights_of(private) == 0o700
+    private.rename(tmp_path / "away")
+    session = Session(folder, to_come=0)
+    session.remember_decisions()
+    private.chmod(0o710)  # while the files arrive
+    session.arrived(load_files(folder).items[0])
+    session.complete([], [])
+    assert rights_of(private) == 0o710
+
+
+@needs_rights
+def test_a_private_folder_elsewhere_is_not_open_to_a_group_that_cannot_reach_the_scans(tmp_path):
+    folder = photo(tmp_path / "home/scans/a.png").parent
+    folder.chmod(0o755)
+    folder.parent.chmod(0o700)
+    approved(folder).export(keys_dir=tmp_path / "keys")
+    assert rights_of(tmp_path / "keys") == 0o700
+    folder.parent.chmod(0o755)
+    approved(folder).export(keys_dir=tmp_path / "other_keys")
+    assert rights_of(tmp_path / "other_keys") == 0o750
+
+
 # Files
 
 
@@ -343,6 +427,33 @@ def test_two_programs_that_decide_at_the_same_moment(tmp_path):
         list(pool.map(decide, both, (0, 1)))
     later = load_files(tmp_path / "scans")
     assert later.remember_decisions() == 20
+
+
+@pytest.mark.parametrize("then", ["another decision", "the export", "the end"])
+def test_decisions_wait_while_another_program_writes_its_own(then, monkeypatch, tmp_path):
+    """After two seconds, they were written although the other program had the lock, over what it was writing."""
+    monkeypatch.setattr("ultrasound_deidentification.session.locked", lambda path, patience: locked(path))
+    folder = photo(tmp_path / "scans/a.png").parent
+    photo(folder / "b.png", 1)
+    session = load_files(folder)
+    session.remember_decisions()
+    session.keep_whole_image(0)
+    before = session._decisions.read_bytes()
+    with locked(session._decisions.with_name("PRIVATE_review_decisions.lock")) as is_theirs:
+        assert is_theirs
+        session.approve(0)
+        assert session.unsaved and session._decisions.read_bytes() == before
+        assert "could not be saved" in str(session.export())
+    if then == "another decision":
+        session.skip(1)
+    elif then == "the export":
+        assert "could not be saved" not in str(session.export())
+    else:
+        session.stop()
+    assert not session.unsaved
+    later = load_files(folder)
+    later.remember_decisions()
+    assert later.items[0].status == APPROVED
 
 
 def test_one_file_has_one_number_everywhere(tmp_path):

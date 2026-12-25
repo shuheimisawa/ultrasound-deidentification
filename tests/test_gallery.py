@@ -70,6 +70,20 @@ def test_names_of_original_scans_stay_hidden(raw_scans):
     assert not any(Path(name).stem in " ".join(names) for name in open_names)
 
 
+def test_names_of_folders_with_original_scans_stay_hidden(tmp_path):
+    scans = tmp_path / "Smith_scans"
+    for name in ("Miller_Anna", "Miller_Bert", "healthy"):
+        image(scans / name / "1.png")
+    found = StartPage(tmp_path).gallery(str(scans))
+    assert found["folder"] == "***_scans"
+    # Two people stay two groups, although nothing readable tells them apart
+    assert [(group["name"], len(group["images"])) for group in found["groups"]] == [
+        ("folder 1 (***_***)", 1),
+        ("folder 2 (***_***)", 1),
+        ("healthy", 1),
+    ]
+
+
 def test_a_video_can_be_played(raw_scans):
     gallery = Gallery(raw_scans)
     videos = [i for i in range(4) if gallery.about(i)["frames"] > 1]

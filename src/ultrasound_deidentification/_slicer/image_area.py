@@ -311,6 +311,13 @@ def with_wide_top(corners: Corners) -> Corners:
     return moved
 
 
+def is_upright(corners: Corners) -> bool:
+    """Whether both sides lean by less than a tenth of their height. The area is then the upright rectangle around the
+    corners: that is the picture of a linear probe, whose corners are not exactly above each other."""
+    xs, ys = zip(*(corners[name] for name in CORNERS))
+    return max(abs(xs[0] - xs[2]), abs(xs[1] - xs[3])) < 0.1 * abs(ys[0] - ys[2])
+
+
 def area_pixels(corners: Corners | None, shape: tuple[int, int]) -> np.ndarray:
     """Pixels to keep, bool (H, W): a rectangle, a fan, or the straight-sided shape through the corners. Of a fan that
     the scanner has cut off, what lies in its WINDOW. With a SECOND picture, those of both."""
@@ -322,9 +329,8 @@ def area_pixels(corners: Corners | None, shape: tuple[int, int]) -> np.ndarray:
         (left, top), (right, bottom) = (corners[name] for name in WINDOW)
         window = area_pixels(rectangle_corners(left, top, right, bottom), shape)
         return window & area_pixels(without_window(corners), shape)
-    xs, ys = zip(*(corners[name] for name in CORNERS))
-    upright = 0.1 * abs(ys[0] - ys[2])
-    if abs(xs[0] - xs[2]) < upright and abs(xs[1] - xs[3]) < upright:
+    if is_upright(corners):
+        xs, ys = zip(*(corners[name] for name in CORNERS))
         left, right, top, bottom = (round(v) for v in (min(xs), max(xs), min(ys), max(ys)))
         keep = np.zeros(shape, bool)
         # max: a negative end would count from the other side of the array

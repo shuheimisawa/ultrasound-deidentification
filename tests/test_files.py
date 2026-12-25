@@ -8,6 +8,7 @@ import platform
 import struct
 import subprocess
 import sys
+import time
 import tracemalloc
 import zlib
 from concurrent.futures import ThreadPoolExecutor
@@ -34,6 +35,7 @@ from pydicom.uid import (
 
 import synthetic
 from synthetic import write_dicom
+from ultrasound_deidentification import decoder
 from ultrasound_deidentification._slicer.dicom_header import KEEP_SCANNER
 from ultrasound_deidentification.config import usable_cores, usable_memory
 from ultrasound_deidentification.deidentify import load_files
@@ -42,10 +44,14 @@ from ultrasound_deidentification.files import (
     DataError,
     Pixels,
     as_shown,
+    content_type,
+    file_stem,
+    file_type,
     preview,
     read_dicom,
     read_pixels,
 )
+from ultrasound_deidentification.originals import kind_of
 from ultrasound_deidentification.tables import whole_or_nothing
 
 
@@ -329,6 +335,34 @@ def test_a_picture_that_ends_gdcm_does_not_end_this_program(tmp_path, monkeypatc
     assert len(commands) == 3 and "Doe" not in str(commands)  # other people can see the commands that run
 
 
+def _stand_in(monkeypatch, code: str) -> None:
+    """Another program in the place of the one that opens pictures with GDCM."""
+    start = subprocess.Popen
+    monkeypatch.setattr(subprocess, "Popen", lambda words, **options: start([sys.executable, "-c", code], **options))
+
+
+def test_a_picture_on_which_gdcm_never_comes_back_is_given_up(monkeypatch, tmp_path):
+    monkeypatch.setattr(decoder, "PATIENCE", 1)
+    monkeypatch.setattr(decoder, "TICK", 0.1)
+    path = _compress(_scan(tmp_path / "scan.dcm", synthetic.gallbladder().frames), "JPEGLSLossless")
+    _stand_in(monkeypatch, "import time; time.sleep(20)")
+    began = time.monotonic()
+    with pytest.raises(DataError, match="could not be decoded"):
+        read_dicom(path)
+    assert time.monotonic() - began < 15
+
+
+def test_only_the_time_without_a_new_frame_counts(monkeypatch, tmp_path):
+    monkeypatch.setattr(decoder, "PATIENCE", 2)
+    monkeypatch.setattr(decoder, "TICK", 0.1)
+    frame = 'print(\'["|u1", [1, 2]]\\nab\', end="", flush=True)'
+    _stand_in(monkeypatch, f"import time\nfor _ in range(8): time.sleep(0.4); {frame}\nprint('end')")
+    frames = decoder.decoded_apart(tmp_path / "scan.dcm", 0, 8)
+    first = next(frames)
+    time.sleep(3)  # the program waits for nothing meanwhile
+    assert first.tolist() == [[97, 98]] and len(list(frames)) == 7
+
+
 @pytest.mark.parametrize(
     "changes",
     [
@@ -400,6 +434,72 @@ def _run_lengths(pixels: bytes) -> bytes:
     return b"".join(n.to_bytes(4, "little") for n in (1, 64, *[0] * 14)) + content
 
 
+def _palette_scan(path: Path, frames: np.ndarray, colours: np.ndarray, first: int = 0, segmented: bool = False) -> Path:
+    file = pydicom.dcmread(_scan(path, frames, PhotometricInterpretation="PALETTE COLOR"))
+    for name, table in zip(("Red", "Green", "Blue"), colours.T):
+        field = f"{name}PaletteColorLookupTableDescriptor"
+        file.add_new(tag_for_keyword(field), "US", [len(table), first, 16])
+        if segmented:  # one part, with every color in it
+            table = np.array([0, len(table), *table])
+        field = f"{'Segmented' * segmented}{name}PaletteColorLookupTableData"
+        setattr(file, field, table.astype("<u2").tobytes())
+    file.save_as(path)
+    return path
+
+
+@pytest.mark.parametrize("segmented", [False, True], ids=["table", "segments"])
+@pytest.mark.parametrize("first", [0, 3])
+@pytest.mark.parametrize("deep", [True, False], ids=["16 bits", "8 bits in 16"])
+def test_the_palette_and_not_the_picture_says_how_bright_its_colours_are(deep, first, segmented, tmp_path):
+    """A dark picture with a palette of 16 bits came out up to 256 times too bright."""
+    grey = np.arange(256)
+    colours = np.column_stack([grey, grey // 2, grey // 4])
+    stored = colours * 257 // 2 if deep else colours
+    expected = stored >> 8 if deep else stored
+    dark = np.full((2, 24, 32), 1 + first, np.uint8)
+    frames = dark.copy()
+    frames[1, 4:20, 4:20] = 200
+    path = _palette_scan(tmp_path / "scan.dcm", frames, stored, first, segmented)
+    opened = read_dicom(path, colour=True).frames
+    assert np.array_equal(opened, expected[frames.astype(int) - first])
+    for number in range(2):
+        assert np.array_equal(read_dicom(path, colour=True, only=number).frames[0], opened[number])
+    path = _palette_scan(tmp_path / "scan.dcm", dark, stored, first, segmented)
+    assert np.array_equal(read_dicom(path, colour=True).frames, expected[dark.astype(int) - first])
+
+
+@pytest.mark.parametrize("wrong", ["descriptor", "one number", "colours"])
+def test_a_damaged_palette_gives_the_usual_message(wrong, tmp_path):
+    grey = np.arange(256)
+    path = _palette_scan(tmp_path / "scan.dcm", np.full((1, 24, 32), 9, np.uint8), np.column_stack([grey] * 3))
+    file = pydicom.dcmread(path)
+    if wrong == "descriptor":
+        del file.RedPaletteColorLookupTableDescriptor
+    elif wrong == "one number":
+        file.RedPaletteColorLookupTableDescriptor = 256
+    else:
+        del file.GreenPaletteColorLookupTableData
+    file.save_as(path)
+    with pytest.raises(DataError, match="could not be"):
+        read_dicom(path)
+
+
+@pytest.mark.parametrize("name", ["scan.ima", "1.2.840.113", "IM_0001", "1.2.840.a7"])
+def test_a_dicom_file_is_recognised_whatever_its_ending(name, tmp_path):
+    path = _scan(tmp_path / name)
+    assert kind_of(path) == "DICOM" and content_type(path) == ".dcm" and file_stem(path) == name
+    assert np.array_equal(preview(path), as_shown(read_pixels(path, colour=True))[1])
+
+
+def test_other_files_keep_their_kind(tmp_path):
+    for name, kind in (("notes.txt", ".txt"), ("notes", ""), ("a.123", ".123"), ("a.nii.gz", ".nii.gz"), ("a.B", ".b")):
+        (tmp_path / name).write_bytes(b"nothing")
+        assert content_type(tmp_path / name) == kind
+    for name in ("scan.png", "scan.nii.gz", "DICOMDIR"):  # a known ending counts, and a directory holds no picture
+        assert content_type(_scan(tmp_path / name)) == file_type(tmp_path / name)
+    assert content_type(tmp_path / "missing.ima") == ".ima"
+
+
 def test_a_run_length_picture_without_its_last_pixels(tmp_path):
     frames = np.zeros((3, 40, 60), np.uint8)
     frames[:, :30] = np.random.default_rng(0).integers(0, 255, (3, 30, 60))
@@ -449,6 +549,11 @@ def test_a_picture_is_as_bright_as_a_viewer_shows_it(dtype, factor, changes, bri
         ({}, 64),  # no Linux, or no limit
         ({"proc/self/cgroup": "0::/\n", "sys/fs/cgroup/cpu.max": "150000 100000\n"}, 1.5),  # inside a container
         ({"proc/self/cgroup": "0::/\n", "sys/fs/cgroup/cpu.max": "max 100000\n"}, 64),
+        (  # both versions at the same time
+            {"proc/self/cgroup": "0::/run\n1:name=systemd:/other\n", "sys/fs/cgroup/run/cpu.max": "150000 100000\n"},
+            1.5,
+        ),
+        ({"proc/self/cgroup": "1:cpu:/\n", "sys/fs/cgroup/cpu.max": "150000 100000\n"}, 64),
         (
             {  # a service of the system: the limit of the group above counts as well, and one level sets none
                 "proc/self/cgroup": "0::/user.slice/app.slice/run.scope\n",

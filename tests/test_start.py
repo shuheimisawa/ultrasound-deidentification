@@ -33,6 +33,18 @@ def test_the_check_needs_only_the_letters_of_every_terminal(raw_scans, tmp_path)
     assert done.returncode == 2 and done.stdout.isascii() and not done.stderr
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="only Linux tells a program whether its memory may be saved")
+def test_the_command_leaves_no_memory_behind_and_an_import_changes_nothing(tmp_path):
+    code = (
+        "import ctypes; from ultrasound_deidentification.__main__ import main; "
+        "may_be_saved = lambda: ctypes.CDLL(None).prctl(3, 0, 0, 0, 0); "
+        f"before = may_be_saved(); main(['check', {str(tmp_path)!r}]); print(before, may_be_saved())"
+    )
+    told = os.environ | {"PYTHONPATH": str(SOURCE)}
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=told, timeout=120)
+    assert done.stdout.split() == ["1", "0"]
+
+
 def test_help_needs_only_the_letters_of_every_terminal():
     for words in (["--help"], ["clean", "--help"], ["check", "--help"]):
         done = ultrasound_deidentification(*words, PYTHONIOENCODING="ascii")

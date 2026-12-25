@@ -18,7 +18,11 @@ number.
 Before a copy is written, the original is compared with the approved file; if it has changed, no copy is created.
 Afterwards, each copy is opened again. It is discarded if frames are missing or if any content remains outside the
 approved region. In a PNG file, this means a single pixel that is not 0. DICOM files and videos are stored as JPEG,
-which spreads the retained content over blocks of 16 pixels, so the check begins 16 pixels outside the region.
+which spreads the retained content within blocks. The check therefore has two limits: a gray level of 80 of 255 in every
+block of 8 x 8 pixels without retained content, and a gray level of 8 in blocks of 16 x 16 pixels (DICOM: 16 x 8)
+without retained content, except for the 3 pixels next to other blocks. The first limit also applies to the black area
+of a removed text inside the region if it is at least 15 pixels high and wide. Not verified are smaller black areas and
+the up to 7 pixels next to retained content, where bright content cannot be distinguished from the effect of JPEG.
 
 All omissions are reported. Files that cannot be read are listed with the reason, as are folders without read
 permission, broken links, and videos that could be read only in part. Hidden scans and linked folders are counted. 3D
@@ -98,8 +102,9 @@ The folder `PRIVATE_do_not_share` is located inside the folder with the original
 patients, and its key generates the new UIDs. Both are needed when files are added later. The folder also stores the
 decisions and the detected regions and text positions, which accelerates the next start. Anyone with access to this
 folder can re-identify every copy, as can anyone with access to the originals, by comparing the images. On Linux and
-macOS, only the user can open the folder, or the user's group if it can read all of the originals. On Windows, the
-folder has the permissions of the folder that contains it.
+macOS, only the user can open the folder, or the user's group if it can read all of the originals. The group receives
+access when all files are loaded; if the first session ends before that, the folder remains closed to the group, and
+its rights must be changed manually. On Windows, the folder has the permissions of the folder that contains it.
 
 The app runs only on the local computer. Its server listens on 127.0.0.1, responds only to requests with the random key
 in the address, and instructs the browser to store no copies and to load nothing from other sources. During
@@ -134,8 +139,8 @@ were taken for text. Text may be retained if it is essential to the image and co
   another text takes its place.
 - **An interrupted export leaves a folder behind.** If the computer is switched off while copies are written, a folder
   whose name begins with `.ultrasound_deidentification_unfinished` can remain in the output folder. Linux and macOS hide
-  it. Its last copies may not be verified yet. The next export to the same output folder deletes it; do not share that
-  folder before.
+  it. Its last copies may not be verified yet. An empty file with this beginning and the ending `.lock` can remain as
+  well. The next export to the same output folder deletes both; do not share that folder before.
 - **Small characters require a large display.** With six files on the screen, an incorrect border is recognizable, but
   not an identifier in small characters. In case of doubt, open the file alone. The overview of all files serves to find
   incorrect regions; nothing can be approved there.

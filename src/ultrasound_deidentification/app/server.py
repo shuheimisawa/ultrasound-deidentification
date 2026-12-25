@@ -16,6 +16,7 @@ import hmac
 import inspect
 import json
 import os
+import platform
 import re
 import secrets
 import socket
@@ -53,7 +54,7 @@ ELSEWHERE = (
 RULES = {
     "Content-Security-Policy": (
         "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; "
-        "connect-src 'self'; base-uri 'self'; form-action 'none'"
+        "connect-src 'self'; base-uri 'self'; form-action 'none'; frame-ancestors 'none'"
     ),
     "Cache-Control": "no-store",
     "Referrer-Policy": "no-referrer",
@@ -240,7 +241,8 @@ class Server:
             return False
         # Other users of this computer can see the address with which a program is started, so it works only once
         once = secrets.token_urlsafe(24)
-        self._once.add(once)
+        with self._changing:
+            self._once.add(once)
         return webbrowser.open(f"http://127.0.0.1:{self.port}/open/{once}")
 
     def use_up(self, once: str, port: int) -> bool:
@@ -248,11 +250,12 @@ class Server:
 
         Another user, who has read the key in the list of running programs, is turned away, and the key stays good.
         """
-        known = next((key for key in self._once if hmac.compare_digest(key.encode(), once.encode())), None)
-        if known is None or not _may_be_us(_user_at(port, self.port)):
-            return False
-        self._once.discard(known)
-        return True
+        with self._changing:  # of two who ask at the same moment, only one gets in
+            known = next((key for key in self._once if hmac.compare_digest(key.encode(), once.encode())), None)
+            if known is None or not _may_be_us(_user_at(port, self.port)):
+                return False
+            self._once.discard(known)
+            return True
 
     def wait(self) -> None:
         """Until `stop` is called somewhere else, or Ctrl+C is pressed."""
@@ -283,18 +286,29 @@ class _Http(ThreadingHTTPServer):
             super().handle_error(request, client_address)
 
 
+NOBODY = -1  # in place of the number of a user: the system lists all connections, and this one is not among them
+CONNECTED = "01"  # after a program has hung up, Linux gives its connection to user 0
+
+
 def _user_at(port: int, ours: int) -> int | None:
-    """The number of the user whose program is connected from `port` to `ours`. None if the system does not tell."""
+    """The number of the user whose program is connected from `port` to `ours`, or NOBODY. None if the system does not
+    tell."""
     here = f"{int.from_bytes(socket.inet_aton('127.0.0.1'), sys.byteorder):08X}"
-    for table in ("/proc/net/tcp", "/proc/net/tcp6"):  # Linux; elsewhere, others do not see the address
+    found = None
+    # Linux. Elsewhere, others do not see the address: Windows shows it to nobody else, and on macOS, Python hands it to
+    # osascript through a pipe
+    for table in ("/proc/net/tcp", "/proc/net/tcp6"):
         try:
             lines = Path(table).read_text(encoding="ascii").splitlines()[1:]
         except OSError:
             continue
-        for _, its_end, our_end, *more in map(str.split, lines):
-            if its_end.endswith(f":{port:04X}") and our_end.endswith(f"{here}:{ours:04X}"):
-                return int(more[4])
-    return None
+        found = NOBODY
+        for _, its_end, our_end, state, *more in map(str.split, lines):
+            ends = its_end.endswith(f"{here}:{port:04X}") and our_end.endswith(f"{here}:{ours:04X}")
+            if ends and state == CONNECTED:
+                return int(more[3])
+    # Under WSL, the browser of Windows can be connected without being listed here
+    return None if "microsoft" in platform.release().lower() else found
 
 
 def _may_be_us(user: int | None) -> bool:
@@ -324,6 +338,8 @@ def _handler(server: Server) -> type[BaseHTTPRequestHandler]:
                 first, _, rest = self.path.partition("?")[0].lstrip("/").partition("/")
                 if first == "open" and verb == "GET" and server.use_up(rest, self.client_address[1]):
                     return self._send(302, {}, {"Location": server.path})
+                if first == "open":
+                    return self._turn_away("This address works only once. Open the address shown in the terminal.")
                 if not hmac.compare_digest(first.encode(), server.key.encode()):
                     return self._turn_away("The address is incomplete. Restart the application to obtain a new one.")
                 sent = self._sent() if verb == "POST" else {}

@@ -14,7 +14,7 @@ from collections.abc import Collection, Iterable, Iterator
 from pathlib import Path
 from typing import IO
 
-from ultrasound_deidentification.files import IMAGE_TYPES, DataError
+from ultrasound_deidentification.files import IMAGE_TYPES, VIDEO_TYPES, DataError
 
 
 def read_text(path: Path) -> str:
@@ -91,12 +91,13 @@ def locked(path: Path, patience: float = 0) -> Iterator[bool]:
         with contextlib.suppress(OSError):  # anyone with access to the folder may use it, and it holds no data
             path.chmod(0o666)
         until = time.monotonic() + patience
-        while not (is_mine := _lock(file)) and time.monotonic() < until:
+        while not (is_mine := take_lock(file)) and time.monotonic() < until:
             time.sleep(0.01)
         yield is_mine
 
 
-def _lock(file: IO) -> bool:
+def take_lock(file: IO) -> bool:
+    """Lock an open file until it is closed. False if another program has it."""
     try:
         if os.name == "nt":
             import msvcrt
@@ -113,6 +114,9 @@ def _lock(file: IO) -> bool:
     return True
 
 
+ANY_KIND = "/*"  # after a name without an ending, in the table of patients. No file name ends like this
+
+
 def table_key(name: str) -> str:
     """File name or path as written in a table -> the form in which it is compared."""
     # NFC: macOS stores accents as separate characters, Excel does not
@@ -122,6 +126,15 @@ def table_key(name: str) -> str:
 
 
 def listed_as(table: Collection[str], path: Path) -> str:
-    """The key in a table that speaks of a file, or "". It may give the path inside the folder or only the file name."""
-    parts = table_key(path.as_posix()).split("/")
-    return next((key for i in range(len(parts)) if (key := "/".join(parts[i:])) in table), "")
+    """The key in a table that speaks of a file, or "". It may give the path inside the folder or only the file name.
+
+    The ending can be left out. `table_key` keeps that of a video, so that a table can tell scan.mp4 from scan.png. A
+    row for scan.png says nothing about scan.mp4, so only a name with ANY_KIND speaks of a video without its ending.
+    """
+    name = table_key(path.as_posix())
+    kind = next((kind for kind in VIDEO_TYPES if name.endswith(kind)), "")
+    parts = name.split("/")
+    keys = ("/".join(parts[i:]) for i in range(len(parts)))
+    return next(
+        (key for full in keys for key in (full, *[full.removesuffix(kind) + ANY_KIND] * bool(kind)) if key in table), ""
+    )

@@ -6,7 +6,6 @@ import contextlib
 import ctypes
 import io
 import math
-import re
 from collections.abc import Generator, Iterable, Iterator, MutableSequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -91,10 +90,10 @@ def file_type(path: Path) -> str:
 
 
 def content_type(path: Path) -> str:
-    """Like `file_type`, but .dcm for DICOM files without an ending, as scanners often write them."""
+    """Like `file_type`, but .dcm for DICOM files with an unknown ending or none, as scanners often write them."""
     kind = file_type(path)
-    # .123 is no ending either: many DICOM files are named by a number such as 1.2.840.123
-    if re.fullmatch(r"(\.\d*)?", kind) and path.name.upper() != "DICOMDIR" and path.is_file():
+    # Such as scan.ima, or 1.2.840.123. `originals.kind_of` goes by the same rule
+    if kind not in (*IMAGE_TYPES, *VIDEO_TYPES) and path.name.upper() != "DICOMDIR" and path.is_file():
         with path.open("rb") as file:
             return ".dcm" if file.read(132)[128:] == b"DICM" else kind
     return kind
@@ -315,14 +314,15 @@ def read_dicom(path: Path, colour: bool = False, only: int | None = None) -> Pix
         array = _gather(frames, 1 if only is not None else int(file.get("NumberOfFrames") or 1))
         if not len(array):
             raise ValueError("no frames")
+        if shown_as == "PALETTE COLOR":
+            is_deep = _has_deep_palette(file)
+            array, is_colour = apply_color_lut(array, file)[..., :3], True
+            array = (array >> 8 if is_deep or array.max() > 255 else array).astype(np.uint8)
     except UnreadableDicom:
         raise
     except Exception as error:
         raise UnreadableDicom(path, _why_unreadable(path, error)) from error
-    if shown_as == "PALETTE COLOR":
-        array, is_colour = apply_color_lut(array, file)[..., :3], True
-        array = (array >> 8 if array.max() > 255 else array).astype(np.uint8)
-    elif not (is_colour and array.dtype == np.uint8):
+    if shown_as != "PALETTE COLOR" and not (is_colour and array.dtype == np.uint8):
         black, white = _shown_range(file, float(array.min()), float(array.max()))
         if array.dtype != np.uint8 or (black, white) != (0, 255):
             array = _scaled(array, black, white)
@@ -333,6 +333,18 @@ def read_dicom(path: Path, colour: bool = False, only: int | None = None) -> Pix
     rate = _dicom_rate(file)
     warning = _wrong_number(path, file, len(array)) if only is None else ""
     return Pixels(array, rate or DEFAULT_FPS, rate > 0, finished=True, warning=warning)
+
+
+def _has_deep_palette(file: Dataset) -> bool:
+    """Whether the colors of a palette have 16 bits. The header can say 16 for colors of 8 bits, and a dark picture may
+    use only the lowest ones of 16 bits. So this goes by the brightest color of the whole palette."""
+    from pydicom.pixels import apply_color_lut
+
+    n_colours, first = file.RedPaletteColorLookupTableDescriptor[:2]
+    try:
+        return bool(apply_color_lut(np.arange(first, first + (n_colours or 1 << 16)), file)[..., :3].max() > 255)
+    except IndexError:  # fewer colors than the header says. The picture may do without the missing ones
+        return False
 
 
 def _scaled(array: np.ndarray, black: float, white: float) -> np.ndarray:

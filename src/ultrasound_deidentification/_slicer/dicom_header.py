@@ -297,9 +297,12 @@ def _describe_patient(ds: Dataset, source: Dataset, copy: Copy) -> list[str]:
 
 
 def _describe_exam(ds: Dataset, source: Dataset, copy: Copy) -> None:
-    for keyword in ("StudyInstanceUID", "SeriesInstanceUID"):
-        old = str(source.get(keyword) or "") or copy.original  # without one, a study of its own
-        setattr(ds, keyword, new_uid(f"{keyword} {copy.patient} {old}", copy.secret))
+    study, series = (str(source.get(keyword) or "") for keyword in ("StudyInstanceUID", "SeriesInstanceUID"))
+    if series and not study:  # the series is a study of its own, also if other files name a study for it
+        study = series = f"{series} without a study"
+    for keyword, old in (("StudyInstanceUID", study), ("SeriesInstanceUID", series)):
+        # Without any, the file is a study or a series of its own
+        setattr(ds, keyword, new_uid(f"{keyword} {copy.patient} {old or copy.original}", copy.secret))
     ds.Modality = "US"
     ds.ImageType = ["DERIVED", "PRIMARY", *kind_of_picture(source)]
     for keyword, number in zip(PLACE_IN_THE_EXAM, copy.numbers):
@@ -331,8 +334,9 @@ def _describe_scale(ds: Dataset, source: Dataset, keep: np.ndarray) -> bool:
         ds.PixelSpacing = [f"{mm:.4g}" for mm in spacing]  # the only place where some programs look, such as SimpleITK
     else:
         sides = header_numbers(source, "PixelAspectRatio")
-        if len(sides) == 2 and min(sides) > 0 and 0.1 <= sides[0] / sides[1] <= 10 and sides[0] != sides[1]:
-            ds.PixelAspectRatio = [round(1000 * sides[0] / sides[1]), 1000]
+        if len(sides) == 2 and min(sides) > 0 and 0.1 <= sides[0] / sides[1] <= 10:
+            if (height := round(1000 * sides[0] / sides[1])) != 1000:  # the standard forbids the field for 1:1
+                ds.PixelAspectRatio = [height, 1000]
     return is_clear
 
 
@@ -377,8 +381,12 @@ def scanner_names(source: Dataset) -> tuple[dict[str, str], list[str]]:
         value = source.get(keyword)
         if value and (known is None or not isinstance(value, str) or may_name_someone(value, known)):
             refused.append(keyword)
-        elif value and value.strip():
-            kept[keyword] = " ".join(value.split())
+        elif value and (text := " ".join(value.split())):
+            # What the standard does not allow in such a field (PS3.5, 6.2) is no name of a scanner
+            if len(text) > 64 or "\\" in text or not text.isprintable():
+                refused.append(keyword)
+            else:
+                kept[keyword] = text
     return kept, refused
 
 
@@ -408,15 +416,15 @@ def count_anew(places: dict[Hashable, tuple[str, Place]]) -> dict[Hashable, tupl
         of_pictures[patient, place.study, place.series].add(place.number)
     # One number for a series: some scanners give its pictures several, or leave it out in some
     lowest = {series: min(numbers - {None}, default=None) for series, numbers in of_series.items()}
-    for (patient, study, _), number in lowest.items():
-        of_exams[patient, study].add(number)
+    for (patient, study, series), number in lowest.items():
+        of_exams[patient, study or series].add(number)  # without a study, the series is one of its own
     ranks = {
         group: {None: None} | {old: new for new, old in enumerate(sorted(numbers - {None}), 1)}
         for group, numbers in (of_exams | of_pictures).items()
     }
     return {
         file: (
-            ranks[patient, place.study][lowest[patient, place.study, place.series]],
+            ranks[patient, place.study or place.series][lowest[patient, place.study, place.series]],
             ranks[patient, place.study, place.series][place.number],
         )
         for file, (patient, place) in places.items()
@@ -507,4 +515,6 @@ def _jpeg(frame: np.ndarray) -> bytes:
     content = content.getvalue()
     # Without the JFIF part, which Pillow puts after the first two bytes. The header says already what the colours are,
     # and the standard advises against a second statement (PS3.5, 8.2.1).
+    if content[2:4] != b"\xff\xe0":
+        return content
     return content[:2] + content[4 + int.from_bytes(content[4:6], "big") :]

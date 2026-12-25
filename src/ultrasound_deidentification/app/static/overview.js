@@ -44,7 +44,7 @@ export class Overview {
       const before = this.tiles[n],
         tile = (this.tiles[n] = this.tile(n));
       if (before) before.replaceWith(tile);
-      else this.tiles[0].parentNode.append(tile);
+      else document.querySelector("#images-there .images").append(tile);
     }
     document.getElementById("grid-count").textContent = this.inWords(toCome);
   }

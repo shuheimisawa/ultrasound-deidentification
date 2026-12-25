@@ -79,30 +79,40 @@ class _Networks:
     """
 
     def __init__(self):
-        self._users, self._threads, self._lock = 0, None, threading.Lock()
-        self._waiting, self._ticket = [], count()  # pictures, in the order in which they came
+        # Two locks: whoever closes the threads waits for them, and they need the second one to finish. A new user waits
+        # until the old threads are gone, so that their networks are never in memory together
+        self._users, self._threads, self._door = 0, None, threading.Lock()
+        self._waiting, self._ticket, self._lock = [], count(), threading.Lock()  # pictures, in the order they came
 
     def __enter__(self) -> None:
-        with self._lock:
+        with self._door:
             if not self._users:
                 self._threads = ThreadPoolExecutor(NETWORKS, "text")
             self._users += 1
 
     def __exit__(self, *_: object) -> None:
-        with self._lock:
+        with self._door:
             self._users -= 1
             if not self._users:
                 self._threads.shutdown()
 
     def map(self, due: Due, function: Callable, parts: list) -> list:
-        """The results of `function` for all parts. The part with the lowest `due()` goes first."""
+        """The results of `function` for all parts. The part with the lowest `due()` goes first.
+
+        If one of them fails, nobody needs the others: those that still wait are dropped.
+        """
         results = [Future() for _ in parts]
         with self._lock:
             for part, result in zip(parts, results):
                 self._waiting.append((due, next(self._ticket), function, part, result))
-        for _ in parts:
-            self._threads.submit(self._do_the_most_urgent)
-        return [result.result() for result in results]
+        try:
+            for _ in parts:
+                self._threads.submit(self._do_the_most_urgent)
+            return [result.result() for result in results]
+        except BaseException:
+            with self._lock:
+                self._waiting = [each for each in self._waiting if each[-1] not in results]
+            raise
 
     def do(self, due: Due, function: Callable):
         """The result of `function()`, which waits for its turn in the same way."""
@@ -110,6 +120,8 @@ class _Networks:
 
     def _do_the_most_urgent(self) -> None:
         with self._lock:
+            if not self._waiting:  # the part that this turn was for has been dropped
+                return
             # Asked anew each time, because the person has gone on
             first = min(self._waiting, key=lambda each: (each[0](), each[1]))
             self._waiting.remove(first)

@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import os
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 from ultrasound_deidentification.app import folder_window
@@ -12,6 +13,7 @@ from ultrasound_deidentification.app.server import File, Page, changes, reads
 from ultrasound_deidentification.files import DataError
 from ultrasound_deidentification.names import is_outline
 from ultrasound_deidentification.originals import is_hidden, kind_of, no_folder
+from ultrasound_deidentification.who_is_who import PRIVATE_FOLDER
 
 ENOUGH = 10_000  # files that are counted before the page says "more than"
 MANY = 500  # folders shown at once
@@ -144,14 +146,19 @@ def look_into(folder: str | Path, content: Callable[[Path], str]) -> dict:
     }
 
 
+def _files(folder: Path) -> Iterator[Path]:
+    """The files that the de-identification would open, one by one, because a folder can hold very many."""
+    for place, inside, names in os.walk(folder):
+        inside[:] = [name for name in inside if name != PRIVATE_FOLDER and not is_hidden(Path(name))]
+        yield from (path for name in names if not is_hidden(Path(name)) and (path := Path(place, name)).is_file())
+
+
 def scans_in_words(folder: Path) -> str:
     """12 DICOM files and 3 videos: enough to see that it is the right folder."""
     kinds, seen = Counter(), 0
-    for path in folder.rglob("*"):
+    for path in _files(folder):
         if seen >= ENOUGH:
             break
-        if not path.is_file() or is_hidden(path.relative_to(folder)):
-            continue
         seen += 1
         try:
             kinds["mask" if is_outline(path.relative_to(folder)) else kind_of(path)] += 1

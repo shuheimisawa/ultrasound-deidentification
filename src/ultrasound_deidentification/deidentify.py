@@ -284,6 +284,9 @@ class _Opening:
     def _let_in(self, pool: ThreadPoolExecutor, coming: list[tuple[Future, threading.Event]]) -> None:
         # A thread of its own, because it waits for memory while `run` waits for files
         for (number, path), each in zip(self.numbered, coming):
+            if self.session.stopped:
+                each[0].set_result(None)  # `run` may be waiting for this one, and ends with it
+                return
             self.room.enter(size := _memory(path))
             pool.submit(self._open_one, number, path, size, *each)
 

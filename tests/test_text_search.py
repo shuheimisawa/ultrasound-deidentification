@@ -1,6 +1,8 @@
 """Names have to be found on the empty screen, over tissue and in videos, and plain tissue must not look like text."""
 
 import hashlib
+import subprocess
+import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -236,6 +238,35 @@ def test_what_is_due_first_goes_first(monkeypatch):
         for each in asked:
             each.result(60)
     assert done == ["5a", "3", "5b", "5c", "1a", "1b"]
+
+
+def test_a_failure_drops_what_still_waits_and_a_new_user_can_begin():
+    """The last user closed the threads while it held the lock that they need for their next part: the program hung."""
+    code = """
+import time
+from ultrasound_deidentification import text_search
+from ultrasound_deidentification.text_search import Stopped, networks
+
+text_search.NETWORKS = 1
+done = []
+
+def work(part):
+    done.append(part)
+    time.sleep(0.05)
+    raise Stopped
+
+for again in range(2):
+    try:
+        with networks:
+            networks.map(lambda: (), work, list(range(50)))
+    except Stopped:
+        pass
+    assert not networks._waiting and len(done) < 10
+with networks:
+    assert networks.map(lambda: (), str, [1, 2, 3]) == ["1", "2", "3"]
+"""
+    # In a program of its own, which can be ended if it hangs
+    subprocess.run([sys.executable, "-c", code], check=True, timeout=60)
 
 
 @pytest.mark.parametrize("size", [12, 32, 40])

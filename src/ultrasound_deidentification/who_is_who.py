@@ -3,15 +3,16 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import secrets
 from collections import Counter, defaultdict
 from collections.abc import Iterable
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
-from ultrasound_deidentification.files import DataError
+from ultrasound_deidentification.files import IMAGE_TYPES, VIDEO_TYPES, DataError, file_type
 from ultrasound_deidentification.names import NEW_PATIENT, patient_in_name, same_person
-from ultrasound_deidentification.tables import listed_as, read_rows, table_key, whole_or_nothing, write_table
+from ultrasound_deidentification.tables import ANY_KIND, listed_as, read_rows, table_key, whole_or_nothing, write_table
 
 PATIENTS_FILE = "patients.csv"
 REPORT_FILE = "fields_report.csv"
@@ -96,9 +97,59 @@ def delete_copies(rows: list[dict], out_dir: Path) -> None:
         row["state"] = REMOVED
 
 
-def copies_in(out_dir: Path, rows: list[dict]) -> list[dict]:
-    """The rows of the files that this tool wrote to a clean folder and that are still there."""
-    return [row for row in rows if row["clean_folder"] == out_dir.name and row["state"] == WRITTEN]
+def as_recorded(out_dir: Path, folder: Path) -> str:
+    """An output folder as the private table of the input `folder` names it: next to the input folder by its name alone,
+    so that both can be moved together, and anywhere else by its whole path."""
+    return written_path(Path(out_dir.name) if out_dir.parent == folder.parent else out_dir)
+
+
+def recorded_place(name: str, folder: Path) -> Path | None:
+    """Where the output folder is that the private table calls `name`. None if it is the path of another system."""
+    return None if _is_whole_path(name) and not Path(name).is_absolute() else folder.parent / name
+
+
+def _is_whole_path(name: str) -> bool:
+    # Of any system: a table on a network drive can be used by several
+    return PurePosixPath(name).is_absolute() or PureWindowsPath(name).is_absolute()
+
+
+def claim_copies(rows: list[dict], out_dir: Path, folder: Path) -> str:
+    """Find the rows of the copies in an output folder. Afterwards, all of them name it as `as_recorded` does, which is
+    returned.
+
+    A row can name another place: earlier versions wrote only the name of any folder, also of one far from the input
+    folder, and a folder can be moved. So a copy also belongs to a row if the folder has the same name, and the file has
+    the name and the content that the row tells. Otherwise nobody would delete it after its approval was withdrawn.
+    """
+    here = as_recorded(out_dir, folder)
+    names = {row["clean_folder"] for row in rows}
+    places = {name: recorded_place(name, folder) for name in names}
+    same = {name for name, place in places.items() if place and written_path(place) == written_path(out_dir)}
+    for row in rows:
+        if row["clean_folder"] in same:
+            row["clean_folder"] = here
+    known = {row["new_file"] for row in copies_in(here, rows)}
+    alike = re.compile(rf"(.*[/\\])?{re.escape(written_path(Path(out_dir.name)))}", re.DOTALL)
+    for row in rows[::-1]:  # the newest first
+        name, copy = row["clean_folder"], out_dir / row["new_file"]
+        if row["new_file"] in known or not alike.fullmatch(name) or not copy.is_file():
+            continue
+        if digest_of(copy) != row["clean_sha256"]:
+            continue
+        known.add(row["new_file"])
+        place = recorded_place(name, folder)
+        # Another copy may be there, or in a folder that is only away for now, as on a drive that is not connected: then
+        # that one keeps its row, and a later export still tells about it
+        if name != here and (not place or not os.path.isdir(place) or os.path.isfile(place / row["new_file"])):
+            rows.append(row := dict(row))
+        row["clean_folder"], row["state"] = here, WRITTEN
+    return here
+
+
+def copies_in(here: str, rows: list[dict]) -> list[dict]:
+    """The rows of the files that this tool wrote to a clean folder and that are still there. `here`: its name in the
+    private table."""
+    return [row for row in rows if row["clean_folder"] == here and row["state"] == WRITTEN]
 
 
 def new_patient(taken: set[str], known: bool = True) -> str:
@@ -219,7 +270,9 @@ def as_compared(patient: str) -> str:
 
 
 def patient_table(root: Path) -> dict[str, str]:
-    """The table patients.csv of the originals: file as `table_key` gives it -> patient, spelled as in the first row."""
+    """The table patients.csv of the originals: file as `table_key` gives it -> patient, spelled as in the first row.
+
+    A name without an ending stands there a second time with ANY_KIND, because it also speaks of a video."""
     path = next((path for path in root.iterdir() if path.name.lower() == PATIENTS_FILE), None)
     if path is None:
         return {}
@@ -232,11 +285,16 @@ def patient_table(root: Path) -> dict[str, str]:
     table, spelling = {}, {}
     for row in rows:
         patient = f"listed {spelling.setdefault(same_person(row['patient']), row['patient'])}"
-        if row["file"] and row["patient"] and table.setdefault(table_key(row["file"]), patient) != patient:
-            raise DataError(
-                "patients.csv assigns one file to several patients. If different folders contain the same file name, "
-                "include the folder: healthy/scan_01.png."
-            )
+        if not row["file"] or not row["patient"]:
+            continue
+        key = table_key(row["file"])
+        has_ending = file_type(Path(row["file"])) in (*IMAGE_TYPES, *VIDEO_TYPES)
+        for each in (key,) if has_ending else (key, key + ANY_KIND):
+            if table.setdefault(each, patient) != patient:
+                raise DataError(
+                    "patients.csv assigns one file to several patients. If different folders contain the same file "
+                    "name, include the folder: healthy/scan_01.png."
+                )
     return table
 
 
@@ -246,7 +304,7 @@ def table_notes(table: dict[str, str], paths: Iterable[Path]) -> list[str]:
     for path in paths:
         found[listed_as(table, path)].add(path.parent)
     notes = []
-    if unused := len(table.keys() - found.keys()):
+    if unused := len({key.removesuffix(ANY_KIND) for key in table} - {key.removesuffix(ANY_KIND) for key in found}):
         notes.append(
             f"{counted(unused, 'row')} of patients.csv {'matches' if unused == 1 else 'match'} no file in this "
             "folder. Check the spelling of the file names in the table."
@@ -268,7 +326,7 @@ def read_keys(path: Path) -> list[dict]:
     # Tables of earlier versions lack the last two columns
     if not set(KEY_COLUMNS[:-2]) <= set(header) or not all(
         NEW_PATIENT.fullmatch(row["patient"])
-        and Path(row["clean_folder"]).name == row["clean_folder"] != ""
+        and (_is_whole_path(name := row["clean_folder"]) or Path(name).name == name != "")
         and _is_shift(row.get("date_shift_days", ""))
         for row in rows
     ):
@@ -279,9 +337,10 @@ def read_keys(path: Path) -> list[dict]:
     return rows
 
 
-def write_patients(out_dir: Path, rows: list[dict], others: dict[str, str]) -> None:
-    """Write patients.csv for the clean folder. `others`: files that the private table does not know."""
-    patient_of = others | {row["new_file"]: row["patient"] for row in copies_in(out_dir, rows)}
+def write_patients(out_dir: Path, copies: list[dict], others: dict[str, str]) -> None:
+    """Write patients.csv for the clean folder. `copies`: see `copies_in`. `others`: files that the private table does
+    not know."""
+    patient_of = others | {row["new_file"]: row["patient"] for row in copies}
     # Sorted by the new name: the order of the originals would say more than it should
     write_table(
         out_dir / PATIENTS_FILE,

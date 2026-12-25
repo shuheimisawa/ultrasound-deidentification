@@ -98,7 +98,7 @@ def test_a_video_can_be_played(raw_scans):
 
 
 def test_a_damaged_file_does_not_hide_the_others(tmp_path):
-    image(tmp_path / "a.png")
+    image(tmp_path / "b.png")
     (tmp_path / "Anna_Testcase.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"nothing" * 9)
     gallery = Gallery(tmp_path)
     assert gallery.in_words()["total"] == 2

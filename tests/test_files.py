@@ -356,7 +356,8 @@ def test_only_the_time_without_a_new_frame_counts(monkeypatch, tmp_path):
     monkeypatch.setattr(decoder, "PATIENCE", 2)
     monkeypatch.setattr(decoder, "TICK", 0.1)
     frame = 'print(\'["|u1", [1, 2]]\\nab\', end="", flush=True)'
-    _stand_in(monkeypatch, f"import time\nfor _ in range(8): time.sleep(0.4); {frame}\nprint('end')")
+    as_sent = "import sys, time\nsys.stdout.reconfigure(newline='\\n')"  # Windows would end the lines in another way
+    _stand_in(monkeypatch, f"{as_sent}\nfor _ in range(8): time.sleep(0.4); {frame}\nprint('end')")
     frames = decoder.decoded_apart(tmp_path / "scan.dcm", 0, 8)
     first = next(frames)
     time.sleep(3)  # the program waits for nothing meanwhile

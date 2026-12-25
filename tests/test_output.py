@@ -56,7 +56,7 @@ def pictures(folder: Path) -> list[Path]:
 
 def test_folders_stay_inside_folders_and_get_new_names(scans):
     done = approved(scans).export()
-    folders = sorted(str(path.parent) for path in pictures(done.out_dir))
+    folders = sorted(path.parent.as_posix() for path in pictures(done.out_dir))
     assert folders == [f"folder_0{k}/folder_0{k}_0{n}" for k in (1, 2) for n in (1, 2)]
     said = f"{files_in(done.out_dir)} {(done.out_dir / 'patients.csv').read_text()} {done}"
     assert not any(word in said for word in (*NAMES, "disease", "healthy"))
@@ -65,7 +65,7 @@ def test_folders_stay_inside_folders_and_get_new_names(scans):
     _, rows = read_rows(scans / PRIVATE_FOLDER / FOLDERS_FILE)
     assert [row["new_folder"] for row in rows] == sorted(row["new_folder"] for row in rows) and len(rows) == 6
     new = {row["original_folder"]: row["new_folder"] for row in rows}
-    assert {str(Path(folder).parent) for folder in folders} == {new["disease"], new["healthy"]}
+    assert {Path(folder).parent.as_posix() for folder in folders} == {new["disease"], new["healthy"]}
     assert new["disease/Smith_John"].startswith(new["disease"] + "/")
 
 
@@ -80,7 +80,7 @@ def test_folders_keep_their_new_names_when_others_come(scans):
 
 def test_a_harmless_name_can_stay(scans):
     done = approved(scans, keep_folders=["healthy"]).export()
-    folders = {str(path.parent) for path in pictures(done.out_dir)}
+    folders = {path.parent.as_posix() for path in pictures(done.out_dir)}
     assert {"healthy/healthy_01", "healthy/healthy_02"} < folders and len(folders) == 4
     assert not find_patient_details(done.out_dir)
 

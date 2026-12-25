@@ -83,7 +83,11 @@ function showFields() {
   get("fates").replaceChildren(
     ...["removed", "replaced", "kept"].flatMap(what => [
       make("h3", {}, `${LISTS[what]} (${n[what]})`),
-      make("ul", {}, ...lists[what].map(({ label, count }) => make("li", {}, count > 1 ? `${label} (${count})` : label))),
+      make(
+        "ul",
+        {},
+        ...lists[what].map(({ label, count }) => make("li", {}, count > 1 ? `${label} (${count})` : label)),
+      ),
     ]),
   );
 }

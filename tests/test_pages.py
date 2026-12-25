@@ -109,9 +109,8 @@ def test_git_leaves_out_private_files_and_nothing_of_the_program(tmp_path):
     subprocess.run(["git", "init", "-q", tmp_path], check=True)
     found = subprocess.run(
         ["git", "-C", tmp_path, "check-ignore", "--stdin"],
-        input="\n".join([*ours, *private]),
+        input="\n".join([*ours, *private]).encode(),  # as text, Windows would end the lines in another way
         capture_output=True,
-        text=True,
     )
-    assert found.stdout.split("\n")[:-1] == private
+    assert found.stdout.decode().split("\n")[:-1] == private
     assert "src/ultrasound_deidentification/_models/ultrasound_area.onnx" in ours

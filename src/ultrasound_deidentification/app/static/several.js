@@ -271,10 +271,7 @@ export class Several {
         .map(n => [n, this.tiles.get(n)])
         .filter(
           ([, { file, since }]) =>
-            file &&
-            file.status === "to review" &&
-            isReady(file) &&
-            performance.now() - since >= after,
+            file && file.status === "to review" && isReady(file) && performance.now() - since >= after,
         )
         .map(([n, { file }]) => [n, asShown(file)]),
     );

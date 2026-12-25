@@ -16,6 +16,9 @@ from typing import IO
 
 from ultrasound_deidentification.files import IMAGE_TYPES, VIDEO_TYPES, DataError
 
+IS_WINDOWS = os.name == "nt"
+PATIENCE = 2  # seconds in which another program should be done with a file
+
 
 def read_text(path: Path) -> str:
     """A text file in any of the encodings that Excel and text editors write."""
@@ -64,9 +67,21 @@ def whole_or_nothing(path: Path, encoding: str = "utf-8") -> Iterator[IO[str]]:
             yield file
             file.flush()
             os.fsync(file.fileno())
-        os.replace(partial, path)
+        _put_in_place(partial, path)
     finally:
         partial.unlink(missing_ok=True)
+
+
+def _put_in_place(partial: Path, path: Path) -> None:
+    # Windows refuses while another program replaces or reads the same file, which is over in a moment
+    until = time.monotonic() + PATIENCE
+    while True:
+        try:
+            return os.replace(partial, path)
+        except PermissionError:
+            if not IS_WINDOWS or time.monotonic() > until:  # Excel has it open, or nobody may write here
+                raise
+            time.sleep(0.01)
 
 
 def write_table(path: Path, columns: tuple[str, ...], rows: Iterable[dict]) -> None:

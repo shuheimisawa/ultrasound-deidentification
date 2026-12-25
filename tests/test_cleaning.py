@@ -655,7 +655,7 @@ def test_a_damaged_corner_is_no_decision(corner, tmp_path):
 def test_every_change_is_saved_and_only_the_changes_of_others_are_read(tmp_path, monkeypatch):
     """With 10,000 files, every approval took half a second, because all decisions were read and written anew."""
     folder = tmp_path / "scans"
-    for k, name in enumerate(("a", 'b "2"', "c")):
+    for k, name in enumerate(("a", "b '2'" if os.name == "nt" else 'b "2"', "c")):
         dicom(folder / f"{name}.dcm", k, number=str(k))
     screen = cv2.putText(picture(), "DOE JANE", (4, 236), cv2.FONT_HERSHEY_SIMPLEX, 0.6, 200, 1, cv2.LINE_AA)
     write_dicom(folder / "a.dcm", screen[None], "Doe^Jane", "77123", "19700102", "F")

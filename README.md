@@ -76,7 +76,7 @@ print(summary, summary.fields)
 | New DICOM header | A synthetic identifier in each of about 3,700 attributes, in sequences, and in private attributes | none was transferred |
 | Text detection | Synthetic identifiers on the tissue, imitated layouts of 35 scanners: 1,700 typical ones; 1,549 difficult ones, such as faint or slanted text | **none missed; 0.6% missed** |
 | Public benchmark | Ultrasound files of [MIDI-B](https://doi.org/10.7937/cf2p-aw56), 4,537 header fields with synthetic identifiers | none was retained |
-| Scan region | 151 images from 16 sources that were used for neither training nor development; border at any point more than 2% of the image width off | **outline incorrect in 16%, or 7% without those that only omit black background**; Dice 0.98 |
+| Scan region | One DICOM file from each of 1,980 patients, none used for training; 1,902 with a single ultrasound image were scored | **outline within 2% of the image width at every point in 89%, within 4% in 96%**; Dice 0.99. An earlier version was tested on the same files and then improved, so this is not an independent test. On 151 images from 16 other sources, tested once: within 2% in 84%. Reference outlines were marked by AI, not by clinicians |
 | Speed | Cine loop of 1024 × 768 pixels, on the CPU | 13 ms per frame to read and detect, 7 ms to write and check |
 
 [Measurements](docs/measurements.md) describes the methods and how to repeat them.

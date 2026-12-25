@@ -439,7 +439,7 @@ def _item(
             " ".join(str(header.get(keyword) or "").split()).strip("^ ")
             for keyword in ("PatientName", "PatientBirthDate", "PatientID", "IssuerOfPatientID")
         )
-        item.scanner = " ".join(scanner_names(header)[0].values())
+        item.scanner = scanner_names(header)[0]
         item._person = " ".join(re.findall(r"\w+", f"{name} {born}".casefold()))
         if number:
             item._patient = f"DICOM patient ID {number}"

@@ -70,7 +70,7 @@ class Item:
     undecided: bool = False  # nothing was recognised, so a person has to choose the area
     folder: str = ""  # kept class folder, e.g. "healthy"
     kept_name: str = field(default="", repr=False)  # original file name without extension, if it is to stay
-    scanner: str = field(default="", repr=False)  # maker and model, as far as they look like nothing else
+    scanner: dict[str, str] = field(default_factory=dict, repr=False)  # maker and model, if they look like it
     _place: Place | None = field(default=None, repr=False)  # of a DICOM picture in its exam
     _patient: str = field(default="", repr=False)  # what identifies the patient in the source
     _person: str = field(default="", repr=False)  # name and birth date

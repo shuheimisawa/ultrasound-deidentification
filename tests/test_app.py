@@ -14,6 +14,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -24,6 +25,7 @@ import synthetic
 from test_trouble import needs_rights
 from ultrasound_deidentification import __main__ as command
 from ultrasound_deidentification import privacy_check
+from ultrasound_deidentification._slicer.dicom_header import OPTIONS, STANDARD
 from ultrasound_deidentification.app import run, server, start
 from ultrasound_deidentification.app.clean import CleanPage
 from ultrasound_deidentification.app.last_search import LastSearch
@@ -491,6 +493,7 @@ def test_no_warning_of_a_library_quotes_a_header(tmp_path, recwarn, caplog):
 
 def test_saving(cleaning):
     page, session = cleaning
+    page.server.page.options = frozenset(OPTIONS)  # as chosen on the front page
     assert "error" in page.send("save")
     for i in range(len(session.items)):
         file = page.get(f"open/{i}")
@@ -498,7 +501,8 @@ def test_saving(cleaning):
     before = page.get("before_saving")
     assert before["scanners"] == ["Made-up Scanners Model 7"]
     assert (before["approved"], before["waiting"], before["problems"], before["dicom"]) == (4, 0, 1, True)
-    saved = page.send("save", keep_scanner=True)
+    assert before["preset"] == "Research" and "Sex" in before["fields"]
+    saved = page.send("save")
     assert saved["written"] == 4 and "KEEP PRIVATE" in saved["summary"]
     found = follow_the_last_search(page)
     assert not any(word in json.dumps([saved["summary"], found]) for word in ("Anna", "Testcase", "4711-0815"))
@@ -508,6 +512,57 @@ def test_saving(cleaning):
     before = page.get("before_saving")
     assert (before["approved"], before["withdrawn"]) == (0, 4)
     assert page.send("save")["written"] == 0 and page.get("before_saving")["withdrawn"] == 0
+
+
+def test_the_front_page_counts_the_fields_of_a_folder_and_shows_no_value(raw_scans, tmp_path):
+    scans = shutil.copytree(raw_scans, tmp_path / "scans")
+    path = next(path for path in scans.rglob("*") if path.is_file() and path.suffix == "")
+    file = pydicom.dcmread(path)
+    for number in (1, 2):  # beside the one that is there already
+        file.private_block(0x0011, "ACME", create=number == 1).add_new(number, "LO", "Testcase")
+    file.save_as(path)
+    (scans / "damaged.dcm").write_bytes(b"Testcase")
+    with Server(StartPage(tmp_path)) as here:
+        page = Browser(here)
+        assert page.raw("GET", page.path + "fields")[0] == 404
+        page.send("read_fields", folder=str(scans))
+        when(lambda: page.get("fields")["over"])
+        found = page.get("fields")
+        assert (found["done"], found["dicom"], found["unread"]) == (5, 2, 1)
+        fields = {field["label"]: field for field in found["fields"]}
+        assert fields["Private fields"]["count"] == 3 and fields["Private fields"]["what"] == "removed"
+        assert fields["Patient's Name"]["what"] == "replaced" and fields["Patient's Birth Date"]["what"] == "removed"
+        assert fields["Patient's Sex"]["option"] == "sex"
+        said = json.dumps(found)
+        assert not any(word in said for word in ("Testcase", "Anna", "4711", "Made-up"))
+        assert "error" in page.send("read_fields", folder=str(tmp_path / "nowhere"))
+
+
+def test_the_fields_chosen_on_the_front_page_are_what_is_written(raw_scans, tmp_path):
+    scans = shutil.copytree(raw_scans, tmp_path / "scans")
+    with Server(StartPage(tmp_path)) as here:
+        page = Browser(here)
+        assert (
+            page.raw("POST", page.path + "clean", json.dumps({"folder": str(scans), "keep": ["name"]}).encode())[0]
+            >= 400
+        )
+        page.send("clean", folder=str(scans), keep=["sex", "model"])
+        page.load()
+        when(lambda: page.get("state")["complete"])
+        session = here.page.session
+        when(lambda: not any(item.search == "searching" for item in session.items))
+        for i in range(len(session.items)):
+            session.approve(i)
+        assert page.get("before_saving")["preset"] == "Custom"
+        folder = page.send("save")["folder"]
+        copies = [pydicom.dcmread(path) for path in Path(folder).glob("*.dcm")]
+        assert len(copies) == 2
+        for copy in copies:
+            assert copy.PatientSex and copy.ManufacturerModelName == "Model 7" and not copy.Manufacturer
+            assert "PatientAge" not in copy and "SequenceOfUltrasoundRegions" not in copy and not copy.StudyDate
+        page.send("leave")
+        page.load()
+        assert page.get("state")["keep"] == ["sex", "model"]  # as it was left
 
 
 def follow_the_last_search(page: Browser) -> str:
@@ -562,7 +617,9 @@ def test_a_last_search_that_fails_says_so(clean_scans, monkeypatch):
 def test_the_front_page_leads_to_the_files(raw_scans, tmp_path):
     with Server(StartPage(raw_scans)) as server:
         page = Browser(server)
-        assert page.get("state") == {"begin": False, "folders": [], "folder": str(raw_scans)}
+        state = page.get("state")
+        assert (state["begin"], state["folders"], state["folder"]) == (False, [], str(raw_scans))
+        assert state["keep"] == state["presets"]["Standard"] == [*STANDARD]
         assert "2 DICOM files, 1 image and 1 video" in page.send("usual", folder=str(raw_scans))["scans"]
         assert "does not exist" in page.send("usual", folder=str(tmp_path / "nowhere"))["error"]
         (tmp_path / "empty").mkdir()

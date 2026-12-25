@@ -50,7 +50,7 @@ In addition to the description of the file type and the pixels, the header conta
 | Fields | Contents |
 |---|---|
 | `PatientName`, `PatientID` | the new random name |
-| `PatientAge`, `PatientSex` | the original values, if in standard form; ages from 90 are set to 90 |
+| `PatientAge`, `PatientSex` | only if selected: the original values, if in standard form; ages from 90 are set to 90 |
 | `StudyInstanceUID`, `SeriesInstanceUID`, `SOPInstanceUID` | new unique identifiers, see below |
 | `SeriesNumber`, `InstanceNumber` | 1, 2, 3 in the original order, because an original number can be that of a patient |
 | `ImageType`, `BodyPartExamined`, `Laterality`, `ImageLaterality`, `TransducerType` | type of examination, mode, body part, side and transducer, each only if it is a term defined by the standard |
@@ -68,14 +68,19 @@ Each new UID is derived from the original one and a secret key with HMAC-SHA-256
 verified. The key is stored in the private folder, so the files of one study remain linked even if some of them are
 de-identified later.
 
-Two options retain more. Both are disabled by default:
+**Selection of the fields.** The Setup page determines which of the following fields are retained. *Standard* is the
+default. *Research* retains all of them, and *Custom* any selection.
 
-| Option | Retained |
-|---|---|
-| Retain scanner manufacturer and model | Both fields, unless they contain a date, a long number, a title such as *Dr* or a word from the names in the header. The retained values are displayed. |
-| Retain dates, shifted | Study, acquisition and content date, shifted back by 1 to 10 years. The number of days is random and the same for all files of a patient, so intervals between visits are preserved. |
+| Field | Standard | Research | Retained |
+|---|---|---|---|
+| Body part and exam type; side of the body; transducer type; stage and view of a stress test | yes | yes | terms defined by the standard and small numbers, see above |
+| Pixel size | yes | yes | if omitted, a `PixelAspectRatio` preserves the proportions of the image |
+| Age, sex | no | yes | in standard form only; ages from 90 are set to 90 |
+| Manufacturer, model | no | yes | unless they contain a date, a long number, a title such as *Dr* or a word from the names in the header. The retained values are displayed before saving. |
+| Study, acquisition and content date | no | yes | shifted back by 1 to 10 years. The number of days is random and the same for all files of a patient, so intervals between visits are preserved. |
 
-A third option also removes age and sex.
+The original patient name, patient ID and date of birth cannot be selected. The Setup page also lists every field that
+occurs in the original files, by name and without its value, and states whether it is removed, replaced or retained.
 
 The codes are those of DICOM PS3.16, context group 7050: 113100 always, 113101 if no detected text is retained, 113108
 with age or sex, 113107 with shifted dates. Of the items permitted by 113108, only age and sex are retained, never size,

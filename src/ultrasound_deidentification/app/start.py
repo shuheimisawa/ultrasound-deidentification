@@ -5,8 +5,10 @@ from __future__ import annotations
 from collections.abc import Iterable
 from pathlib import Path
 
+from ultrasound_deidentification._slicer.dicom_header import OPTIONS, PRESETS, STANDARD
 from ultrasound_deidentification.app.clean import CleanPage
-from ultrasound_deidentification.app.folders import FolderPage, existing_folder, scans_in_words
+from ultrasound_deidentification.app.folders import FolderPage, existing_folder, scans_in, scans_in_words
+from ultrasound_deidentification.app.header_fields import HeaderFields
 from ultrasound_deidentification.app.server import Page, changes, reads
 from ultrasound_deidentification.clean_copies import check_new_folder, usual_folder
 from ultrasound_deidentification.deidentify import Session, check_folder, load_in_background
@@ -31,6 +33,8 @@ class StartPage(FolderPage):
         self.classes = tuple(classes)
         self.folders: tuple[Path, Path] | None = None  # the originals and the copies of the last time
         self.folder = Path(folder or Path.home())  # where choosing begins
+        self.keep = STANDARD  # the DICOM fields that stay
+        self._fields: HeaderFields | None = None
         if folder and begin:
             self._goes_on(existing_folder(str(folder)), None)
         self._opening: set[Session] = set()  # folders of which no file is there yet
@@ -38,6 +42,8 @@ class StartPage(FolderPage):
     def close(self) -> None:
         """These folders are no longer needed."""
         super().close()
+        if self._fields:
+            self._fields.stop()
         for session in tuple(self._opening):  # a copy, because another thread may take one out
             session.stop()
 
@@ -49,6 +55,9 @@ class StartPage(FolderPage):
             "folder": str(self.folder),
             "begin": self.begin,
             "folders": [str(each) for each in self.folders] if known else [],
+            "options": [{"name": name, "label": each.label, "group": each.group} for name, each in OPTIONS.items()],
+            "presets": PRESETS,
+            "keep": self.keep,
         }
 
     def begins_in(self) -> Path:
@@ -62,8 +71,26 @@ class StartPage(FolderPage):
         return {"from": str(path), "to": str(usual_folder(path)), "scans": scans_in_words(path)}
 
     @changes
-    def clean(self, folder: str, to: str = "") -> None:
-        """Open the first file, and go on with the others during its review."""
+    def read_fields(self, folder: str) -> None:
+        """Look in the background for the DICOM fields of all files in a folder, see `fields`."""
+        path = existing_folder(folder)
+        if self._fields:
+            self._fields.stop()
+        self._fields = HeaderFields(scans_in(path))
+
+    @reads
+    def fields(self) -> dict:
+        """How far that is, and at the end the names of the fields. Never what is in them."""
+        if self._fields is None:
+            raise LookupError
+        return self._fields.state()
+
+    @changes
+    def clean(self, folder: str, to: str = "", keep: Iterable[str] = STANDARD) -> None:
+        """Open the first file, and go on with the others during its review. `keep`: the DICOM fields that stay."""
+        if not isinstance(keep, list | tuple) or not {*map(str, keep)} <= OPTIONS.keys():
+            raise LookupError
+        self.keep = tuple(map(str, keep))
         path = existing_folder(folder)
         out = _output(path, to)
         warning = check_folder(path, out)
@@ -81,7 +108,7 @@ class StartPage(FolderPage):
                 "This folder contains no image or video file that can be processed." + f"\n{problems}" * bool(problems)
             )
         self._goes_on(path, out)
-        self._leave_for(CleanPage(session, out))
+        self._leave_for(CleanPage(session, out, self.keep))
 
     def _leave_for(self, page: Page) -> None:
         self.begin = False  # on return, the same folder is not opened again

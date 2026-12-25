@@ -10,7 +10,7 @@ Changes to the original, each because details could get through:
     person chooses it, dates stay, moved by a random number of days per patient that only the private table holds
   * the list of ultrasound regions is not copied, because private fields can hide inside it. A new one with a single
     region holds the size of a pixel in the kept area, if it is clear which size that is, and nothing but numbers
-  * age and sex are dropped unless they have the standard form; any other text in them was copied before
+  * age and sex stay only if the person chooses it and they have the standard form
   * UIDs are replaced with a secret key; a plain hash lets anyone who has an original UID recognise the file. The key
     lies beside the private table, so that a later export gives a picture the same UID. A study belongs to one patient,
     also where the originals mix them up
@@ -161,7 +161,6 @@ NAME = f"US_DEID {__version__}"  # DICOM allows 16 characters in one place and 6
 METHOD = "new header, pictures approved by a person"
 # The privacy check and the field report know our files by this
 OURS = re.compile(rf"US_DEID [0-9.]+: {METHOD}")
-AGE_AND_SEX = "kept: age (90 and more as 90) and sex, but no size or weight"
 # Codes of DICOM PS3.16, context group 7050
 PROFILE = ("113100", "Basic Application Confidentiality Profile")
 CLEAN_PIXELS = ("113101", "Clean Pixel Data Option")
@@ -183,29 +182,54 @@ SENTENCES = re.compile(f"({_ONE_OF})( ({_ONE_OF}))*")  # all that can stand in t
 
 
 class Option(NamedTuple):
-    """A choice beyond the default: how reports name it, the fields it concerns, what the clean file says about it, and
-    its code in context group 7050."""
+    """What a person may keep: how the page and the reports name it, its group, the fields it concerns, what the clean
+    file says about it, and its code in context group 7050."""
 
     label: str
+    group: str
     fields: tuple[str, ...]
     note: str
     code: tuple[str, str] | None = None
 
 
-KEEP_SCANNER, KEEP_DATES, NO_AGE_SEX = "scanner", "dates", "no age and sex"
-OPTIONS = {  # what a person may choose beyond the default
+EXAM, SIDE, TRANSDUCER, STAGE, PIXEL_SIZE = "exam", "side", "transducer", "stage", "pixel size"
+AGE, SEX, MAKER, MODEL = "age", "sex", "manufacturer", "model"
+DATES = ("study date", "acquisition date", "content date")
+SHIFTED_DATES = ("113107", "Retain Longitudinal Temporal Information Modified Dates Option")
+OPTIONS = {  # every field of an original that a person may keep, apart from the frame rate, which always stays
+    EXAM: Option(
+        "Body part and exam type", "Exam", ("BodyPartExamined", "ImageType"), "kept: body part and type of exam"
+    ),
+    SIDE: Option("Side of the body", "Exam", ("Laterality", "ImageLaterality"), "kept: side of the body"),
+    TRANSDUCER: Option("Transducer type", "Exam", ("TransducerType",), "kept: transducer type"),
+    STAGE: Option("Stress test stage and view", "Exam", STAGE_AND_VIEW, "kept: stage and view of a stress test"),
+    PIXEL_SIZE: Option("Pixel size", "Image", (REGION, "PixelSpacing"), "kept: pixel size"),
+    # The code alone would promise more: that size, weight and other details of the patient are there as well
+    AGE: Option(
+        "Age (90 and over as 90)",
+        "Patient",
+        ("PatientAge",),
+        "kept by choice: age (90 and more as 90), no size or weight",
+        KEEPS_AGE_AND_SEX,
+    ),
+    SEX: Option("Sex", "Patient", ("PatientSex",), "kept by choice: sex, no size or weight", KEEPS_AGE_AND_SEX),
     # Without a code: "Retain Device Identity" would promise the serial number and the station, which are removed
-    KEEP_SCANNER: Option(
-        "scanner maker and model", ("Manufacturer", "ManufacturerModelName"), "kept by choice: scanner maker and model"
-    ),
-    KEEP_DATES: Option(
-        "dates, shifted",
-        ("StudyDate", "AcquisitionDate", "ContentDate"),
-        "kept by choice: three shifted dates, no times",
-        ("113107", "Retain Longitudinal Temporal Information Modified Dates Option"),
-    ),
-    NO_AGE_SEX: Option("age and sex removed", ("PatientAge", "PatientSex"), "removed by choice: age and sex"),
+    MAKER: Option("Manufacturer", "Scanner", ("Manufacturer",), "kept by choice: scanner manufacturer"),
+    MODEL: Option("Model", "Scanner", ("ManufacturerModelName",), "kept by choice: scanner model"),
+    **{
+        name: Option(
+            f"{name.capitalize()}, shifted",
+            "Dates",
+            (name.title().replace(" ", ""),),
+            f"kept by choice: {name}, shifted, no time",
+            SHIFTED_DATES,
+        )
+        for name in DATES
+    },
 }
+STANDARD = (EXAM, SIDE, TRANSDUCER, STAGE, PIXEL_SIZE)  # says nothing about the patient, the place or the time
+PRESETS = {"Standard": STANDARD, "Research": tuple(OPTIONS)}
+OPTION_OF = {keyword: name for name, option in OPTIONS.items() for keyword in option.fields}
 
 
 class Place(NamedTuple):
@@ -227,7 +251,7 @@ class Copy:
     numbers: tuple[int | None, int | None] = (None, None)  # of the series and of the picture, see `count_anew`
     text_stays: bool = False  # recognised text stays in this picture ...
     some_text_stays: bool = False  # ... or in any picture of this patient
-    options: frozenset[str] = frozenset()  # names of OPTIONS
+    options: frozenset[str] = frozenset(STANDARD)  # names of the OPTIONS that stay
     shift: int = 0  # days by which kept dates move
 
 
@@ -246,7 +270,7 @@ def write_clean_dicom(
         setattr(ds, keyword, "")
     refused = _describe_patient(ds, source, copy)
     _describe_exam(ds, source, copy)
-    is_clear = _describe_scale(ds, source, keep)
+    is_clear = _describe_scale(ds, source, keep, PIXEL_SIZE in copy.options)
     _add_pictures(ds, frames, source, keep, fps)
     # The same picture gets the same UID in every export, and another one if anything about it was decided differently
     decided = f"{hashlib.sha256(np.packbits(keep)).hexdigest()} {sorted(copy.options)} {QUALITY}"
@@ -261,34 +285,31 @@ def write_clean_dicom(
 
 def _describe_patient(ds: Dataset, source: Dataset, copy: Copy) -> list[str]:
     ds.PatientName = ds.PatientID = copy.patient
-    codes, method, refused, typed = [PROFILE, *(() if copy.some_text_stays else (CLEAN_PIXELS,))], [], [], []
-    if NO_AGE_SEX not in copy.options:
+    codes, method, refused = [PROFILE, *(() if copy.some_text_stays else (CLEAN_PIXELS,))], [], []
+    if SEX in copy.options:
         ds.PatientSex = sex if (sex := str(source.get("PatientSex") or "")) in ("M", "F", "O") else ""
-        if age := checked_age(str(source.get("PatientAge") or "")):
-            ds.PatientAge = age
-        # The code alone would promise more: that size, weight and other details of the patient are there as well
-        codes.append(KEEPS_AGE_AND_SEX)
-        method.append(AGE_AND_SEX)
-    if KEEP_SCANNER in copy.options:
+    if AGE in copy.options and (age := checked_age(str(source.get("PatientAge") or ""))):
+        ds.PatientAge = age
+    if chosen := {OPTIONS[name].fields[0] for name in (MAKER, MODEL) if name in copy.options}:
         kept, refused = scanner_names(source)
+        refused = [keyword for keyword in refused if keyword in chosen]
+        kept = {keyword: value for keyword, value in kept.items() if keyword in chosen}
         for keyword, value in kept.items():
             setattr(ds, keyword, value)
-        typed += kept.values()
-    if not "".join(typed).isascii():
-        ds.SpecificCharacterSet = "ISO_IR 192"  # UTF-8; without it, such letters become question marks
+        if not "".join(kept.values()).isascii():
+            ds.SpecificCharacterSet = "ISO_IR 192"  # UTF-8; without it, such letters become question marks
     ds.LongitudinalTemporalInformationModified = "REMOVED"
-    if KEEP_DATES in copy.options:
-        for keyword in OPTIONS[KEEP_DATES].fields:
-            if day := shifted(str(source.get(keyword) or ""), copy.shift):
-                setattr(ds, keyword, day)
-                ds.LongitudinalTemporalInformationModified = "MODIFIED"
+    for keyword in (OPTIONS[name].fields[0] for name in DATES if name in copy.options):
+        if day := shifted(str(source.get(keyword) or ""), copy.shift):
+            setattr(ds, keyword, day)
+            ds.LongitudinalTemporalInformationModified = "MODIFIED"
     for name, option in OPTIONS.items():
         if name in copy.options:
             method.append(option.note)
             codes += [option.code] * bool(option.code)
     ds.PatientIdentityRemoved = "YES"
     ds.DeidentificationMethod = [f"{NAME}: {METHOD}", *method]
-    ds.DeidentificationMethodCodeSequence = Sequence(_code(*entry) for entry in codes)
+    ds.DeidentificationMethodCodeSequence = Sequence(_code(*entry) for entry in dict.fromkeys(codes))
     # The person who approved the file confirmed that no patient detail is visible. Where recognised text stays, that
     # rests on their reading alone, so nothing is claimed about the picture: without the field, it counts as not known.
     if not copy.text_stays:
@@ -304,10 +325,15 @@ def _describe_exam(ds: Dataset, source: Dataset, copy: Copy) -> None:
         # Without any, the file is a study or a series of its own
         setattr(ds, keyword, new_uid(f"{keyword} {copy.patient} {old or copy.original}", copy.secret))
     ds.Modality = "US"
-    ds.ImageType = ["DERIVED", "PRIMARY", *kind_of_picture(source)]
+    kind = kind_of_picture(source)
+    if EXAM not in copy.options:
+        kind = ["", *kind[1:]] if kind[1:] else []  # the modes of the scanner are part of the picture format
+    ds.ImageType = ["DERIVED", "PRIMARY", *kind]
     for keyword, number in zip(PLACE_IN_THE_EXAM, copy.numbers):
         setattr(ds, keyword, "" if number is None else number)
     for keyword, words in WORDS.items():
+        if OPTION_OF[keyword] not in copy.options:
+            continue
         # Some scanners write CURVED_LINEAR for CURVED LINEAR
         spellings = {word.replace("_", " "): word for word in words}
         if (word := " ".join(header_words(source, keyword)).replace("_", " ")) in spellings:
@@ -317,7 +343,7 @@ def _describe_exam(ds: Dataset, source: Dataset, copy: Copy) -> None:
     elif "Laterality" not in ds:
         ds.Laterality = ""  # not known, but the standard asks for it, because the part may exist twice
     numbers = {keyword: header_number(source, keyword) for keyword in STAGE_AND_VIEW}
-    if numbers["StageNumber"] in range(1, 100):
+    if STAGE in copy.options and numbers["StageNumber"] in range(1, 100):
         for keyword, number in numbers.items():
             if number in range(1, 100):
                 setattr(ds, keyword, int(number))
@@ -327,17 +353,18 @@ def _describe_exam(ds: Dataset, source: Dataset, copy: Copy) -> None:
         ds.ContrastBolusAgent = ""  # there was one, but its name was typed by a person
 
 
-def _describe_scale(ds: Dataset, source: Dataset, keep: np.ndarray) -> bool:
+def _describe_scale(ds: Dataset, source: Dataset, keep: np.ndarray, with_size: bool) -> bool:
     spacing, is_clear = pixel_spacing(source, keep)
-    if spacing:
+    if spacing and with_size:
         ds.SequenceOfUltrasoundRegions = Sequence([_region(spacing, keep)])
         ds.PixelSpacing = [f"{mm:.4g}" for mm in spacing]  # the only place where some programs look, such as SimpleITK
     else:
-        sides = header_numbers(source, "PixelAspectRatio")
+        # Also of a size that does not stay: without its proportions, the picture would look squeezed
+        sides = spacing or header_numbers(source, "PixelAspectRatio")
         if len(sides) == 2 and min(sides) > 0 and 0.1 <= sides[0] / sides[1] <= 10:
             if (height := round(1000 * sides[0] / sides[1])) != 1000:  # the standard forbids the field for 1:1
                 ds.PixelAspectRatio = [height, 1000]
-    return is_clear
+    return is_clear or not with_size
 
 
 def _add_pictures(ds: Dataset, frames: np.ndarray, source: Dataset, keep: np.ndarray, fps: float | None) -> None:
@@ -377,7 +404,7 @@ def scanner_names(source: Dataset) -> tuple[dict[str, str], list[str]]:
     except Exception:  # noqa: BLE001 - a damaged field somewhere: there may be names that cannot be compared
         known = None
     kept, refused = {}, []
-    for keyword in OPTIONS[KEEP_SCANNER].fields:
+    for keyword in (OPTIONS[MAKER].fields[0], OPTIONS[MODEL].fields[0]):
         value = source.get(keyword)
         if value and (known is None or not isinstance(value, str) or may_name_someone(value, known)):
             refused.append(keyword)
@@ -391,10 +418,10 @@ def scanner_names(source: Dataset) -> tuple[dict[str, str], list[str]]:
 
 
 def how_made(ds: Dataset) -> list[str] | None:
-    """The OPTIONS with which a clean file of ours was made. None for other files."""
+    """The OPTIONS that stayed in a clean file of ours. None for other files."""
     text = ds.get("DeidentificationMethod") or ""
     method, *notes = [text] if isinstance(text, str) else text
-    if not OURS.fullmatch(method) or not set(notes) <= {AGE_AND_SEX, *(option.note for option in OPTIONS.values())}:
+    if not OURS.fullmatch(method) or not set(notes) <= {option.note for option in OPTIONS.values()}:
         return None
     return [name for name, option in OPTIONS.items() if option.note in notes]
 

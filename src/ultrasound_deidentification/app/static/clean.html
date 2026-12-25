@@ -129,11 +129,7 @@
   <h2>Save de-identified copies</h2>
   <p id="saving-what"></p>
   <label class="check"><input id="keep-names" type="checkbox"> <span>Retain original file names that appear free of identifiers <span id="names" class="quiet"></span></span></label>
-  <div id="dicom-options">
-    <label class="check"><input id="keep-scanner" type="checkbox"> <span>Retain scanner manufacturer and model <span id="scanners" class="quiet"></span></span></label>
-    <label class="check"><input id="keep-dates" type="checkbox"> Retain dates, shifted by a random number of days per patient</label>
-    <label class="check"><input id="no-age-and-sex" type="checkbox"> Also remove patient age and sex</label>
-  </div>
+  <p id="saving-fields"></p>
   <p class="quiet">Original files are never modified. A private linkage table, stored separately from the new files, maps the new names to the original ones.</p>
   <div class="buttons"><button id="saving-no" type="button">Cancel</button><button id="saving-yes" type="button" class="main" autofocus>Save</button></div>
 </dialog>

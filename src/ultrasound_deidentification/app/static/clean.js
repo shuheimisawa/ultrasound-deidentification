@@ -779,7 +779,7 @@ const play = () => file?.frames > 1 && (view === "single" ? viewer.toggle() : sh
 async function askWhatToSave() {
   viewer.pause();
   await changing.catch(() => {});
-  const { approved, skipped, waiting, problems, withdrawn, names, scanners, dicom, to } =
+  const { approved, skipped, waiting, problems, withdrawn, names, scanners, dicom, preset, fields, to } =
     await askJson("before_saving");
   const some = list => `(${list.slice(0, 3).join(", ")}${list.length > 3 ? ` and ${list.length - 3} more` : ""})`;
   get("saving-what").textContent =
@@ -787,10 +787,9 @@ async function askWhatToSave() {
   get("names").textContent = names.length ? some(names) : "(none)";
   get("names").title = names.join("\n");
   get("keep-names").disabled = !names.length;
-  get("scanners").textContent = scanners.length ? some(scanners) : "(none clearly identifiable as a scanner name)";
-  get("scanners").title = scanners.join("\n");
-  get("keep-scanner").disabled = !scanners.length;
-  get("dicom-options").hidden = !dicom;
+  get("saving-fields").hidden = !dicom;
+  get("saving-fields").textContent =
+    `DICOM metadata, as selected in Setup: ${preset}. Kept: ${fields.length ? fields.join("; ") : "none of the optional fields"}.${scanners.length ? ` Scanner names that will be in the files: ${scanners.join(", ")}.` : ""}`;
   // Also without any approved file: a copy in which a name was found must not stay
   get("saving-yes").disabled = !approved && !withdrawn;
   get("saving").showModal();
@@ -799,12 +798,7 @@ async function askWhatToSave() {
 async function save() {
   get("saving").close();
   viewer.pause();
-  const sent = {
-    keep_names: get("keep-names").checked,
-    keep_scanner: get("keep-scanner").checked,
-    keep_dates: get("keep-dates").checked,
-    no_age_and_sex: get("no-age-and-sex").checked,
-  };
+  const sent = { keep_names: get("keep-names").checked };
   const { summary, fields } = await waitFor(["Writing de-identified copies"], askJson("save", { json: sent }));
   copied = new Set(files.flatMap(({ status }, n) => (status === "approved" ? [n] : [])));
   showDecision();

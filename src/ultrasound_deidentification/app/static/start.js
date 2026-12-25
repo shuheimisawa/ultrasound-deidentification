@@ -1,5 +1,6 @@
 // The front page: asks for a folder to read and a folder to write to, and then begins.
 import { askJson, attempt, followLastSearch, get, hush, moveOn, tell, waitFor } from "./common.js";
+import { kept, readFields, showChoices } from "./fields.js";
 import { showGallery } from "./gallery.js";
 import { inside, last, parent, pickFolder } from "./picker.js";
 
@@ -37,7 +38,7 @@ async function folderChosen() {
   get("found").textContent = "";
   get("view").hidden = true;
   check();
-  if (!name) return;
+  if (!name) return readFields("");
   const { from, to, scans } = await askJson("usual", { json: { folder: name } });
   if (get("from").value.trim() !== name) return; // something else was chosen by now
   get("from").value = from;
@@ -45,6 +46,7 @@ async function folderChosen() {
   get("view").hidden = scans === NOTHING;
   if (!ownPlace && !(state.folders[0] === from && state.folders[1])) get("to").value = usual = to;
   showEnds();
+  attempt(() => readFields(from)); // goes on while other things are chosen
 }
 
 // ---- choosing a folder
@@ -69,7 +71,7 @@ async function pick(which) {
 
 // ----
 
-const begin = (from, to) => waitFor(["Opening files"], moveOn(STEP, { folder: from, to }));
+const begin = (from, to) => waitFor(["Opening files"], moveOn(STEP, { folder: from, to, keep: kept() }));
 
 for (const button of document.querySelectorAll("[data-for]"))
   button.onclick = () => attempt(() => pick(button.dataset.for));
@@ -88,6 +90,7 @@ get("step").onsubmit = event => {
 followLastSearch(({ over, clean, found }) => {
   if (over) tell(`Residual-identifier check of the de-identified files:\n${found}`, { problem: !clean, stay: true });
 });
+showChoices(state);
 show(state.folders);
 if (state.begin) await attempt(() => begin(...state.folders));
 document.body.dataset.ready = "yes";

@@ -157,7 +157,7 @@ def export(
 ) -> Summary:
     """See `Session.export`."""
     if unknown := options - OPTIONS.keys():
-        raise DataError(f"Unknown option: {', '.join(sorted(unknown))}. Choose from: {', '.join(OPTIONS)}.")
+        raise DataError(f"Unknown field: {', '.join(sorted(unknown))}. Choose from: {', '.join(OPTIONS)}.")
     if not session.folder.is_dir():
         raise DataError(
             "The folder with the original files no longer exists. If it was moved or renamed, choose it again."

@@ -19,18 +19,21 @@ from ultrasound_deidentification._slicer.dicom_header import (
     AREA_ONLY,
     ASSUMED_RATE,
     CLEAN_PIXELS,
+    DATES,
     IMPLEMENTATION,
-    KEEP_DATES,
-    KEEP_SCANNER,
     KEEPS_AGE_AND_SEX,
     KINDS_OF_EXAM,
-    NO_AGE_SEX,
+    MAKER,
+    MODEL,
+    OPTION_OF,
     OPTIONS,
     PLACE_IN_THE_EXAM,
     PROFILE,
     REGION,
     SENTENCES,
+    SHIFTED_DATES,
     STAGE_AND_VIEW,
+    STANDARD,
     WHOLE_PICTURE,
     WORDS,
     _code,
@@ -157,7 +160,7 @@ HARMLESS_VALUES = {
 }
 OUR_UID = re.compile(r"2\.25\.[0-9]{30,39}")  # other programs write short numbers here, some of them dates
 OUR_UIDS = {"StudyInstanceUID", "SeriesInstanceUID", "SOPInstanceUID", "MediaStorageSOPInstanceUID"}
-OUR_CODES = (PROFILE, CLEAN_PIXELS, KEEPS_AGE_AND_SEX, OPTIONS[KEEP_DATES].code)
+OUR_CODES = (PROFILE, CLEAN_PIXELS, KEEPS_AGE_AND_SEX, SHIFTED_DATES)
 OUR_COUNT = "[1-9][0-9]{0,3}"  # of the series and pictures of our files. Longer numbers can be a date or a patient's
 INNER_FILES = {
     "IconImageSequence",
@@ -387,11 +390,11 @@ def _dicom_details(path: Path) -> Iterator[tuple[str, str]]:
 
 
 def _chosen_fields(ds: Dataset) -> dict[str, str]:
-    # Fields that a person chose to keep, as a file of ours says: DICOM name -> option
+    # Fields that a person chose to keep beyond the standard, as a file of ours says: DICOM name -> option
     return {
-        keyword: OPTIONS[name].label
+        keyword: f"{OPTIONS[name].group.lower()}: {OPTIONS[name].label.lower()}"
         for name in how_made(ds) or ()
-        if name != NO_AGE_SEX
+        if name not in STANDARD
         for keyword in OPTIONS[name].fields
     }
 
@@ -458,7 +461,9 @@ FORMAT, EMPTY, IMAGE, AGE_AND_SEX = "Image format details", "Required fields", "
 NO_FRAME_TIME = "Frame time, not known"
 PIXEL_SIZE = "Pixel size"
 COUNTED = "counted anew"
-SCANNER, DATES = (OPTIONS[name].label.capitalize() for name in (KEEP_SCANNER, KEEP_DATES))
+SCANNER, SHIFTED = "Scanner maker and model", "Dates, shifted"
+SCANNER_FIELDS = OPTIONS[MAKER].fields + OPTIONS[MODEL].fields
+DATE_FIELDS = tuple(OPTIONS[name].fields[0] for name in DATES)
 # Rows of the report, in this order: label, what happened, fields. A field of no row gets a row of its own.
 ROWS = (
     ("Patient name and ID", "replaced", ("PatientName", "PatientID")),
@@ -471,8 +476,9 @@ ROWS = (
     ("Stress test stage", "kept", STAGE_AND_VIEW),
     ("Frame time (cine loops)", "kept", ("FrameTime",)),
     (NO_FRAME_TIME, "added, assumed", ("FrameTime",)),
-    (AGE_AND_SEX, "kept", ("PatientAge", "PatientSex")),
-    *((OPTIONS[name].label.capitalize(), CHOSEN, OPTIONS[name].fields) for name in (KEEP_SCANNER, KEEP_DATES)),
+    (AGE_AND_SEX, CHOSEN, ("PatientAge", "PatientSex")),
+    (SCANNER, CHOSEN, SCANNER_FIELDS),
+    (SHIFTED, CHOSEN, DATE_FIELDS),
     (IMAGE, "kept", ("PixelData",)),
     (
         FORMAT,
@@ -502,7 +508,7 @@ RANGED = {
     "PatientAge",
     *PLACE_IN_THE_EXAM,
     *STAGE_AND_VIEW,
-    *OPTIONS[KEEP_DATES].fields,
+    *DATE_FIELDS,
 }
 WITH_UNIT = {
     REGION: "{} mm",
@@ -513,8 +519,7 @@ WITH_UNIT = {
 }
 NOT_SHOWN = "not shown; inspect the file"
 NOT_OURS = "not written by this program"
-ON_REQUEST = "removed on request"
-REMOVED = ("removed", ON_REQUEST)  # what happened to fields that no file holds any more
+REMOVED = "removed"  # what happened to fields that no file holds any more
 VALUES_SHOWN = ("kept", COUNTED, CHOSEN)  # what may have happened to fields whose values are in the report
 # What the note on removed fields may name, in this order, and how to know it by DICOM name and kind of value
 REMOVED_KINDS = (
@@ -549,11 +554,21 @@ def removed_fields(source: Dataset, path: Path) -> set[str]:
     """
     import pydicom
 
-    present = _field_names(pydicom.dcmread(path, stop_before_pixels=True))
-    return {name for name in _field_names(source) - present if ROW_OF.get(name, ("",))[0] != FORMAT}
+    present = field_names(pydicom.dcmread(path, stop_before_pixels=True))
+    return {name for name in field_names(source) - present if ROW_OF.get(name, ("",))[0] != FORMAT}
 
 
-def _field_names(ds: Dataset) -> set[str]:
+def what_happens(name: str) -> str:
+    """What a clean copy does with a field of an original, by its DICOM name: "kept", "replaced" by a new value, or
+    "removed". Of a field in `OPTION_OF`, a person decides, and this is what happens if it is not chosen."""
+    if name in OPTION_OF:
+        return REMOVED
+    what = ROW_OF.get(name, ("", REMOVED))[1]
+    return what if what in ("kept", REMOVED) else "replaced"
+
+
+def field_names(ds: Dataset) -> set[str]:
+    """DICOM names of the fields that hold something. All private fields have one name, as have all overlays."""
     from pydicom.datadict import keyword_for_tag
 
     found = set()
@@ -591,7 +606,6 @@ class Contents(NamedTuple):
     pictures: list[tuple]  # ... and, at its end, on the files without fields
     dicom: int  # number of files
     other_files: Counter
-    without_age: int
 
 
 def _contents(root: Path) -> Contents:
@@ -599,7 +613,7 @@ def _contents(root: Path) -> Contents:
 
     present, empty, shown = Counter(), Counter(), defaultdict(list)
     per_row, pictures, other_files, scanners = Counter(), Counter(), Counter(), []
-    without_age = dicom = 0
+    dicom = 0
     for path in list_files(root):
         if path.name in (PATIENTS_FILE, REPORT_FILE, FANS_FILE) or is_hidden(path.relative_to(root)):
             continue
@@ -625,17 +639,16 @@ def _contents(root: Path) -> Contents:
             if name == "ImageType" and _shown(ds, name, element) == "":
                 row = ROW_OF[FORMAT]  # nothing about the exam
             row = None if row and row[1] == CHOSEN and name not in chosen else row
-            present[row[0] if row else _plain_name(name), name] += 1
-            in_file.add(row[0] if row else _plain_name(name))
+            present[row[0] if row else plain_name(name), name] += 1
+            in_file.add(row[0] if row else plain_name(name))
             if row and row[1] in VALUES_SHOWN:
                 shown[name].append(kept.setdefault(name, _shown(ds, name, element)))
             elif row and row[1] == "replaced" and not REPLACED[name].fullmatch(str(element.value)):
                 shown[name].append(None)
         per_row.update(in_file)
-        if maker := [kept[name] for name in OPTIONS[KEEP_SCANNER].fields if name in kept]:
+        if maker := [kept[name] for name in SCANNER_FIELDS if name in kept]:
             scanners.append(None if None in maker else " ".join(maker))
         pictures[next((how for text, how in PICTURE.items() if text in says), NOT_OURS)] += 1
-        without_age += NO_AGE_SEX in (options or ())
 
     unknown = defaultdict(list)
     for row_label, name in present:
@@ -651,8 +664,6 @@ def _contents(root: Path) -> Contents:
             table += [(field if k == 0 else "", how, n) for k, (how, n) in enumerate(pictures.most_common())]
             csv_rows += [(IMAGE, "PixelData", "kept", how, n) for how, n in pictures.most_common()]
             continue
-        if field == AGE_AND_SEX and without_age:
-            table.append((field, ON_REQUEST, without_age))
         if not per_row[field]:
             continue
         files = {
@@ -661,7 +672,7 @@ def _contents(root: Path) -> Contents:
             if field == EMPTY or (field, name) in present
         }
         values = {name: _summary(name, shown[name]) for name in files} if what in VALUES_SHOWN else {}
-        if field in (SCANNER, DATES):  # one value for each scanner, one range for all dates
+        if field in (SCANNER, SHIFTED):  # one value for each scanner, one range for all dates
             value = (
                 _summary(field, scanners)
                 if field == SCANNER
@@ -674,23 +685,19 @@ def _contents(root: Path) -> Contents:
         else:
             value = SHOWN_AS[field]
         table += [
-            ("" if field == AGE_AND_SEX and without_age else field, value, per_row[field]),
+            (field, value, per_row[field]),
             *[("", what, "")] * (what == CHOSEN),
         ]
         csv_rows += [(field, name, what, values.get(name, ""), n) for name, n in files.items()]
     pictures_only = [
         (f"{kind} files", "", "picture only", "", other_files[kind]) for kind in ("PNG", "video") if other_files[kind]
     ]
-    return Contents(table, csv_rows, pictures_only, dicom, other_files, without_age)
+    return Contents(table, csv_rows, pictures_only, dicom, other_files)
 
 
 def _field_report(root: Path, removed: Counter) -> str:
-    table, csv_rows, pictures_only, dicom, other_files, without_age = _contents(root)
-    by_choice = set(OPTIONS[NO_AGE_SEX].fields) if without_age else set()
-    csv_rows += [
-        (_kind(name) or "other", name, ON_REQUEST if name in by_choice else "removed", "", n)
-        for name, n in sorted(removed.items())
-    ]
+    table, csv_rows, pictures_only, dicom, other_files = _contents(root)
+    csv_rows += [(_kind(name) or "other", name, REMOVED, "", n) for name, n in sorted(removed.items())]
     csv_rows += pictures_only
     write_table(root / REPORT_FILE, REPORT_COLUMNS, [dict(zip(REPORT_COLUMNS, row)) for row in csv_rows])
 
@@ -740,7 +747,7 @@ def _is_own_report(header: list[str], rows: list[dict], folder: Path) -> bool:
     def is_ours(field: str, keyword: str, what: str, value: str, files: str) -> bool:
         if not re.fullmatch("[1-9][0-9]*", files) or len(files) > 5 and int(files) > n_files:
             return False  # a longer number can be a date, unless there are as many files
-        if what not in REMOVED:
+        if what != REMOVED:
             return (field, keyword, what, value) in held
         is_field = keyword in (PRIVATE, DRAWINGS, "(unknown)") or tag_for_keyword(keyword) is not None
         return is_field and field == (_kind(keyword) or "other") and not value
@@ -748,7 +755,8 @@ def _is_own_report(header: list[str], rows: list[dict], folder: Path) -> bool:
     return all(is_ours(*(row[column] for column in REPORT_COLUMNS)) for row in rows)
 
 
-def _plain_name(name: str) -> str:
+def plain_name(name: str) -> str:
+    """What the DICOM standard calls a field, for people."""
     from pydicom.datadict import dictionary_description
 
     if name in (PRIVATE, DRAWINGS):
@@ -790,7 +798,7 @@ def _shown(ds: Dataset, keyword: str, element: DataElement) -> str | None:
     value = str(element.value)
     if keyword == "ImageType" and re.fullmatch(HARMLESS_VALUES[keyword], value):
         return " ".join(header_words(ds, keyword)[2:3])  # the others say only that it is a changed picture
-    if keyword in OPTIONS[KEEP_DATES].fields:
+    if keyword in DATE_FIELDS:
         return f"{value[:4]}-{value[4:6]}-{value[6:]}" if shifted(value, 0) == value else None
     if keyword in PLACE_IN_THE_EXAM and how_made(ds) is not None:
         passes = _is_structure(ds, element, ours=True)
@@ -799,7 +807,7 @@ def _shown(ds: Dataset, keyword: str, element: DataElement) -> str | None:
     elif keyword == "PatientAge":
         passes = checked_age(value) == value
     else:
-        passes = keyword in OPTIONS[KEEP_SCANNER].fields and not may_name_someone(value)
+        passes = keyword in SCANNER_FIELDS and not may_name_someone(value)
     return value if passes else None
 
 

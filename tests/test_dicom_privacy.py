@@ -18,13 +18,20 @@ from pydicom.sequence import Sequence
 
 from ultrasound_deidentification import __version__
 from ultrasound_deidentification._slicer.dicom_header import (
+    AGE,
     ASSUMED_RATE,
-    KEEP_DATES,
-    KEEP_SCANNER,
+    DATES,
+    EXAM,
     LOSS_BEFORE,
+    MAKER,
     MEAN_STEPS,
-    NO_AGE_SEX,
+    MODEL,
+    OPTION_OF,
     OPTIONS,
+    PIXEL_SIZE,
+    PRESETS,
+    SEX,
+    STANDARD,
     WHOLE_PICTURE,
     Copy,
     Place,
@@ -41,11 +48,18 @@ from ultrasound_deidentification._slicer.dicom_header import (
 )
 from ultrasound_deidentification.files import scales_on_screen
 from ultrasound_deidentification.names import is_harmless, may_name_someone, shown_name
-from ultrasound_deidentification.privacy_check import OUR_UID, field_report, find_patient_details
+from ultrasound_deidentification.privacy_check import (
+    OUR_UID,
+    field_names,
+    field_report,
+    find_patient_details,
+    what_happens,
+)
 from ultrasound_deidentification.who_is_who import REPORT_FILE
 
 ALL = np.ones((32, 32), bool)
 COPY = Copy("patient000001", original="0" * 64, secret=b"k" * 32)
+EVERY = replace(COPY, options=frozenset(OPTIONS), shift=-400)
 
 
 def _make_phi_source() -> Dataset:
@@ -97,9 +111,8 @@ def test_write_clean_dicom_strips_all_phi_and_private_tags(tmp_path: Path) -> No
     assert "StationName" not in clean
     assert (0x0011, 0x1010) not in clean
 
-    # Age >= 90 must be clamped to 090Y per HIPAA Safe Harbor
-    assert str(clean.PatientAge) == "090Y"
-    assert str(clean.PatientSex) == "F"
+    # Nothing about the patient stays unless a person chooses it
+    assert "PatientAge" not in clean and clean.PatientSex == ""
     assert clean.PatientIdentityRemoved == "YES"
     assert clean.BurnedInAnnotation == "NO"
     assert clean.LongitudinalTemporalInformationModified == "REMOVED"
@@ -109,6 +122,11 @@ def test_write_clean_dicom_strips_all_phi_and_private_tags(tmp_path: Path) -> No
     assert clean.SOPInstanceUID != src.SOPInstanceUID
     assert clean.SeriesInstanceUID != src.SeriesInstanceUID
     assert clean.StudyInstanceUID != src.StudyInstanceUID
+
+    # Age >= 90 must be clamped to 090Y per HIPAA Safe Harbor
+    write_clean_dicom(out_path, frames, src, keep, 30.0, replace(COPY, options=frozenset([AGE, SEX])))
+    clean = pydicom.dcmread(out_path)
+    assert (clean.PatientAge, clean.PatientSex) == ("090Y", "F")
 
 
 SECRET = "Mustermann"  # stands for a name, in every field that can hold text
@@ -162,14 +180,14 @@ def _everything() -> Dataset:
     return ds
 
 
-@pytest.mark.parametrize("options", [(), tuple(OPTIONS), (KEEP_SCANNER, KEEP_DATES)], ids=["default", "all", "two"])
+@pytest.mark.parametrize("options", [(), STANDARD, tuple(OPTIONS)], ids=["none", "standard", "all"])
 def test_no_field_of_the_whole_standard_gets_through(options, tmp_path: Path) -> None:
     source, path = _everything(), tmp_path / "clean.dcm"
     assert len(source) > 5000
     about = replace(COPY, options=frozenset(options), shift=-400)
     write_clean_dicom(path, np.full((2, 32, 32), 9, np.uint8), source, ALL, 25.0, about)
     content = path.read_bytes()
-    allowed = {"PatientAge"} if NO_AGE_SEX not in options else set()
+    allowed = {"PatientAge"} if AGE in options else set()
     for trace in (SECRET, SECRET.upper(), "Erika", "19770309", "071533.918273"):
         assert trace.encode() not in content, trace
     clean = pydicom.dcmread(path)
@@ -179,6 +197,57 @@ def test_no_field_of_the_whole_standard_gets_through(options, tmp_path: Path) ->
         if each.VR != "SQ" and each.keyword in source and each.value and each.value == source[each.keyword].value
     }
     assert same == allowed
+
+
+def _detailed_source() -> Dataset:
+    """A header in which every field that can be kept holds something that may be kept."""
+    src = _make_phi_source()
+    src.BodyPartExamined, src.ImageLaterality, src.Laterality, src.TransducerType = "KIDNEY", "L", "L", "LINEAR"
+    src.ImageType, src.PixelSpacing = ["ORIGINAL", "PRIMARY", "ABDOMINAL", "0011"], [0.29, 0.31]
+    src.StageNumber = src.NumberOfStages = src.ViewNumber = src.NumberOfViewsInStage = 2
+    src.ContentDate = "20250615"
+    return src
+
+
+@pytest.mark.parametrize("name", OPTIONS)
+def test_each_choice_keeps_its_own_fields_and_no_other(name: str, tmp_path: Path) -> None:
+    src = _detailed_source()
+    none = field_names(_clean(tmp_path, src, about=replace(EVERY, options=frozenset())))
+    # ImageType is always there, but without the kind of exam
+    assert not none & OPTION_OF.keys() - {"ImageType"}
+    clean = _clean(tmp_path, src, about=replace(EVERY, options=frozenset([name])))
+    added = field_names(clean) - none
+    assert added <= {*OPTIONS[name].fields} and (added or name == EXAM)
+    assert ("ABDOMINAL" in clean.ImageType) == (name == EXAM) and "0011" in clean.ImageType
+    assert not [each for each in find_patient_details(tmp_path) if "fields" in each.what]
+    rest = field_names(_clean(tmp_path, src, about=replace(EVERY, options=frozenset({*OPTIONS} - {name}))))
+    assert not rest & {*OPTIONS[name].fields} - {"ImageType"}
+
+
+@pytest.mark.parametrize("options", PRESETS.values(), ids=PRESETS)
+def test_what_the_page_says_about_a_field_is_what_happens_to_it(options, tmp_path: Path) -> None:
+    """The front page lists the fields of the originals as kept, replaced or removed, before anything is written."""
+    for source in (_everything(), _detailed_source()):
+        clean = _clean(tmp_path, source, frames=2, about=replace(EVERY, options=frozenset(options)))
+        present = field_names(clean)
+        for name in field_names(source):
+            says = "kept" if OPTION_OF.get(name) in options else what_happens(name)
+            if says == "removed" and name != "ImageType":
+                assert name not in present, name
+            elif says == "replaced" and name in present:
+                assert clean[name].value != source[name].value or name in ("PixelRepresentation", "SamplesPerPixel"), (
+                    name
+                )
+    assert {"PatientName", "PatientID", "StudyInstanceUID"} <= {n for n in present if what_happens(n) == "replaced"}
+    assert what_happens("PatientBirthDate") == what_happens("InstitutionName") == what_happens("(private)") == "removed"
+
+
+def test_without_its_size_a_pixel_keeps_its_proportions(tmp_path: Path) -> None:
+    src = _make_phi_source()
+    src.PixelSpacing = [0.2, 0.4]
+    clean = _clean(tmp_path, src, about=replace(COPY, options=frozenset({*STANDARD} - {PIXEL_SIZE})))
+    assert "PixelSpacing" not in clean and "SequenceOfUltrasoundRegions" not in clean
+    assert list(clean.PixelAspectRatio) == [500, 1000] and not find_patient_details(tmp_path)
 
 
 def test_a_study_belongs_to_one_patient_and_an_image_uid_to_one_file(tmp_path: Path) -> None:
@@ -206,7 +275,7 @@ def test_the_same_picture_gets_the_same_uids_in_every_export(tmp_path: Path) -> 
     first = uids()
     # Its place in the exam and what is known about the text there may change without making it another picture
     assert uids() == uids(replace(COPY, numbers=(2, 7))) == uids(replace(COPY, text_stays=True)) == first
-    for other in (uids(keep=part), uids(replace(COPY, options=frozenset([KEEP_DATES])))):
+    for other in (uids(keep=part), uids(replace(COPY, options=frozenset(DATES)))):
         assert other[:2] == first[:2] and other[2] != first[2]  # another picture of the same series
     assert not set(first) & set(uids(replace(COPY, secret=b"z" * 32)))
     del (
@@ -218,21 +287,23 @@ def test_the_same_picture_gets_the_same_uids_in_every_export(tmp_path: Path) -> 
 
 def test_what_the_file_says_about_itself_is_true(tmp_path: Path) -> None:
     src, one = _make_phi_source(), np.full((1, 32, 32), 9, np.uint8)
+    src.ContentDate = src.StudyDate
     path = tmp_path / "patient000001_0123abcd.dcm"
-    for options in ((), (KEEP_SCANNER,), (KEEP_DATES, NO_AGE_SEX), (KEEP_SCANNER, KEEP_DATES, NO_AGE_SEX)):
+    for options in ((), STANDARD, (MAKER, MODEL), (*STANDARD, *DATES), (AGE,), (SEX,), tuple(OPTIONS)):
         write_clean_dicom(path, one, src, ALL, 1.0, replace(COPY, options=frozenset(options), shift=-400))
         clean = pydicom.dcmread(path)
         assert how_made(clean) == [name for name in OPTIONS if name in options]
         method = clean.DeidentificationMethod
         method = [method] if isinstance(method, str) else list(method)
         assert __version__ in method[0] and max(map(len, method)) <= 64  # the longest text that DICOM allows here
-        assert any("age (90 and more as 90)" in text for text in method) == (NO_AGE_SEX not in options)
+        assert any("age (90 and more as 90)" in text for text in method) == (AGE in options)
         codes = {code.CodeValue for code in clean.DeidentificationMethodCodeSequence}
         assert "113109" not in codes  # it would promise the serial number of the scanner as well
-        assert ("113107" in codes) == (KEEP_DATES in options) and ("113108" in codes) == (NO_AGE_SEX not in options)
+        assert len(codes) == len(clean.DeidentificationMethodCodeSequence)
+        assert ("113107" in codes) == (DATES[0] in options) and ("113108" in codes) == bool({AGE, SEX} & {*options})
         found = find_patient_details(tmp_path)
         assert not [each for each in found if "fields" in each.what] and len(found.chosen) == len(
-            {*options} - {NO_AGE_SEX}
+            {*options} - {*STANDARD}
         )
     assert clean.file_meta.ImplementationVersionName == f"US_DEID {__version__}"
     assert WHOLE_PICTURE in clean.DerivationDescription
@@ -379,7 +450,7 @@ def test_write_clean_dicom_scanner_refuses_embedded_phi(tmp_path: Path) -> None:
         secret=b"k",
         text_stays=True,
         some_text_stays=True,
-        options=frozenset([KEEP_SCANNER, KEEP_DATES, NO_AGE_SEX]),
+        options=frozenset([MAKER, MODEL, *DATES]),
         shift=-400,
     )
     _, refused = write_clean_dicom(out_path, frames, src, keep, 1.0, about)
@@ -605,7 +676,7 @@ def test_the_report_on_files_with_every_option_is_clean(tmp_path: Path) -> None:
     for count in range(1, len(scans) + 1):  # a report names up to three scanners, and counts the others
         maker, frames, colour = scans[count - 1]
         src.Manufacturer, src.StudyDate = maker, f"202506{count:02}"
-        about = replace(COPY, options=frozenset([KEEP_SCANNER, KEEP_DATES]), shift=-400, numbers=(1, 499 * count))
+        about = replace(COPY, options=frozenset(OPTIONS), shift=-400, numbers=(1, 499 * count))
         shape = (frames, 32, 32, 3) if colour else (frames, 32, 32)
         path = tmp_path / f"patient000001_{count:07x}a.dcm"
         write_clean_dicom(path, np.full(shape, 9, np.uint8), src, ALL, 25.0, about)

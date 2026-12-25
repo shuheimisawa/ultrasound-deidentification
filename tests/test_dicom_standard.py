@@ -10,7 +10,7 @@ import pydicom
 import pytest
 from pydicom.datadict import keyword_for_tag
 
-from ultrasound_deidentification._slicer.dicom_header import OPTIONS, Copy, write_clean_dicom
+from ultrasound_deidentification._slicer.dicom_header import PRESETS, Copy, write_clean_dicom
 
 pytest.importorskip("dicom_validator")
 STANDARD = Path(os.environ.get("DICOM_STANDARD", Path.home() / ".cache/ultrasound_deidentification/dicom_standard"))
@@ -48,7 +48,7 @@ def wrong() -> Callable[[Path], list[str]]:
     [(1, 48, 64), (5, 48, 64), (1, 48, 64, 3), (5, 48, 64, 3)],
     ids=["photo", "video", "colour photo", "colour video"],
 )
-@pytest.mark.parametrize("options", [(), tuple(OPTIONS)], ids=["default", "all options"])
+@pytest.mark.parametrize("options", [(), *PRESETS.values()], ids=["none", "standard", "all"])
 def test_clean_files_follow_the_standard(shape, options, raw_scans, tmp_path, wrong, caplog):
     source = pydicom.dcmread(next(raw_scans.rglob("*.dcm")), stop_before_pixels=True)
     path, keep = tmp_path / "clean.dcm", np.zeros(shape[1:3], bool)
@@ -56,7 +56,7 @@ def test_clean_files_follow_the_standard(shape, options, raw_scans, tmp_path, wr
     source.StageNumber, source.BodyPartExamined, source.ImageType = 1, "HEART", ["ORIGINAL", "PRIMARY", "TTE", "0001"]
     about = Copy("patient000001", "0" * 64, b"secret", (1, 2), options=frozenset(options), shift=-100)
     write_clean_dicom(path, np.full(shape, 90, np.uint8), source, keep, 30.0, about)
-    assert wrong(path) == ADDED, caplog.text
+    assert wrong(path) == (ADDED if options else []), caplog.text
 
 
 def test_the_made_up_originals_follow_the_standard_too(raw_scans, tmp_path, wrong, caplog):

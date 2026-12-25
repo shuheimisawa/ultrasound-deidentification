@@ -12,7 +12,7 @@ a copy written.
 | Location of identifiers | Performed by the program | Decided by a person |
 |---|---|---|
 | Burned-in text | Detects the scan region and the text in it; sets everything outside the region and every detected text to black | Approval of every file; correction of the region; a click retains a text |
-| DICOM header | Writes a new header from an allowlist, with random identifiers | Three options: scanner name, shifted dates, age and sex |
+| DICOM header | Writes a new header from an allowlist, with random identifiers | Selection of the fields to retain: *Standard* (exam and pixel size), *Research* (also age, sex, scanner and shifted dates) or *Custom* |
 | File names, hidden parts of a file | New names; the copy is created from the pixels alone | |
 | After writing | Searches the copies for residual identifiers | Review of the result before sharing |
 

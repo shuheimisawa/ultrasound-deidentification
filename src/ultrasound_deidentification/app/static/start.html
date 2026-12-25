@@ -34,6 +34,17 @@
         <p class="quiet">Original files are never modified.</p>
       </div>
     </section>
+    <section>
+      <h2>Keep in DICOM metadata</h2>
+      <div>
+        <div id="presets" role="toolbar" aria-label="Metadata to keep"></div>
+        <p id="preset-says"></p>
+        <p class="quiet">Everything else is removed. Patient name, patient ID and birth date can never be kept. A selected field is also removed if its value could identify someone.</p>
+        <details id="choose"><summary>Choose fields to keep</summary><div id="groups"></div></details>
+        <p id="field-count" role="status"></p>
+        <details id="see" hidden><summary>See what happens to every field</summary><div id="fates"></div></details>
+      </div>
+    </section>
     <div class="go"><p class="quiet">Everything runs on this computer.</p><button id="begin" type="submit" class="main">Start</button></div>
   </form>
   <div id="busy" hidden><div><span></span><progress></progress></div></div>

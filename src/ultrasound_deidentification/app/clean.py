@@ -9,14 +9,14 @@ import json
 import threading
 import zlib
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
 import cv2
 import numpy as np
 
-from ultrasound_deidentification._slicer.dicom_header import KEEP_DATES, KEEP_SCANNER, NO_AGE_SEX
+from ultrasound_deidentification._slicer.dicom_header import OPTIONS, PRESETS, STANDARD
 from ultrasound_deidentification._slicer.image_area import CORNERS, SECOND, Corners, area_pixels, resized
 from ultrasound_deidentification.app.last_search import LastSearch
 from ultrasound_deidentification.app.server import PREVIEW, File, Page, changes, picture, reads
@@ -36,14 +36,16 @@ SLOWEST, FASTEST = 5, 30  # frames per second in which a video plays, whatever i
 class CleanPage(Page):
     """Look at every file of a session, adjust the area to keep, approve or skip, and write the clean copies.
 
-    The files may still be arriving, see `Session`. The page asks for `news` until all are there.
+    The files may still be arriving, see `Session`. The page asks for `news` until all are there. `options`: the DICOM
+    fields that stay, see `Session.export`.
     """
 
     html = "clean.html"
 
-    def __init__(self, session: Session, out_dir: Path | None = None):
+    def __init__(self, session: Session, out_dir: Path | None = None, options: Iterable[str] = STANDARD):
         super().__init__()
         self.session, self.out_dir = session, out_dir  # `out_dir`: for the clean copies, None for the usual place
+        self.options = frozenset(options)
         # The session holds the pictures of one file, and an approval is about the area as it was when it was checked
         self._one_at_a_time = session.lock
         self._overviews: dict[tuple[int, str], File] = {}
@@ -230,27 +232,21 @@ class CleanPage(Page):
                 "withdrawn": withdrawn,
                 "to": self.out_dir and str(self.out_dir),
                 "names": self.session.names_to_keep(),
-                "scanners": self.session.scanners_to_keep(),
+                "scanners": self.session.scanners_to_keep(self.options),
+                "preset": next((name for name, kept in PRESETS.items() if self.options == {*kept}), "Custom"),
+                "fields": [option.label for name, option in OPTIONS.items() if name in self.options],
                 "dicom": any(item.kind == "DICOM" and item.status == APPROVED for item in self.session.items),
             }
 
     @changes
-    def save(
-        self,
-        keep_names: bool = False,
-        keep_scanner: bool = False,
-        keep_dates: bool = False,
-        no_age_and_sex: bool = False,
-    ) -> dict:
+    def save(self, keep_names: bool = False) -> dict:
         """Write the approved files. The page then follows the last search in them, see `searched`."""
-        choices = {KEEP_SCANNER: keep_scanner, KEEP_DATES: keep_dates, NO_AGE_SEX: no_age_and_sex}
-        options = [name for name, chosen in choices.items() if chosen is True]
         with self._one_at_a_time:
             if self.last_search:
                 self.last_search.stop()
             self.report(0, 0)
             summary = self.session.export(
-                self.out_dir, keep_names=keep_names is True, progress=self.report, options=options
+                self.out_dir, keep_names=keep_names is True, progress=self.report, options=self.options
             )
             self.last_search = LastSearch(summary.out_dir)
         return {

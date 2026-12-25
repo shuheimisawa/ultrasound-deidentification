@@ -36,7 +36,7 @@ from pydicom.uid import (
 import synthetic
 from synthetic import write_dicom
 from ultrasound_deidentification import decoder
-from ultrasound_deidentification._slicer.dicom_header import KEEP_SCANNER
+from ultrasound_deidentification._slicer.dicom_header import MAKER, MODEL
 from ultrasound_deidentification.config import usable_cores, usable_memory
 from ultrasound_deidentification.deidentify import load_files
 from ultrasound_deidentification.files import (
@@ -177,7 +177,7 @@ def test_a_wrong_entry_in_the_header_does_not_block_a_good_picture(fields, synta
     assert pixels.fps == DEFAULT_FPS and not pixels.fps_known
     session = load_files(folder)
     session.approve(0)
-    summary = session.export(options=(KEEP_SCANNER,))
+    summary = session.export(options=(MAKER, MODEL))
     clean = pydicom.dcmread(next(summary.out_dir.glob("*.dcm")))
     assert (
         summary.exported == 1 and "SequenceOfUltrasoundRegions" not in clean and clean.FrameTime == 1000 / DEFAULT_FPS

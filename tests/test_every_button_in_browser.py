@@ -9,6 +9,7 @@ import shutil
 import pytest
 
 from in_browser import SCALE, expect, on_file, one_by_one, until
+from ultrasound_deidentification._slicer.dicom_header import OPTIONS
 from ultrasound_deidentification.app.clean import CleanPage
 from ultrasound_deidentification.app.start import StartPage
 from ultrasound_deidentification.deidentify import (
@@ -245,6 +246,64 @@ def test_folders_of_the_front_page(visit, clean_scans, tmp_path):
     expect(page.locator("#to")).to_have_value(str(tmp_path / "results"))
 
 
+def test_the_metadata_to_keep_and_what_happens_to_the_rest(visit, raw_scans, tmp_path):
+    front = StartPage(tmp_path)
+    page, folder = visit(front), shutil.copytree(raw_scans, tmp_path / "scans")
+    pressed, said = page.locator("#presets [aria-pressed=true]"), page.locator("#field-count")
+    ticks = page.locator("#groups input:checked")
+    expect(pressed).to_have_text("Standard")
+    expect(ticks).to_have_count(5)
+    expect(page.locator("#see")).to_be_hidden()
+    page.locator("#from").fill(str(folder))
+    page.locator("#from").press("Tab")
+    expect(said).to_contain_text("different fields in your 2 DICOM files")
+
+    def numbers():
+        return [int(n) for n in re.findall(r"(\d+) (?:different|removed|replaced|kept)", said.text_content())]
+
+    total, removed, replaced, kept = numbers()
+    assert total == removed + replaced + kept and removed > kept
+    page.locator("#see summary").click()
+    lists = page.locator("#fates ul")
+    expect(lists.nth(0)).to_contain_text("Patient's Sex")
+    expect(lists.nth(1)).to_contain_text("Patient's Name")
+
+    page.locator("#presets").get_by_text("Research").click()
+    expect(ticks).to_have_count(12)
+    expect(lists.nth(2)).to_contain_text("Patient's Sex")
+    assert numbers()[0] == total and numbers()[1] < removed
+    # Custom changes nothing by itself. It opens the choices, and a tick that fits a preset names that preset
+    page.locator("#presets").get_by_text("Custom").click()
+    expect(page.locator("#choose")).to_have_attribute("open", "")
+    expect(ticks).to_have_count(12)
+    page.get_by_label("Sex", exact=True).click()
+    expect(pressed).to_have_text("Custom")
+    page.get_by_label("Sex", exact=True).click()
+    expect(pressed).to_have_text("Research")
+    page.get_by_label("Sex", exact=True).click()
+
+    page.locator("#begin").click()
+    page.wait_for_selector("body[data-group='0 1 2 3']")
+    assert front.keep == tuple(name for name in OPTIONS if name != "sex")
+    page.wait_for_timeout(900)
+    page.keyboard.press("Enter")
+    page.locator("#save:enabled").click()
+    expect(page.locator("#saving-fields")).to_contain_text("Study date, shifted")
+    expect(page.locator("#saving-fields")).to_contain_text("Made-up Scanners Model 7")
+    expect(page.locator("#saving-fields")).not_to_contain_text("Sex")
+
+
+def test_a_folder_without_dicom_files_has_no_metadata_to_keep(visit, tmp_path):
+    page = visit(StartPage(tmp_path))
+    page.locator("#from").fill(str(tmp_path))
+    page.locator("#from").press("Tab")
+    expect(page.locator("#field-count")).to_contain_text("No DICOM files in this folder")
+    expect(page.locator("#see")).to_be_hidden()
+    page.locator("#from").fill("")
+    page.locator("#from").press("Tab")
+    expect(page.locator("#field-count")).to_be_hidden()
+
+
 def test_a_page_of_a_program_that_has_ended_says_so(visit, session):
     visit.expected = "Failed to load resource"
     page = one_by_one(visit, session)
@@ -286,14 +345,16 @@ def test_the_images_of_a_folder_one_after_the_other(visit, clean_scans):
     page.locator("#view").click()
     tiles, name, number = page.locator("#images-there button"), page.locator("#one-name"), page.locator("#one-number")
     expect(tiles).to_have_count(4)
-    tiles.first.click()
+    with page.expect_response("**/about/**") as answer:
+        tiles.first.click()
     expect(page.locator("#one-before")).to_be_disabled()
     seen, videos = [], 0
     for k in range(4):
         expect(number).to_have_text(f"{k + 1} of 4")
+        is_video = answer.value.json()["frames"] > 1
+        expect(page.locator("#one-playing")).to_be_visible(visible=is_video)
         seen.append(name.text_content())
-        page.wait_for_timeout(300)
-        if page.locator("#one-playing").is_visible():
+        if is_video:
             videos += 1
             shown = page.locator("#one-frame-number")
             before = shown.text_content()
@@ -306,7 +367,8 @@ def test_the_images_of_a_folder_one_after_the_other(visit, clean_scans):
             slide(page, "#one-frame", 2)
             expect(shown).to_contain_text("Frame 3 of")
         if k < 3:
-            page.locator("#one-after").click() if k % 2 else page.keyboard.press("ArrowRight")
+            with page.expect_response("**/about/**") as answer:
+                page.locator("#one-after").click() if k % 2 else page.keyboard.press("ArrowRight")
     assert len(set(seen)) == 4 and videos == 2
     expect(page.locator("#one-after")).to_be_disabled()
     page.locator("#one-before").click()

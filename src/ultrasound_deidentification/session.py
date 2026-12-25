@@ -18,6 +18,7 @@ from pathlib import Path
 import numpy as np
 
 from ultrasound_deidentification import clean_copies, search
+from ultrasound_deidentification._slicer.dicom_header import OPTION_OF, STANDARD
 from ultrasound_deidentification._slicer.image_area import (
     SECOND,
     Corners,
@@ -369,9 +370,14 @@ class Session:
         return name
 
     @_one_at_a_time
-    def scanners_to_keep(self) -> list[str]:
-        """Maker and model of the scanners of the approved files, as an export with the option "scanner" keeps them."""
-        return sorted({item.scanner for item in self.items if item.status == APPROVED and item.scanner})
+    def scanners_to_keep(self, options: Iterable[str]) -> list[str]:
+        """Maker and model of the scanners of the approved files, as an export with these `options` keeps them."""
+        approved, options = [item for item in self.items if item.status == APPROVED], set(options)
+        names = {
+            " ".join(name for keyword, name in item.scanner.items() if OPTION_OF[keyword] in options)
+            for item in approved
+        }
+        return sorted(names - {""})
 
     @_one_at_a_time
     def names_to_keep(self) -> list[str]:
@@ -403,7 +409,7 @@ class Session:
         keys_dir: str | Path | None = None,
         keep_names: bool = False,
         progress: Callable[[int, int], None] | None = None,
-        options: Iterable[str] = (),
+        options: Iterable[str] = STANDARD,
     ) -> Summary:
         """Write clean copies of the approved files. Afterwards, the clean folder holds no other copy of these files.
 
@@ -416,8 +422,8 @@ class Session:
         `out_dir`: by default the folder clean_files next to the originals, or the one used for them before. `keys_dir`:
         by default the folder PRIVATE_do_not_share inside the originals. `keep_names` keeps the original file names that
         consist of harmless words and at most one short number. `progress(done, total)` is called after each file.
-        `options`: names of `dicom_header.OPTIONS`, for DICOM files. `fields_report.csv` in the clean folder lists what
-        the new files hold.
+        `options`: names of the `dicom_header.OPTIONS` that stay in DICOM files. `fields_report.csv` in the clean
+        folder lists what the new files hold.
         """
         if not self.is_complete:
             raise DataError(

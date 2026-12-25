@@ -115,7 +115,7 @@ def existing_folder(name: str | Path) -> Path:
     return path.resolve()
 
 
-def _files(folder: Path) -> Iterator[Path]:
+def scans_in(folder: Path) -> Iterator[Path]:
     """The files that the de-identification would open, one by one, because a folder can hold very many."""
     for place, inside, names in os.walk(folder):
         inside[:] = [name for name in inside if name != PRIVATE_FOLDER and not is_hidden(Path(name))]
@@ -125,7 +125,7 @@ def _files(folder: Path) -> Iterator[Path]:
 def scans_in_words(folder: Path) -> str:
     """12 DICOM files and 3 videos: enough to see that it is the right folder."""
     kinds, seen = Counter(), 0
-    for path in _files(folder):
+    for path in scans_in(folder):
         if seen >= ENOUGH:
             break
         seen += 1

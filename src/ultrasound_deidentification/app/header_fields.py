@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import threading
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from ultrasound_deidentification._slicer.dicom_header import OPTION_OF
@@ -13,9 +13,13 @@ from ultrasound_deidentification.privacy_check import PRIVATE, field_names, plai
 
 
 class HeaderFields:
-    """Reads the headers of all files, in the background. Starts immediately. No value of a field leaves it."""
+    """Reads the headers of all files, in the background. Starts immediately. No value of a field leaves it.
 
-    def __init__(self, files: Iterable[Path]):
+    `kinds`: what `kind_of` has said about some of the files already, so that they are not opened for it again.
+    """
+
+    def __init__(self, files: Iterable[Path], kinds: Mapping[Path, str] | None = None):
+        self._kinds = kinds or {}
         self._done, self._over, self._stopped = 0, False, False
         self._dicom, self._unread = 0, 0
         self._files: Counter[str] = Counter()  # DICOM name -> number of files with that field
@@ -59,7 +63,7 @@ class HeaderFields:
 
     def _read(self, path: Path) -> None:
         try:
-            if kind_of(path) != "DICOM":
+            if (self._kinds[path] if path in self._kinds else kind_of(path)) != "DICOM":
                 return
             header = header_of(path)
             names = field_names(header)

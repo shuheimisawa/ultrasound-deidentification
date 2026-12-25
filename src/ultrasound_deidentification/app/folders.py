@@ -5,17 +5,22 @@ from __future__ import annotations
 import os
 from collections import Counter
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from itertools import chain, islice
 from pathlib import Path
 
 from ultrasound_deidentification.app import folder_window
 from ultrasound_deidentification.app.gallery import Gallery
 from ultrasound_deidentification.app.server import File, Page, changes, reads
+from ultrasound_deidentification.files import AT_ONCE
 from ultrasound_deidentification.names import is_outline
-from ultrasound_deidentification.originals import is_hidden, kind_of, no_folder
+from ultrasound_deidentification.originals import is_hidden, kind_of, no_folder, ordinary_files
 from ultrasound_deidentification.output_folders import folder_of
 from ultrasound_deidentification.who_is_who import PATIENTS_FILE, PRIVATE_FOLDER, REPORT_FILE
 
 ENOUGH = 10_000  # files that are counted before the page says "more than"
+PART = 20  # files that one thread looks at before it takes the next ones
 PATIENCE = 20  # seconds until the page asks again for the answer of a window: browsers give up after some minutes
 
 
@@ -120,32 +125,53 @@ def scans_in(folder: Path) -> Iterator[Path]:
     """The files that the de-identification would open, one by one, because a folder can hold very many."""
     for place, inside, names in os.walk(folder):
         inside[:] = [name for name in inside if name != PRIVATE_FOLDER and not is_hidden(Path(name))]
-        yield from (path for name in names if not is_hidden(Path(name)) and (path := Path(place, name)).is_file())
+        ordinary = ordinary_files(place)
+        yield from (Path(place, name) for name in names if name in ordinary and not is_hidden(Path(name)))
 
 
 def scans_in_words(folder: Path) -> str:
     """12 DICOM files and 3 videos: enough to see that it is the right folder."""
-    return look_at(folder)[0]
+    return look_at(folder).in_words
 
 
-def look_at(folder: Path) -> tuple[str, set[str], list[str]]:
-    """The same, the folders inside it that hold scans, see `output_folders.folder_of`, and the names of the scans."""
-    kinds, seen, folders, names_of_scans = Counter(), 0, set(), []
-    for path in scans_in(folder):
-        if seen >= ENOUGH:
-            break
-        seen += 1
-        try:
-            inside = path.relative_to(folder)
-            kinds[kind := "mask" if is_outline(inside) else kind_of(path)] += 1
-        except OSError:
-            continue
-        if kind not in ("mask", ""):
+@dataclass(frozen=True)
+class Look:
+    """What a folder holds, after one look at it."""
+
+    in_words: str
+    folders: set[str]  # those inside it that hold scans, see `output_folders.folder_of`
+    names: list[str]  # of the scans, relative to the folder, with /
+    files: list[Path] | None  # all that `scans_in` gives. None if there are more than were counted
+    kinds: dict[Path, str]  # what `kind_of` says about them, except for masks and what could not be opened
+
+
+def look_at(folder: Path) -> Look:
+    """Look once at every file. One without an ending has to be opened for that, so several are opened at a time: each
+    can take some milliseconds on a network drive, or with a virus scanner."""
+    files = [*islice(scans_in(folder), ENOUGH)]
+    insides = [path.relative_to(folder) for path in files]
+    parts = [slice(start, start + PART) for start in range(0, len(files), PART)]
+    with ThreadPoolExecutor(AT_ONCE) as pool:
+        found = [*chain.from_iterable(pool.map(lambda part: [*map(_kind_inside, files[part], insides[part])], parts))]
+    kinds, folders, names_of_scans = Counter(found), set(), []
+    for inside, kind in zip(insides, found):
+        if kind not in ("mask", "", None):
             folders.add(folder_of(inside))
             names_of_scans.append(inside.as_posix())
     names = {"DICOM": "DICOM file", "photo": "image", "video": "video", "mask": "mask file"}
     words = [f"{kinds[kind]:,} {name}{'s' * (kinds[kind] != 1)}" for kind, name in names.items() if kinds[kind]]
     if not words:
-        return "No scans found", folders, names_of_scans
-    listed = f"{', '.join(words[:-1])} and {words[-1]}" if words[1:] else words[0]
-    return "More than " * (seen >= ENOUGH) + listed, folders, names_of_scans
+        listed = "No scans found"
+    else:
+        listed = f"{', '.join(words[:-1])} and {words[-1]}" if words[1:] else words[0]
+        listed = "More than " * (len(files) >= ENOUGH) + listed
+    known = {path: kind for path, kind in zip(files, found) if kind not in ("mask", None)}
+    return Look(listed, folders, names_of_scans, files if len(files) < ENOUGH else None, known)
+
+
+def _kind_inside(path: Path, inside: Path) -> str | None:
+    """The same as `kind_of`, or "mask". None if the file cannot be opened."""
+    try:
+        return "mask" if is_outline(inside) else kind_of(path)
+    except OSError:
+        return None

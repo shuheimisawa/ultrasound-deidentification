@@ -24,11 +24,12 @@ from pydicom.uid import ImplicitVRLittleEndian, JPEGBaseline8Bit, RLELossless
 from synthetic import write_dicom
 from ultrasound_deidentification import clean_copies, deidentify, originals
 from ultrasound_deidentification.app.clean import CleanPage
+from ultrasound_deidentification.app.folders import look_at
 from ultrasound_deidentification.clean_copies import write_video
 from ultrasound_deidentification.deidentify import Session, check_folder, load_files
 from ultrasound_deidentification.files import DataError, read_dicom, read_pixels
 from ultrasound_deidentification.item import APPROVED
-from ultrasound_deidentification.originals import FileProblem
+from ultrasound_deidentification.originals import FileProblem, ordinary_files
 from ultrasound_deidentification.tables import locked, write_table
 from ultrasound_deidentification.who_is_who import KEY_FILE, PRIVATE_FOLDER, uid_key
 
@@ -198,6 +199,27 @@ def test_whatever_cannot_be_opened_is_told(tmp_path):
         f"folder ***_***: {closed}",
     ]
     assert any(note.startswith("1 hidden scan was excluded") for note in session.notes)
+
+
+@needs_rights
+def test_the_list_of_a_folder_tells_the_same_files_as_the_files_themselves(tmp_path):
+    """Links are followed to a file, wherever it is, and nothing is taken for a file that is none."""
+    folder, elsewhere = tmp_path / "scans", photo(tmp_path / "elsewhere/a.png")
+    photo(folder / "inside/b.png")
+    for name, target in {
+        "file.png": elsewhere,
+        "folder": elsewhere.parent,
+        "gone": tmp_path / "nowhere",
+        "circle": folder / "circle",
+    }.items():
+        (folder / name).symlink_to(target)
+    os.mkfifo(folder / "pipe")
+    photo(folder / "c.png")
+    names = {path.name for path in folder.iterdir()}
+    assert ordinary_files(folder) == {name for name in names if os.path.isfile(folder / name)} == {"file.png", "c.png"}
+    assert ordinary_files(tmp_path / "nowhere") == set()
+    assert [path.name for path in originals.look_into(folder).others] == ["circle", "gone", "pipe"]
+    assert look_at(folder).in_words == "3 images" and look_at(folder).files is not None
 
 
 def test_the_summary_lists_what_nobody_could_review(tmp_path):

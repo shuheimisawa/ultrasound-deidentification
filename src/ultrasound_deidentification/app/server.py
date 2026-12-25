@@ -320,6 +320,9 @@ def _handler(server: Server) -> type[BaseHTTPRequestHandler]:
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"  # keeps the connection open, which makes playing a video much smoother
         server_version, sys_version = "ultrasound_deidentification", ""
+        # An answer goes out in two parts. Without this, the second one waits until the browser has confirmed the first,
+        # which takes 40 ms or more, for every request
+        disable_nagle_algorithm = True
         timeout = 120  # seconds; the browser opens a new connection when it needs one
 
         def do_GET(self) -> None:

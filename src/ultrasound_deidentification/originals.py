@@ -132,11 +132,29 @@ def look_into(folder: Path) -> Listing:
             inside.clear()
             continue
         folders += [Path(place, name) for name in inside]
-        for path in (Path(place, name) for name in names):
-            (files if os.path.isfile(path) else others).append(path)
+        ordinary = ordinary_files(place)
+        for name in names:
+            (files if name in ordinary else others).append(Path(place, name))
     if folder in closed:
         raise DataError("Access to this folder is denied.")
     return Listing(sorted(files), sorted(folders), sorted(closed), sorted(others))
+
+
+def ordinary_files(place: str | Path) -> set[str]:
+    """The names of the files in one folder, also of links that lead to a file. The list of a folder says what each
+    entry is. To ask for every file anew takes long on a network drive, and on Windows."""
+
+    def is_file(entry: os.DirEntry) -> bool:
+        try:
+            return entry.is_file()
+        except OSError:  # a link that leads in a circle, or to a place that this user may not enter
+            return False
+
+    try:
+        with os.scandir(place) as entries:
+            return {entry.name for entry in entries if is_file(entry)}
+    except OSError:  # it was taken away meanwhile
+        return set()
 
 
 def list_files(folder: Path) -> list[Path]:

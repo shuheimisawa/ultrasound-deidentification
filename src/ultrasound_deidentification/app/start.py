@@ -7,7 +7,7 @@ from pathlib import Path
 
 from ultrasound_deidentification._slicer.dicom_header import OPTIONS, PRESETS, STANDARD
 from ultrasound_deidentification.app.clean import CleanPage
-from ultrasound_deidentification.app.folders import FolderPage, existing_folder, look_at, scans_in, takes_results
+from ultrasound_deidentification.app.folders import FolderPage, Look, existing_folder, look_at, scans_in, takes_results
 from ultrasound_deidentification.app.header_fields import HeaderFields
 from ultrasound_deidentification.app.server import Page, changes, reads
 from ultrasound_deidentification.clean_copies import check_new_folder, usual_folder
@@ -47,6 +47,7 @@ class StartPage(FolderPage):
         self.folder = Path(folder or Path.home())  # where choosing begins
         self.keep = STANDARD  # the DICOM fields that stay
         self._fields: HeaderFields | None = None
+        self._looked: tuple[Path, Look] | None = None  # the folder that was chosen last, until `read_fields` uses it
         if folder and begin:
             self._goes_on(existing_folder(str(folder)), None)
         self._opening: set[Session] = set()  # folders of which no file is there yet
@@ -88,17 +89,18 @@ class StartPage(FolderPage):
         original names. `tree`: the folders inside it, see `output_folders.rows_to_show`. `before`: see
         `session.reviewed_before`."""
         path = existing_folder(folder)
-        scans, folders, names = look_at(path)
+        look = look_at(path)
+        self._looked = path, look
         shown = self._numbers[1] if self._numbers[0] == path else {}
-        numbers = number_folders(folders, with_earlier(shown, read_numbers(path / PRIVATE_FOLDER)))
+        numbers = number_folders(look.folders, with_earlier(shown, read_numbers(path / PRIVATE_FOLDER)))
         self._numbers = path, numbers
         return {
             "from": str(path),
             "to": str(usual_folder(path)),
             "marked": str(usual_folder(path, folders=ORIGINAL)),
-            "scans": scans,
+            "scans": look.in_words,
             "tree": rows_to_show(numbers, {*map(folded, self.classes)}),
-            "before": reviewed_before(path, names),
+            "before": reviewed_before(path, look.names),
         }
 
     @changes
@@ -107,7 +109,11 @@ class StartPage(FolderPage):
         path = existing_folder(folder)
         if self._fields:
             self._fields.stop()
-        self._fields = HeaderFields(scans_in(path))
+        looked, self._looked = self._looked, None
+        if looked and looked[0] == path and looked[1].files is not None:  # the page asks right after `usual`
+            self._fields = HeaderFields(looked[1].files, looked[1].kinds)
+        else:
+            self._fields = HeaderFields(scans_in(path))
 
     @reads
     def fields(self) -> dict:

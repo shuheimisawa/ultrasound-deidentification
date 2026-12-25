@@ -12,6 +12,7 @@ import struct
 import sys
 import threading
 import time
+from collections import Counter
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -26,8 +27,9 @@ from test_trouble import needs_rights
 from ultrasound_deidentification import __main__ as command
 from ultrasound_deidentification import privacy_check
 from ultrasound_deidentification._slicer.dicom_header import OPTIONS, STANDARD
-from ultrasound_deidentification.app import run, server, start
+from ultrasound_deidentification.app import folders, run, server, start
 from ultrasound_deidentification.app.clean import CleanPage
+from ultrasound_deidentification.app.folders import scans_in
 from ultrasound_deidentification.app.last_search import LastSearch
 from ultrasound_deidentification.app.server import Page, Server, changes, reads
 from ultrasound_deidentification.app.start import StartPage
@@ -536,6 +538,43 @@ def test_the_front_page_counts_the_fields_of_a_folder_and_shows_no_value(raw_sca
         said = json.dumps(found)
         assert not any(word in said for word in ("Testcase", "Anna", "4711", "Made-up"))
         assert "error" in page.send("read_fields", folder=str(tmp_path / "nowhere"))
+
+
+def test_a_chosen_folder_is_looked_at_once(raw_scans, tmp_path, monkeypatch):
+    """On a network drive, or with a virus scanner, every file that is asked for or opened takes some milliseconds."""
+    scans = shutil.copytree(raw_scans, tmp_path / "scans")
+    (scans / "masks").mkdir()
+    shutil.copy(raw_scans / "IM_0001", scans / "masks" / "IM_0001")  # not counted as a scan, but its fields are shown
+    (scans / "notes").write_text("Testcase")
+    files = {str(path) for path in scans.rglob("*") if path.is_file()}
+    asked, opened, walks, stat, open_file = [], [], [], os.stat, Path.open
+    monkeypatch.setattr(os, "stat", lambda path, *a, **k: asked.append(str(path)) or stat(path, *a, **k))
+    monkeypatch.setattr(Path, "open", lambda path, *a, **k: opened.append(str(path)) or open_file(path, *a, **k))
+    for module in (folders, start):
+        monkeypatch.setattr(module, "scans_in", lambda folder: walks.append(folder) or scans_in(folder))
+    page = StartPage(tmp_path)
+    assert page.usual(str(scans))["scans"] == "2 DICOM files, 1 image, 1 video and 1 mask file"
+    assert not files & {*asked}
+    page.read_fields(str(scans))
+    when(lambda: page.fields()["over"])
+    assert (page.fields()["done"], page.fields()["dicom"], page.fields()["unread"]) == (6, 3, 0)
+    # Without an ending, a file has to be opened to see what it is. pydicom opens it for the header in its own way
+    assert len(walks) == 1
+    assert max(Counter(path for path in opened if path in files).values()) == 1
+    page.read_fields(str(scans))  # asked again later, when there can be other files
+    assert len(walks) == 2
+
+
+def test_the_answers_come_without_a_wait(small):
+    """Over a connection that stays open, each answer took 40 ms, because its second part waited for the first."""
+    line, times = http.client.HTTPConnection("127.0.0.1", small.server.port, timeout=30), []
+    for i in range(30):
+        begin = time.perf_counter()
+        line.request("GET", f"{small.path}number/{i}")
+        assert json.loads(line.getresponse().read()) == {"i": i}
+        times.append(time.perf_counter() - begin)
+    line.close()
+    assert sorted(times)[10] < 0.03
 
 
 def test_the_fields_chosen_on_the_front_page_are_what_is_written(raw_scans, tmp_path):

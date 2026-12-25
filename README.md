@@ -9,6 +9,10 @@ a copy written.
 
 > For research use only. Not a medical device, and not intended for diagnosis.
 
+![The Setup page: input and output folder, what is removed from the image, and the new names of the folders](docs/pictures/setup.png)
+
+*The Setup page. All names in this picture are made up.*
+
 | Location of identifiers | Performed by the program | Decided by a person |
 |---|---|---|
 | Burned-in text | Detects the scan region and the text in it; sets everything outside the region and every detected text to black | Approval of every file; correction of the region; a click retains a text |

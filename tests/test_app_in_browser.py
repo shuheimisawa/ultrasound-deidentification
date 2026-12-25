@@ -55,24 +55,25 @@ def turns_around(line, shape):
     return turns
 
 
-def test_from_the_front_page_to_the_files_and_back(visit, raw_scans, tmp_path):
+def test_from_the_front_page_to_the_files_and_back(visit, raw_scans, tmp_path, monkeypatch):
     shutil.copytree(raw_scans, tmp_path / "scans")
+    chosen = [tmp_path / "scans", tmp_path / "study"]
+
+    def window(title, folder):
+        return folder_window.FolderWindow([sys.executable, "-c", f"print({str(chosen.pop(0))!r})"])
+
+    monkeypatch.setattr(folder_window, "ask", window)
     page = visit(start.StartPage(tmp_path))
-    expect(page.locator("h1")).to_have_text("De-identification")
+    expect(page.locator("h1")).to_have_text("Setup")
     expect(page.locator("#begin")).to_be_disabled()
 
     # The folder is chosen with the mouse. The other one is then known, and can be put somewhere else
-    page.get_by_role("button", name="Choose folder").click()
-    page.locator("#inside button", has_text="scans").click()
-    expect(page.locator("#scans-here")).to_contain_text("2 DICOM files")
-    page.get_by_role("button", name="Use this folder").click()
+    page.get_by_role("button", name="Open folder").click()
+    expect(page.locator("#found")).to_contain_text("2 DICOM files")
     expect(page.locator("#from")).to_have_value(str(tmp_path / "scans"))
     expect(page.locator("#to")).to_have_value(str(tmp_path / "clean_files"))
     (tmp_path / "study" / "protocol").mkdir(parents=True)
-    page.get_by_role("button", name="Change").click()
-    page.locator("#inside button", has_text="study").click()
-    expect(page.locator("#scans-here")).to_have_text("Creates the folder clean_files here")
-    page.get_by_role("button", name="Save here").click()
+    page.get_by_role("button", name="Change folder").click()
     expect(page.locator("#to")).to_have_value(str(tmp_path / "study" / "clean_files"))
     page.get_by_role("button", name="Start").click()
 
@@ -946,7 +947,7 @@ def test_original_scans_at_a_glance_without_their_names(visit, raw_scans):
         page.locator("#one-of-them").get_by_role("button", name="Close").click()
 
 
-@pytest.mark.parametrize("answer", ["chosen", "closed", "list", "cancel", "failed"])
+@pytest.mark.parametrize("answer", ["chosen", "closed", "cancel", "failed", "none"])
 def test_a_folder_is_chosen_in_the_window_of_the_system(visit, raw_scans, tmp_path, monkeypatch, answer):
     """The window itself is a program that only waits here, so that none opens on the screen."""
     wait = "import time; time.sleep(60)"
@@ -955,24 +956,23 @@ def test_a_folder_is_chosen_in_the_window_of_the_system(visit, raw_scans, tmp_pa
     opened = []
 
     def window(title, folder):
+        if answer == "none":  # as on a computer that is used over the network
+            return None
         opened.append(folder_window.FolderWindow([sys.executable, "-c", says.get(answer, wait)]))
         return opened[-1]
 
     monkeypatch.setattr(folder_window, "ask", window)
     page = visit(start.StartPage(tmp_path))
     page.locator("[data-for=from]").click()
-    if answer in ("list", "cancel"):
-        name = {"list": "Use list instead", "cancel": "Cancel"}[answer]
-        page.locator("#window-open").get_by_role("button", name=name).click()
+    if answer == "cancel":
+        page.locator("#window-open").get_by_role("button", name="Cancel").click()
         until(page, lambda: opened[0]._process.poll() is not None)  # the window goes with the dialog
     expect(page.locator("#window-open")).to_have_count(0)
-    if answer in ("list", "failed"):
-        expect(page.locator("#picker")).to_be_visible()
-        page.locator("#folder-name").fill(str(raw_scans))
-        page.locator("#folder-name").press("Enter")
-        expect(page.locator("#scans-here")).to_contain_text("2 DICOM files")
-        page.get_by_role("button", name="Use this folder").click()
-    expect(page.locator("#picker:visible")).to_have_count(0)
+    if answer in ("failed", "none"):  # the path can still be entered
+        expect(page.locator("#message")).to_contain_text("Enter the path")
+        page.locator("#from").fill(str(raw_scans))
+        page.locator("#from").press("Tab")
+        expect(page.locator("#found")).to_contain_text("2 DICOM files")
     expect(page.locator("#from")).to_have_value("" if answer in ("closed", "cancel") else str(raw_scans))
 
 

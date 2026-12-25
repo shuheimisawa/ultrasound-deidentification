@@ -303,7 +303,8 @@ def test_every_page_finds_its_files_and_loads_nothing_from_elsewhere():
         script = folder.joinpath(page.replace(".html", ".js")).read_text(encoding="utf-8")
         assert "http" not in text.replace("http://www.w3.org/2000/svg", "") and "http" not in script
         used = [part.split('"')[0] for part in text.split('href="icons.svg#')[1:]]
-        assert used and all(f'id="{name}"' in icons for name in used)
+        assert all(f'id="{name}"' in icons for name in used)
+        assert bool(used) == (page == "clean.html")  # the front page has words only
         ids = [part.split('"')[0] for part in text.split(' id="')[1:]]
         assert len(ids) == len(set(ids))
         assert not [name for name in (part.split('"')[0] for part in script.split('get("')[1:]) if name not in ids]
@@ -562,12 +563,10 @@ def test_the_front_page_leads_to_the_files(raw_scans, tmp_path):
     with Server(StartPage(raw_scans)) as server:
         page = Browser(server)
         assert page.get("state") == {"begin": False, "folders": [], "folder": str(raw_scans)}
-        look = page.send("look", folder=str(raw_scans.parent))
-        assert "scans" in look["inside"] and look["above"] == str(raw_scans.parent.parent)
-        assert "2 DICOM files, 1 image and 1 video" in look["scans"]
-        assert "does not exist" in page.send("look", folder=str(tmp_path / "nowhere"))["error"]
+        assert "2 DICOM files, 1 image and 1 video" in page.send("usual", folder=str(raw_scans))["scans"]
+        assert "does not exist" in page.send("usual", folder=str(tmp_path / "nowhere"))["error"]
         (tmp_path / "empty").mkdir()
-        assert page.send("look", folder=str(tmp_path / "empty"))["scans"] == "No scans found"
+        assert page.send("usual", folder=str(tmp_path / "empty"))["scans"] == "No scans found"
         assert "no image or video" in page.send("clean", folder=str(tmp_path / "empty"))["error"]
         scans = shutil.copytree(raw_scans, tmp_path / "scans")
         assert page.send("usual", folder=str(scans))["to"] == str(tmp_path / "clean_files")

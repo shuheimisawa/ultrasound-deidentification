@@ -1,19 +1,20 @@
-/* The interface is white and grey, with one colour for the button that leads on and for what is chosen. Ultrasound is read
-   on black, so the pictures, and what lies on them or belongs to them, stay dark. */
+/* The interface is black, white and grey. Only marks on a picture have a colour, because they must stand out from tissue:
+   yellow for the border of what is kept, red for text that stays. Ultrasound is read on black, so the pictures, and what
+   lies on them or belongs to them, stay dark. Distances are 4, 8, 12, 16, 24, 32, 48 or 64 pixels. */
 :root {
   color-scheme: light;
-  --ground: #f6f8fa; --panel: #fff; --raised: #eef1f5; --higher: #e0e5eb; --line: #dce1e7;
-  --ink: #121826; --quiet: #586072; --good: #18794e; --keep: #ffd84d; --bad: #b3261e;
+  --ground: #f5f5f5; --panel: #fff; --raised: #f5f5f5; --higher: #e6e6e6; --line: #dedede;
+  --ink: #111; --quiet: #5c5c5c; --good: #111; --keep: #ffd84d; --bad: #111;
   --second: #c2560c;
   font: 13px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
 /* `main`: areas, `on-main`: words on them, `word`: words on white */
-:root { --main: #066686; --on-main: #fff; --word: #066686; --chosen: #d8e9ef; --on-chosen: #064c64; }
+:root { --main: #111; --on-main: #fff; --word: #111; --chosen: #111; --on-chosen: #fff; }
 body { accent-color: var(--word); }
 #stage, #film {
   color-scheme: dark;
-  --panel: #14181d; --raised: #1d232a; --higher: #29313a; --line: #2a323b;
-  --ink: #eef1f4; --quiet: #9ba6b2; --good: #4cc38a; --main: #eef1f4; --word: #eef1f4; --chosen: #eef1f4; --on-chosen: #0c0f12;
+  --panel: #161616; --raised: #222; --higher: #333; --line: #333; --bad: #ff5a48;
+  --ink: #f2f2f2; --quiet: #a6a6a6; --good: #f2f2f2; --main: #f2f2f2; --word: #f2f2f2; --chosen: #f2f2f2; --on-chosen: #111;
   color: var(--ink); accent-color: var(--ink);
 }
 * { box-sizing: border-box; margin: 0; }
@@ -30,13 +31,13 @@ h2 { font-size: 12px; font-weight: 600; color: var(--quiet); margin-bottom: 8px;
 
 .icon { display: block; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 button, select, input:not([type]) , input[type=text] {
-  font: inherit; color: inherit; background: var(--raised); border: 1px solid transparent; border-radius: 7px; padding: 6px 11px;
+  font: inherit; color: inherit; background: var(--raised); border: 1px solid transparent; border-radius: 2px; padding: 6px 11px;
 }
 button { cursor: pointer; transition: background 120ms, opacity 120ms; white-space: nowrap; }
 button:hover:not(:disabled) { background: var(--higher); }
 button:disabled { opacity: 0.38; cursor: default; }
 button.main { background: var(--main); color: var(--on-main); font-weight: 600; }
-button.main:hover:not(:disabled) { background: color-mix(in srgb, var(--main), #000 14%); }
+button.main:hover:not(:disabled) { background: color-mix(in srgb, var(--main), #808080 20%); }
 button.icon { padding: 5px; background: none; width: auto; height: auto; }
 :focus-visible { outline: 2px solid var(--word); outline-offset: 1px; }
 #stage:focus-visible, #stage:focus { outline: none; }
@@ -58,7 +59,7 @@ header .middle { flex: 1; display: flex; align-items: center; justify-content: c
 #scans button { display: grid; grid-template-columns: 64px 1fr; gap: 2px 9px; align-items: center; width: 100%; padding: 6px; text-align: left; background: none; margin-bottom: 2px; }
 #scans button:hover { background: var(--raised); }
 #scans button[aria-current=true] { background: var(--higher); }
-#scans .preview { grid-row: span 2; width: 64px; height: 48px; object-fit: contain; background: #000; border-radius: 4px; }
+#scans .preview { grid-row: span 2; width: 64px; height: 48px; object-fit: contain; background: #000; border-radius: 2px; }
 #scans .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; align-self: end; }
 #scans .far { display: flex; align-items: center; gap: 4px; align-self: start; font-size: 12px; color: var(--quiet); font-variant-numeric: tabular-nums; }
 #scans .far .icon { width: 14px; height: 14px; color: var(--good); stroke-width: 2.4; }
@@ -70,8 +71,8 @@ main { grid-area: main; position: relative; display: flex; flex-direction: colum
 #stage.moving { cursor: grabbing; }
 #stage.on-text { cursor: pointer; }
 #busy { position: absolute; z-index: 2; inset: 0; display: grid; place-items: center; background: rgb(255 255 255 / 60%); cursor: progress; }
-#busy div { display: grid; gap: 10px; padding: 16px 20px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; min-width: 280px; box-shadow: 0 6px 24px rgb(20 30 40 / 14%); }
-progress { width: 100%; height: 5px; appearance: none; border: 0; border-radius: 3px; background: var(--higher); overflow: hidden; }
+#busy div { display: grid; gap: 10px; padding: 16px 20px; background: var(--panel); border: 1px solid var(--line); border-radius: 2px; min-width: 280px; box-shadow: 0 6px 24px rgb(0 0 0 / 14%); }
+progress { width: 100%; height: 5px; appearance: none; border: 0; border-radius: 2px; background: var(--higher); overflow: hidden; }
 progress::-webkit-progress-bar { background: var(--higher); }
 progress::-webkit-progress-value { background: var(--main); transition: width 200ms; }
 progress::-moz-progress-bar { background: var(--main); }
@@ -82,20 +83,20 @@ progress:indeterminate::-webkit-progress-bar { background: transparent; }
 @keyframes runs { from { background-position: 125% 0; } to { background-position: -25% 0; } }
 
 #film { position: relative; display: flex; align-items: center; gap: 10px; height: 84px; padding: 0 12px; background: var(--panel); border-top: 1px solid var(--line); }
-#timeline { flex: 1; min-width: 0; height: 68px; cursor: pointer; touch-action: none; border-radius: 4px; }
+#timeline { flex: 1; min-width: 0; height: 68px; cursor: pointer; touch-action: none; border-radius: 2px; }
 #frame-now { min-width: 6.5ch; font-variant-numeric: tabular-nums; text-align: right; line-height: 1.25; }
 #frame-now b { font-size: 17px; font-weight: 600; display: block; }
 #speed { padding: 5px 6px; }
-#tip { position: absolute; bottom: 84px; z-index: 3; translate: -50%; padding: 7px 10px; background: var(--higher); border-radius: 7px; pointer-events: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
+#tip { position: absolute; bottom: 84px; z-index: 3; translate: -50%; padding: 7px 10px; background: var(--higher); border-radius: 2px; pointer-events: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .quiet-tip #tip { top: 3px; bottom: auto; padding: 2px 9px; }
 #tip p { display: flex; gap: 7px; align-items: center; }
 #tip i { width: 12px; height: 2px; border-radius: 1px; }
 
 aside { grid-area: side; overflow-y: auto; background: var(--panel); border-left: 1px solid var(--line); }
 /* A choice of a few: one is pressed */
-.choice { display: flex; gap: 2px; padding: 2px; background: var(--raised); border-radius: 8px; }
-.choice button { flex: 1; display: flex; gap: 6px; align-items: center; justify-content: center; padding: 5px 8px; background: none; border-radius: 6px; }
-.choice button[aria-pressed=true] { background: var(--chosen); color: var(--on-chosen); }
+.choice { display: flex; gap: 2px; padding: 2px; background: var(--raised); border-radius: 2px; }
+.choice button { flex: 1; display: flex; gap: 6px; align-items: center; justify-content: center; padding: 5px 8px; background: none; border-radius: 2px; }
+.choice button[aria-pressed=true], .choice button[aria-pressed=true]:hover:not(:disabled) { background: var(--chosen); color: var(--on-chosen); }
 .choice .icon { width: 17px; height: 17px; }
 #bar { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; height: 44px; padding: 0 10px; background: var(--panel); border-bottom: 1px solid var(--line); }
 #fit-alone { justify-self: start; }
@@ -121,7 +122,7 @@ aside { grid-area: side; overflow-y: auto; background: var(--panel); border-left
 #how-moving { grid-area: 1 / 2; justify-self: center; }
 body:not(.several) #how-moving { display: none; }
 .several #several { flex: 1; min-height: 0; display: grid; gap: 10px; padding: 10px; grid-template: repeat(var(--rows), minmax(0, 1fr)) / repeat(var(--columns), minmax(0, 1fr)); outline: none; }
-.tile { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 9px; overflow: hidden; }
+.tile { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 2px; overflow: hidden; }
 .tile .picture { flex: 1; min-height: 0; padding: 0; border: 0; border-radius: 0; background: #000 !important; cursor: zoom-in; }
 .tile canvas { display: block; width: 100%; height: 100%; filter: var(--light, none); }
 .tile .picture:focus-visible { outline-offset: -2px; }
@@ -159,7 +160,7 @@ aside section > button + button { margin-top: 6px; }
 [data-key]::after { content: attr(data-key); margin-left: 8px; opacity: 0.55; font-size: 11px; font-weight: 400; }
 #decide .buttons { margin-top: 6px; }
 #state { margin: 0; }
-.tile kbd { flex: none; min-width: 17px; padding: 0 4px; border-radius: 4px; background: var(--higher); color: var(--quiet); font: inherit; font-size: 11px; text-align: center; }
+.tile kbd { flex: none; min-width: 17px; padding: 0 4px; border-radius: 2px; background: var(--higher); color: var(--quiet); font: inherit; font-size: 11px; text-align: center; }
 .buttons .main { flex: 1; }
 .slider { display: grid; grid-template-columns: 74px 1fr; align-items: center; min-height: 26px; }
 .check { display: flex; gap: 8px; align-items: flex-start; margin-top: 8px; cursor: pointer; }
@@ -167,18 +168,18 @@ aside section > button + button { margin-top: 6px; }
 
 /* Over the side panel, never over the picture */
 /* Without scripts, or in a browser too old for them. No variables: such a browser may not know them */
-.no-scripts { display: block; position: fixed; z-index: 9; top: 0; left: 0; right: 0; margin: 0; padding: 10px 14px; background: #fdecea; color: #121826; border-bottom: 1px solid #b3261e; font-weight: 600; }
-#message { position: fixed; z-index: 5; right: 12px; bottom: 12px; width: 248px; display: flex; flex-wrap: wrap; align-items: center; gap: 9px; padding: 11px 14px; background: var(--ink); color: #fff; border-radius: 9px; opacity: 0; translate: 0 8px; pointer-events: none; transition: opacity 160ms, translate 160ms; }
+.no-scripts { display: block; position: fixed; z-index: 9; top: 0; left: 0; right: 0; margin: 0; padding: 10px 14px; background: #fff; color: #111; border-bottom: 2px solid #111; font-weight: 600; }
+#message { position: fixed; z-index: 5; right: 12px; bottom: 12px; width: 248px; display: flex; flex-wrap: wrap; align-items: center; gap: 9px; padding: 11px 14px; background: var(--ink); color: #fff; border-radius: 2px; opacity: 0; translate: 0 8px; pointer-events: none; transition: opacity 160ms, translate 160ms; }
 #message.visible { opacity: 1; translate: 0 0; pointer-events: auto; }
 #message span { flex: 1 0 100%; white-space: pre-wrap; max-height: 60vh; overflow-y: auto; }
 #message button { background: rgb(255 255 255 / 18%); color: inherit; padding: 3px 10px; }
 #message button:hover { background: rgb(255 255 255 / 30%); }
-#message.problem { background: #fdecea; color: var(--ink); box-shadow: inset 0 0 0 1px var(--bad); }
+#message.problem { background: #fff; color: var(--ink); box-shadow: inset 0 0 0 2px var(--ink); font-weight: 500; }
 #message.problem button { background: rgb(0 0 0 / 8%); }
 #message.problem button:hover { background: rgb(0 0 0 / 14%); }
 
-dialog { margin: auto; width: min(560px, 92vw); padding: 24px 26px; background: var(--panel); color: var(--ink); border: 0; border-radius: 16px; box-shadow: 0 12px 48px rgb(20 30 40 / 26%); }
-dialog::backdrop { background: rgb(20 28 36 / 38%); }
+dialog { margin: auto; width: min(560px, 92vw); padding: 24px 26px; background: var(--panel); color: var(--ink); border: 0; border-radius: 2px; box-shadow: 0 12px 48px rgb(0 0 0 / 26%); }
+dialog::backdrop { background: rgb(0 0 0 / 38%); }
 dialog h2 { font-size: 16px; color: var(--ink); margin-bottom: 14px; }
 dialog dl { display: grid; grid-template-columns: max-content 1fr; gap: 7px 18px; margin-bottom: 18px; }
 dialog dt { color: var(--quiet); }

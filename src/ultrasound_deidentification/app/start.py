@@ -55,10 +55,6 @@ class StartPage(FolderPage):
         """Beside the folder that was open last."""
         return self.folder
 
-    def content(self, folder: Path) -> str:
-        """The scans in a folder."""
-        return scans_in_words(folder)
-
     @changes
     def usual(self, folder: str) -> dict:
         """A folder that was chosen: what is in it, and where the copies would go."""

@@ -2,7 +2,7 @@
 
 A page in a browser may not learn the path of a chosen folder, so the program opens the dialog itself, in a separate
 process: the app continues meanwhile, and the page can close the dialog. Where a system has none, such as a computer
-that is accessed over the network, `ask` returns None, and the page shows its own list.
+that is accessed over the network, `ask` returns None, and a person enters the path on the page.
 """
 
 from __future__ import annotations

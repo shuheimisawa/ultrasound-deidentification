@@ -1,47 +1,40 @@
-/* The front page: one column with room around it, and large words. */
-body.plain { display: block; height: auto; min-height: 100vh; overflow: auto; background: var(--panel); font-size: 15px; }
-.plain main { display: block; width: min(980px, 100% - 48px); margin: 0 auto; padding: 72px 0 60px; }
+/* The front page: one column with room around it. */
+body.plain { display: block; height: auto; min-height: 100vh; overflow: auto; background: var(--panel); font-size: 15px; line-height: 24px; }
+.plain main { display: block; width: min(960px, 100% - 48px); margin: 0 auto; padding: 48px 0 64px; }
 .plain h1 { font-size: 30px; font-weight: 500; letter-spacing: -0.01em; }
 .plain h2 { font-size: 15px; color: var(--ink); }
-.plain button { border-radius: 10px; }
+.plain button { border-radius: 2px; }
 .plain #message { right: 50%; width: min(560px, 92vw); translate: 50% 8px; }
 .plain #message.visible { translate: 50% 0; }
 .plain #busy { position: fixed; }
-.link { padding: 6px 10px; background: none; color: var(--word); font-weight: 500; }
-.link:hover:not(:disabled) { background: color-mix(in srgb, var(--main), transparent 92%); }
+.link, .link:hover:not(:disabled) { padding: 0; background: none; font-weight: 500; text-decoration: underline; text-underline-offset: 4px; }
 
 .problem { color: var(--bad); }
 
-.column { width: min(620px, 100%); margin: 0 auto; }
-#step h1 { margin: 14px 0 30px; }
-#step label { display: block; margin-bottom: 7px; font-weight: 600; }
-#step p { min-height: 22px; margin: 7px 0 22px; font-size: 14px; }
-#begin { min-width: 150px; padding: 12px 26px; font-size: 15px; }
+.plain header { height: 64px; gap: 32px; padding: 0 24px; border-bottom-color: var(--ink); }
+#way { display: flex; gap: 24px; align-self: stretch; padding: 0; list-style: none; color: var(--quiet); }
+#way li { display: flex; align-items: center; }
+#way [aria-current] { color: var(--ink); font-weight: 500; box-shadow: inset 0 -3px var(--ink); }
+
+/* One row for each choice: its name on the left, and the choice beside it */
+#step h1 { margin: 0 0 32px; font-size: 32px; line-height: 40px; font-weight: 600; letter-spacing: -0.02em; }
+#step section { display: grid; grid-template-columns: 208px minmax(0, 1fr); gap: 32px; padding: 24px 0; border-top: 1px solid var(--line); }
+#step section:first-of-type { border-top-color: var(--ink); }
+#step section > label { padding-top: 8px; font-weight: 600; }
+#step section p { min-height: 24px; margin-top: 8px; }
+.go { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding-top: 24px; border-top: 1px solid var(--ink); }
 .place { display: flex; gap: 8px; }
-.place :is(input, select) { flex: 1; min-width: 0; padding: 11px 13px; background: var(--panel); border-color: #b9c1c9; border-radius: 10px; }
-.place :is(input, select):focus { outline: 2px solid var(--word); outline-offset: -1px; }
-.place button:not(.icon) { flex: none; display: flex; align-items: center; justify-content: center; gap: 8px; width: 168px; }
+.place input { flex: 1; min-width: 0; height: 40px; padding: 0 12px; background: var(--panel); border-color: #8a8a8a; }
+.place input:focus { outline: 2px solid var(--ink); outline-offset: -1px; }
+.place button, #begin { flex: none; width: 144px; height: 40px; padding: 0; border-color: var(--ink); font-weight: 500; }
+.place button { background: var(--panel); }
 
-#picker { width: min(680px, 94vw); user-select: none; -webkit-user-select: none; }
-#picker h2 { font-size: 19px; font-weight: 500; }
-#picker .place { align-items: center; margin-bottom: 10px; }
-#picker .place input { padding: 8px 12px; }
-#inside { display: grid; grid-template-columns: 1fr 1fr; align-content: start; gap: 2px 8px; height: 44vh; overflow-y: auto; }
-#inside button { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 9px 10px; background: none; text-align: left; }
-#inside button:hover { background: var(--raised); }
-#inside span { overflow: hidden; text-overflow: ellipsis; }
-#inside .icon { flex: none; color: var(--quiet); }
-#picker > p { margin: 12px 0 0; }
-#picker .buttons { margin-top: 18px; }
-#picker .buttons button { padding: 9px 20px; }
-
-#window-open { width: min(480px, 94vw); }
-#window-open h2 { font-size: 19px; font-weight: 500; }
-#window-open p { margin: 10px 0 22px; line-height: 1.6; }
-#window-open .buttons button { padding: 9px 20px; }
+#window-open { width: min(480px, 94vw); padding: 32px; border: 1px solid var(--ink); }
+#window-open h2 { font-size: 20px; line-height: 28px; font-weight: 600; margin-bottom: 8px; }
+#window-open .buttons { margin-top: 24px; }
 
 .found { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
-.found .link { flex: none; margin-top: 2px; font-size: 14px; }
+.found .link { flex: none; margin-top: 8px; }
 
 .title { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; min-height: 44px; margin-bottom: 22px; }
 .plain .buttons { gap: 8px; }
@@ -51,6 +44,7 @@ body.plain { display: block; height: auto; min-height: 100vh; overflow: auto; ba
 .plain h3 { margin: 18px 0 4px; font-size: 14px; font-weight: 600; }
 
 @media (max-width: 760px) {
-  .place button:not(.icon) { width: auto; }
-  #inside { grid-template-columns: 1fr; }
+  #step section { grid-template-columns: 1fr; gap: 8px; }
+  .place, .go { flex-wrap: wrap; }
+  .place input { flex-basis: 100%; }
 }

@@ -4,7 +4,7 @@ import { showGallery } from "./gallery.js";
 import { inside, last, parent, pickFolder } from "./picker.js";
 
 const STEP = "clean";
-const TITLES = { from: "Original scans", to: "Output folder" };
+const TITLES = { from: "Input folder", to: "Output folder" };
 const NOTHING = "No scans found"; // as the server says it
 
 const state = await askJson("state");
@@ -13,7 +13,7 @@ let usual = "",
 
 /** The folders of the last time. */
 function show([from = "", to = ""]) {
-  get("found").textContent = get("to-how").textContent = "";
+  get("found").textContent = "";
   get("view").hidden = true;
   [get("from").value, get("to").value, usual, ownPlace] = [from, to, to, false];
   check();
@@ -50,18 +50,9 @@ async function folderChosen() {
 // ---- choosing a folder
 
 async function pick(which) {
-  const saves = which === "to",
-    now = get(which).value.trim();
-  const name = last(usual) || "results",
-    chosen = await pickFolder({
-      title: TITLES[which],
-      // the folder for the results is a new one as a rule, so it is chosen where that will be
-      from: saves ? parent(now) : now,
-      ...(saves && {
-        button: "Save here",
-        words: (_, empty) => (empty ? "Saves in this folder" : `Creates the folder ${name} here`),
-      }),
-    });
+  const now = get(which).value.trim(),
+    // the folder for the results is a new one as a rule, so it is chosen where that will be
+    chosen = await pickFolder({ title: TITLES[which], from: which === "to" ? parent(now) : now });
   if (!chosen) return;
   const { folder, empty } = chosen;
   if (which === "from") {
@@ -70,7 +61,7 @@ async function pick(which) {
     await folderChosen();
   } else {
     // a new folder was made for them, or one is made in it
-    get("to").value = empty ? folder : inside(folder, name);
+    get("to").value = empty ? folder : inside(folder, last(usual) || "results");
     ownPlace = true;
   }
   showEnds();

@@ -1,22 +1,20 @@
-"""Selection of a folder, with the dialog of the system or the list of `picker.js`, and a summary of its content."""
+"""Selection of a folder with the dialog of the system, and a summary of its content."""
 
 from __future__ import annotations
 
 import os
 from collections import Counter
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from pathlib import Path
 
 from ultrasound_deidentification.app import folder_window
 from ultrasound_deidentification.app.gallery import Gallery
 from ultrasound_deidentification.app.server import File, Page, changes, reads
-from ultrasound_deidentification.files import DataError
 from ultrasound_deidentification.names import is_outline
 from ultrasound_deidentification.originals import is_hidden, kind_of, no_folder
 from ultrasound_deidentification.who_is_who import PRIVATE_FOLDER
 
 ENOUGH = 10_000  # files that are counted before the page says "more than"
-MANY = 500  # folders shown at once
 PATIENCE = 20  # seconds until the page asks again for the answer of a window: browsers give up after some minutes
 
 
@@ -30,24 +28,14 @@ class FolderPage(Page):
         """The folder in which choosing begins."""
         raise NotImplementedError
 
-    def content(self, folder: Path) -> str:
-        """What is in a folder that may be chosen, in words."""
-        raise NotImplementedError
-
     def close(self) -> None:
         """Another page takes over, or the app ends."""
         super().close()
         self.close_window()
 
     @changes
-    def look(self, folder: str = "") -> dict:
-        """What the list shows of a folder."""
-        # Without a folder, the list begins where the last one was. That one can be gone: a drive that was unplugged
-        return look_into(folder or _nearest("", self.begins_in()), self.content)
-
-    @changes
     def open_window(self, title: str, folder: str = "") -> dict:
-        """Open the folder window of the system. `opens`: False if it has none, and the page shows its own list."""
+        """Open the folder window of the system. `opens`: False if it has none, and the path is entered."""
         self.close_window()
         self._window = folder_window.ask(title, _nearest(folder, self.begins_in()))
         return {"opens": self._window is not None}
@@ -125,25 +113,6 @@ def existing_folder(name: str | Path) -> Path:
     if not str(name).strip() or not path.is_dir():
         raise no_folder(path)
     return path.resolve()
-
-
-def look_into(folder: str | Path, content: Callable[[Path], str]) -> dict:
-    """The folders in a folder, and its `content` in words."""
-    path = existing_folder(folder)
-    try:
-        inside = sorted(
-            (each.name for each in path.iterdir() if each.is_dir() and not is_hidden(Path(each.name))), key=str.lower
-        )
-    except PermissionError:
-        raise DataError("Access to this folder is denied.") from None
-    return {
-        "folder": str(path),
-        "above": str(path.parent) if path.parent != path else None,
-        "inside": inside[:MANY],
-        "more": max(0, len(inside) - MANY),
-        "empty": is_empty(path),
-        "scans": content(path),
-    }
 
 
 def _files(folder: Path) -> Iterator[Path]:

@@ -15,6 +15,4 @@
   <symbol id="whole" viewBox="0 0 20 20"><path d="M4 8V4h4M12 4h4v4M16 12v4h-4M8 16H4v-4"/></symbol>
   <symbol id="six" viewBox="0 0 20 20"><path d="M3 5h3.4v4H3zM8.3 5h3.4v4H8.3zM13.6 5H17v4h-3.4zM3 11h3.4v4H3zM8.3 11h3.4v4H8.3zM13.6 11H17v4h-3.4z"/></symbol>
   <symbol id="all" viewBox="0 0 20 20"><path d="M3.5 3.5h2.6v2.6H3.5zM8.7 3.5h2.6v2.6H8.7zM13.9 3.5h2.6v2.6h-2.6zM3.5 8.7h2.6v2.6H3.5zM8.7 8.7h2.6v2.6H8.7zM13.9 8.7h2.6v2.6h-2.6zM3.5 13.9h2.6v2.6H3.5zM8.7 13.9h2.6v2.6H8.7zM13.9 13.9h2.6v2.6h-2.6z"/></symbol>
-  <symbol id="folder" viewBox="0 0 20 20"><path d="M3 15.5v-11h5l1.5 2H17v9z"/></symbol>
-  <symbol id="up" viewBox="0 0 20 20"><path d="M10 15.5v-11M5.5 9 10 4.5 14.5 9"/></symbol>
 </svg>

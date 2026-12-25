@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Ultrasound</title>
+<title>De-identification</title>
 <link rel="icon" href="icon.svg">
 <link rel="stylesheet" href="app.css">
 <link rel="stylesheet" href="plain.css">
@@ -13,17 +13,28 @@
 </head>
 <body class="plain">
 <noscript class="no-scripts">This page does not work in this browser. It needs JavaScript and a current version of Chrome, Edge, Firefox or Safari.</noscript>
+<header>
+  <b>De-identification</b>
+  <ol id="way" aria-label="Steps"><li aria-current="step">Setup</li><li>Review</li></ol>
+</header>
 <main>
-  <form id="step" class="column">
-    <h1>De-identification</h1>
-    <label for="from">Original scans</label>
-    <div class="place"><input id="from" type="text" autocomplete="off" spellcheck="false" placeholder="No folder chosen"><button type="button" data-for="from"><svg class="icon"><use href="icons.svg#folder"/></svg>Choose folder</button></div>
-    <div class="found"><p id="found" class="quiet" role="status"></p><button id="view" class="link" type="button" hidden>View all images</button></div>
-    <label for="to">Output folder for de-identified copies</label>
-    <div class="place"><input id="to" type="text" autocomplete="off" spellcheck="false" placeholder="Next to the input folder"><button type="button" data-for="to"><svg class="icon"><use href="icons.svg#folder"/></svg>Change</button></div>
-    <p class="quiet" id="to-how"></p>
-    <div class="buttons"><button id="begin" type="submit" class="main">Start</button></div>
-    <p class="quiet">All data are processed locally. Original files are never modified.</p>
+  <form id="step">
+    <h1>Setup</h1>
+    <section>
+      <label for="from">Input folder</label>
+      <div>
+        <div class="place"><input id="from" type="text" autocomplete="off" spellcheck="false" placeholder="No folder selected"><button type="button" data-for="from">Open folder</button></div>
+        <div class="found"><p id="found" class="quiet" role="status"></p><button id="view" class="link" type="button" hidden>View all images</button></div>
+      </div>
+    </section>
+    <section>
+      <label for="to">Output folder</label>
+      <div>
+        <div class="place"><input id="to" type="text" autocomplete="off" spellcheck="false" placeholder="Next to the input folder"><button type="button" data-for="to">Change folder</button></div>
+        <p class="quiet">Original files are never modified.</p>
+      </div>
+    </section>
+    <div class="go"><p class="quiet">Everything runs on this computer.</p><button id="begin" type="submit" class="main">Start</button></div>
   </form>
   <div id="busy" hidden><div><span></span><progress></progress></div></div>
 </main>

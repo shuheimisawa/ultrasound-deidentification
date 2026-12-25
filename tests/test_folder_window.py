@@ -53,15 +53,15 @@ def computer(monkeypatch):
 )
 def test_every_system_opens_its_own_window(computer, tmp_path, system, desktop, programs, opened):
     computer(system, desktop, programs)
-    command = folder_window._command("Original scans", tmp_path)
-    assert command[0] == opened and any("Original scans" in part for part in command)
+    command = folder_window._command("Input folder", tmp_path)
+    assert command[0] == opened and any("Input folder" in part for part in command)
     assert any(str(tmp_path) in part for part in command)
 
 
 @pytest.mark.parametrize("programs", [(), ("zenity",)], ids=["no program", "no screen"])
-def test_without_a_window_the_page_shows_its_list(computer, tmp_path, programs):
+def test_without_a_window_there_is_nothing_to_wait_for(computer, tmp_path, programs):
     computer("linux", programs=programs, screen=not programs)
-    assert ask("Original scans", tmp_path) is None
+    assert ask("Input folder", tmp_path) is None
 
 
 def test_a_name_never_becomes_part_of_a_program(computer, tmp_path):
@@ -147,7 +147,7 @@ def test_the_page_learns_what_was_chosen(page, tmp_path):
     (full / "inside").mkdir(parents=True)
     for chosen, is_empty in ((full, False), (full / "inside", True)):
         page.program = f"import time; time.sleep(0.5); print({str(chosen)!r})"
-        assert page.open_window("Original scans", str(full / "not there" / "deeper")) == {"opens": True}
+        assert page.open_window("Input folder", str(full / "not there" / "deeper")) == {"opens": True}
         assert page.window() == {"waits": True}
         while (answer := page.window()).get("waits"):
             pass
@@ -165,22 +165,21 @@ def test_the_files_of_this_program_are_no_scans(tmp_path, monkeypatch):
     assert scans_in_words(tmp_path / "scans") == "3 images"
 
 
-def test_the_list_begins_in_a_folder_that_exists(tmp_path):
+def test_choosing_begins_in_a_folder_that_exists(page, tmp_path):
     """Where the last folder was, there may be nothing any more: a drive that was unplugged, a home folder that is
-    on the network. The list of the page is the only way to choose where the system has no window."""
-    (tmp_path / "scans").mkdir()
-    page = StartPage(tmp_path / "unplugged" / "scans")
-    assert page.look()["folder"] == str(tmp_path.resolve())
-    assert page.look(str(tmp_path / "scans"))["folder"] == str((tmp_path / "scans").resolve())
+    on the network. What a person has typed is never replaced by another folder."""
+    page.folder = tmp_path / "unplugged" / "scans"
+    page.open_window("Input folder")
+    assert page.began == [tmp_path]
     with pytest.raises(DataError, match="does not exist"):
-        page.look(str(tmp_path / "unplugged"))  # what a person has typed is never replaced by another folder
+        page.usual(str(tmp_path / "unplugged"))
 
 
 def test_no_window_stays_open_when_the_page_ends(page):
     page.program = "import time; time.sleep(60)"
-    page.open_window("Original scans")
+    page.open_window("Input folder")
     first = page._window._process
-    page.open_window("Original scans")  # a second one takes the place of the first
+    page.open_window("Input folder")  # a second one takes the place of the first
     second = page._window._process
     assert first.wait(20) != 0 and second.poll() is None
     page.close()

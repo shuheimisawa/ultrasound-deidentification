@@ -607,7 +607,7 @@ def saved(cleaning, monkeypatch) -> Iterator[tuple[Browser, threading.Event]]:
     """A page whose clean files are written. The last search in them waits for the event."""
     page, session = cleaning
     go_on, really = threading.Event(), privacy_check._details
-    monkeypatch.setattr(privacy_check, "_details", lambda path: go_on.wait(60) and really(path))
+    monkeypatch.setattr(privacy_check, "_details", lambda *asked: go_on.wait(60) and really(*asked))
     for i in range(len(session.items)):
         session.approve(i)
     page.send("save")
@@ -634,7 +634,7 @@ def test_saving_again_begins_a_new_last_search(saved):
 
 
 def test_a_last_search_that_fails_says_so(clean_scans, monkeypatch):
-    def broken(*_):
+    def broken(*_, **__):
         raise OSError("Testcase_Anna.dcm")
 
     monkeypatch.setattr("ultrasound_deidentification.app.last_search.find_patient_details", broken)

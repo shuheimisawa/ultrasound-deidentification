@@ -178,17 +178,20 @@ NOT_PROOF = (
     "The absence of findings does NOT prove that the files are free of identifiers. Text over tissue can be missed, in "
     "particular if it is faint or handwritten. Inspect the files visually before sharing them."
 )
+NOT_SEARCHED = "The images were not searched for text, as selected in Setup."
 
 
 class Findings(list):
     """A list of Finding that always prints with a reminder of what such a search can and cannot do."""
 
-    def __init__(self, found: Iterable[Finding] = ()):
+    def __init__(self, found: Iterable[Finding] = (), searches_text: bool = True):
         super().__init__(found)
+        self.searches_text = searches_text
         self.chosen: Counter = Counter()  # option -> files that keep its fields, with values that look harmless
 
     def __str__(self) -> str:
         chosen = [f"Retained on request: {what}, in {counted(n, 'file')}." for what, n in sorted(self.chosen.items())]
+        chosen += [NOT_SEARCHED] * (not self.searches_text)
         if not self:
             return "\n".join([*chosen, f"The check has no {'further ' * bool(chosen)}findings. {NOT_PROOF}"])
         groups = defaultdict(list)
@@ -206,12 +209,16 @@ class Findings(list):
 
 
 def find_patient_details(
-    folder: str | Path, progress: Callable[[int, int], None] | None = None, known_folders: Iterable[str] = ()
+    folder: str | Path,
+    progress: Callable[[int, int], None] | None = None,
+    known_folders: Iterable[str] = (),
+    search_text: bool = True,
 ) -> Findings:
     """Search every file of a folder for residual identifiers, hidden files included.
 
     The values themselves are never shown. Finding nothing is not proof that there is nothing. `known_folders`: folder
-    names that a person has chosen, such as the classes.
+    names that a person has chosen, such as the classes. `search_text`: whether the network looks for text in the
+    images, which is pointless where text stays on purpose. Everything else is searched all the same.
     """
     root = Path(folder).resolve()
     inside = look_into(root)
@@ -224,7 +231,7 @@ def find_patient_details(
             if is_hidden(path.relative_to(root)):
                 found.append(Finding(named, "hidden files, which were not searched", path=path))
                 return found
-            for what, where in _details(path):
+            for what, where in _details(path, search_text):
                 found.append(Finding(named, what, where, path))
         except Exception as error:  # noqa: BLE001 - keep what was found before the file became unreadable
             why = reason(error) if isinstance(error, FileProblem) else ""
@@ -235,10 +242,13 @@ def find_patient_details(
 
     folders = [(f"folder {number}", path) for number, path in enumerate(inside.folders, 1)]
     findings = Findings(
-        Finding(named, "folder names with words or numbers that may identify a patient", path=path)
-        for named, path in folders
-        if path.name.lower() not in known
-        and not _folder_passes(path.name, "" if path.parent == root else path.parent.name)
+        (
+            Finding(named, "folder names with words or numbers that may identify a patient", path=path)
+            for named, path in folders
+            if path.name.lower() not in known
+            and not _folder_passes(path.name, "" if path.parent == root else path.parent.name)
+        ),
+        search_text,
     )
     others = [("the folder itself", root), *folders, *((shown_name(path), path) for path in inside.others)]
     findings += [Finding(named, what, path=path) for named, path in others for what in _around(path, inside)]
@@ -275,7 +285,7 @@ def _folder_passes(name: str, around: str) -> bool:
     return is_new_folder(name, around) or _name_passes(name)
 
 
-def _details(path: Path) -> Iterator[tuple[str, str]]:
+def _details(path: Path, search_text: bool) -> Iterator[tuple[str, str]]:
     # (what, where) of every possible patient detail in one file
     if private := _private_list(path):
         yield private, ""
@@ -316,16 +326,18 @@ def _details(path: Path) -> Iterator[tuple[str, str]]:
         yield from nifti_parts(path)
         pixels = read_pixels(path)
         grey = pixels.frames if pixels.finished else to_grey_levels(pixels.frames)
-        yield from _text_details(grey.astype("uint8"))
+        if search_text:
+            yield from _text_details(grey.astype("uint8"))
         # The fractions of the darkest level can hold text that no screen shows. In pictures as dark as this one, the
         # search counts only whole lines of letters
-        if (grey % 1).any() and any(text_in_frames((grey.clip(0, 1) * (DARK - 1)).astype("uint8"))):
+        if search_text and (grey % 1).any() and any(text_in_frames((grey.clip(0, 1) * (DARK - 1)).astype("uint8"))):
             yield "burned-in text that is too dark to be visible", ""
         yield from kept
     elif kind := kind_of(path):
         yield from {"DICOM": _dicom_details, "photo": photo_parts, "video": video_parts}[kind](path)
         with opened(path, kind) as picture:
-            yield from _text_details(picture.frames)
+            if search_text:
+                yield from _text_details(picture.frames)
         yield from kept
     else:
         yield "files that are not images. They were not searched and require manual inspection", ""

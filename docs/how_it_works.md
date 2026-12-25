@@ -98,7 +98,7 @@ automatically: `search.fingerprint` changes with both files.
 | Network | Effect | Message |
 |---|---|---|
 | Region | `find_area._network` returns `None`, `by_network` returns `None`, and the rules propose every region | `deidentify.NO_REGION_NETWORK`, a note of the session |
-| Text | `text_search._network` raises, so every search fails and no file can be approved: a file never passes as free of text without a search. With *Text* switched off, files can be approved, and the check of the copies reports that it could not read them | `deidentify.NO_TEXT_NETWORK`, a note of the session |
+| Text | `text_search._network` raises, so every search fails and no file can be approved: a file never passes as free of text without a search. With *Text* switched off, it is not needed | `deidentify.NO_TEXT_NETWORK`, a note of the session |
 
 ## Order of the work in the background
 
@@ -149,7 +149,7 @@ Each rule has one place that enforces it, and a test that fails without it.
 | Every change after an approval withdraws it | `Session._change` | `test_cleaning.py::test_every_change_withdraws_the_approval` |
 | An approval covers what the person saw, never more | `CleanPage._approve` compares corners and retained text with the page; `Item.shows_more` | `test_app.py::test_approving_and_taking_it_back`, `test_app.py::test_several_files_at_once`, `test_approvals.py` |
 | No copy while files are still being opened | `Session.export`: `is_complete` | `test_background.py::test_what_is_found_after_the_approval_becomes_black` |
-| With *Text* switched off, the text network does not run while files are opened and reviewed, and the review says so | `deidentify._open`; `item.TEXT_STAYS` | `test_output.py::test_text_that_stays_is_not_searched_for` |
+| With *Text* switched off, the text network never runs, neither in the review nor in the check of the copies, and both say so | `deidentify._open`, `CleanPage.save`; `item.TEXT_STAYS`, `privacy_check.NOT_SEARCHED` | `test_output.py::test_text_that_stays_is_not_searched_for`, `test_output.py::test_the_check_of_the_copies_does_not_search_for_text_that_stays` |
 | A file that nobody searched for text never passes for one without text | `Found.text` is `None`, and `deidentify._open` then searches | `test_output.py::test_a_file_that_was_not_searched_does_not_pass_for_one_without_text` |
 | A decision made under another setting does not count | `Session._apply_saved_decision` | `test_output.py::test_a_decision_counts_only_under_the_setting_it_was_made_with` |
 | A copy does not claim to be free of names if a setting leaves more in it | `Item.text_may_stay` | `test_output.py::test_a_copy_with_more_in_it_does_not_claim_to_be_free_of_names` |

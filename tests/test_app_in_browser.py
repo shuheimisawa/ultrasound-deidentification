@@ -206,7 +206,7 @@ def test_a_click_in_a_long_list_opens_that_file(visit, tmp_path):
 
 def test_the_result_of_the_last_search_comes_to_the_page_that_is_open(visit, raw_scans, tmp_path, monkeypatch):
     go_on, really = threading.Semaphore(0), privacy_check._details
-    monkeypatch.setattr(privacy_check, "_details", lambda path: go_on.acquire(timeout=60) and really(path))
+    monkeypatch.setattr(privacy_check, "_details", lambda *asked: go_on.acquire(timeout=60) and really(*asked))
     session = load_files(shutil.copytree(raw_scans, tmp_path / "scans"))
     for i in range(len(session.items)):
         session.approve(i)

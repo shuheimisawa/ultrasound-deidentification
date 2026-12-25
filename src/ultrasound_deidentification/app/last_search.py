@@ -11,10 +11,14 @@ from ultrasound_deidentification.text_search import Stopped
 
 
 class LastSearch:
-    """Searches the de-identified files of a folder for residual identifiers, in the background. Starts immediately."""
+    """Searches the de-identified files of a folder for residual identifiers, in the background. Starts immediately.
 
-    def __init__(self, folder: Path):
-        self.folder, self.was_told = folder, False  # whether a page has got the result
+    `search_text`: whether it looks for text in the images, too.
+    """
+
+    def __init__(self, folder: Path, search_text: bool = True):
+        self.folder, self.search_text = folder, search_text
+        self.was_told = False  # whether a page has got the result
         self._progress, self._result, self._stopped = (0, 0), None, False
         threading.Thread(target=self._run, name="ultrasound_deidentification last search", daemon=True).start()
 
@@ -31,7 +35,7 @@ class LastSearch:
 
     def _run(self) -> None:
         try:
-            found = find_patient_details(self.folder, self._report)
+            found = find_patient_details(self.folder, self._report, search_text=self.search_text)
             self._result = not found, str(found)
         except Stopped:
             pass

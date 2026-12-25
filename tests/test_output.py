@@ -10,6 +10,7 @@ import cv2
 import pydicom
 import pytest
 
+from test_app import when
 from test_approvals import named  # noqa: F401 - a fixture
 from test_background import finished
 from test_cleaning import approved, dicom, files_in, photo, picture
@@ -39,7 +40,7 @@ from ultrasound_deidentification.output_folders import (
     rows_to_show,
     with_earlier,
 )
-from ultrasound_deidentification.privacy_check import find_patient_details
+from ultrasound_deidentification.privacy_check import NOT_PROOF, NOT_SEARCHED, find_patient_details
 from ultrasound_deidentification.search import FOUND_FILE
 from ultrasound_deidentification.session import DECISIONS_FILE
 from ultrasound_deidentification.tables import read_rows
@@ -282,6 +283,21 @@ def test_text_that_stays_is_not_searched_for(region, raw_scans, tmp_path, search
     assert "text was not removed" in summary and "not searched for" in summary
     load_files(folder)
     assert searches  # the same count sees the search where there is one
+
+
+@pytest.mark.parametrize("remove_text", [False, True])
+def test_the_check_of_the_copies_does_not_search_for_text_that_stays(remove_text, named, searches):  # noqa: F811
+    session = load_files(named, remove_text=remove_text)
+    session.approve(0)
+    searches.clear()
+    page = CleanPage(session)
+    page.save()
+    when(lambda: page.last_search.state()["over"])
+    said = page.last_search.state()["found"]
+    assert bool(searches) == remove_text and (NOT_SEARCHED in said) != remove_text and NOT_PROOF in said
+    folder = page.last_search.folder
+    (folder / "Testcase_Anna.txt").write_text("a name")  # everything else is still searched
+    assert find_patient_details(folder, search_text=False)
 
 
 def test_a_screen_that_was_not_searched_is_not_proposed_as_a_whole(named, monkeypatch):  # noqa: F811

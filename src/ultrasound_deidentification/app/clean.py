@@ -257,7 +257,9 @@ class CleanPage(Page):
             summary = self.session.export(
                 self.out_dir, progress=self.report, options=self.options, folders=self.folders
             )
-            self.last_search = LastSearch(summary.out_dir)
+            self.last_search = LastSearch(
+                summary.out_dir, search_text=not any(item.keeps_text for item in self.session.items)
+            )
         return {
             "summary": str(summary),
             "fields": summary.fields,

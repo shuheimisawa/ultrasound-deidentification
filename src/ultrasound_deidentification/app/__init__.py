@@ -5,6 +5,7 @@ All data stay on this computer. The command `ultrasound-deidentification` opens 
 
 from __future__ import annotations
 
+from ultrasound_deidentification import find_area, graphics
 from ultrasound_deidentification.app.server import Page, Server
 
 __all__ = ["Page", "Server", "run"]
@@ -12,6 +13,7 @@ __all__ = ["Page", "Server", "run"]
 
 def run(page: Page, open_browser: bool = True, port: int = 0) -> None:
     """Show a page in the browser until Ctrl+C is pressed in the terminal."""
+    find_area.warm_up()
     with Server(page, port) as server:
         # The address is printed in any case: some systems report an open browser although none appears
         opened = open_browser and server.open_browser()
@@ -21,6 +23,8 @@ def run(page: Page, open_browser: bool = True, port: int = 0) -> None:
             "Leave this window open, and press Ctrl+C here to end the app.",
             flush=True,
         )
+        if advice := graphics.advice():
+            print(advice, flush=True)
         try:
             server.wait()
         except KeyboardInterrupt:

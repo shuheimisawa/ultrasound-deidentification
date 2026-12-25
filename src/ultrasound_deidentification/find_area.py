@@ -20,6 +20,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from ultrasound_deidentification import graphics
 from ultrasound_deidentification._slicer.image_area import (
     SECOND,
     Corners,
@@ -329,12 +330,26 @@ def area_map(picture: np.ndarray) -> tuple[np.ndarray, float]:
     network is guessing.
     """
     square, (x, y, w, h) = _in_square(picture)
-    network, maps = _network(), []
-    for seen in (square, square[..., ::-1]):
-        network.setInput(np.ascontiguousarray(seen))
-        maps.append(network.forward().reshape(SIDE, SIDE))
+    maps = [_seen_by_network(np.ascontiguousarray(seen)) for seen in (square, square[..., ::-1])]
     level, mirrored = maps[0][y : y + h, x : x + w], maps[1][:, ::-1][y : y + h, x : x + w]
     return (level + mirrored) / 2, overlap(level > 0.5, mirrored > 0.5)
+
+
+def _seen_by_network(square: np.ndarray) -> np.ndarray:
+    if (level := graphics.run(MODEL, square)) is None:
+        network = _network()
+        network.setInput(square)
+        level = network.forward()
+    return level.reshape(SIDE, SIDE)
+
+
+def warm_up() -> None:
+    """Begin to use the graphics card before the first file is there, because loading its libraries takes a second. The
+    network for text follows with the first picture that is searched, if one is."""
+    if graphics.may_be_used() and is_usable():
+        rows, columns = np.mgrid[:SIDE, :SIDE]
+        picture = np.where(np.hypot(rows, columns - SIDE / 2) < 0.8 * SIDE, 40 + (rows * columns) % 120, 0)
+        graphics.prepare(MODEL, _in_square(picture.astype(np.uint8))[0])
 
 
 def is_usable() -> bool:

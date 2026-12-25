@@ -225,6 +225,20 @@ Of the three missed red identifiers, two were 10 pixels high and nearly illegibl
 **De-identification** of a cine loop of 200 frames with 1024 x 768 pixels, on the CPU only: 13 ms per frame to read the
 file and to detect the region and the text, and 7 ms to write and check the de-identified file.
 
+**With a graphics card.** 40 cine loops and images from scanners, chosen at random, with 2,168 frames in total, on a
+computer with 24 cores and an NVIDIA RTX 5080. The two runs with the card differed by less than 10%; the first of them
+is shown:
+
+| Step | Processor only | With the graphics card |
+|---|---:|---:|
+| Open the files, detect the regions and the text | 31.0 s | 6.9 s |
+| Write 40 copies | 2.6 s | 2.6 s |
+| Check the copies | 28.1 s | 3.9 s |
+| Highest memory of the program | 2.3 GB | 3.0 GB |
+
+Both ways gave the same findings. In 4.27 million cells of real images, no score of the card fell on another side of a
+threshold than that of the processor, and the largest difference was 0.00002.
+
 **The app on a low-performance computer.** App and browser were limited to a third of one core and 2 GB of memory, which
 by its PassMark single-core score corresponds to a laptop with an Intel Celeron N4020. This is an emulation; no such
 device was tested. A script, not in the repository, operated the pages in Chromium with 5 cine loops of 100 frames and

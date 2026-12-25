@@ -1,0 +1,117 @@
+"""The graphics card may only make the search faster. With whatever goes wrong there, the processor does the work."""
+
+import sys
+import types
+
+import cv2
+import numpy as np
+import pytest
+
+from ultrasound_deidentification import find_area, graphics, text_search
+
+CARD = "CUDAExecutionProvider"
+
+
+@pytest.fixture(autouse=True)
+def anew(monkeypatch):
+    monkeypatch.setattr(graphics, "_ready", {})
+    monkeypatch.setattr(graphics, "_begun", {})
+    monkeypatch.setattr(graphics, "_is_off", False)
+
+
+class Network:
+    """In place of a network on the card: OpenCV, whose answer `changed` can change."""
+
+    asked = 0
+    changed = staticmethod(lambda found: found)
+
+    def __init__(self, path, providers):
+        self.network, self.providers = cv2.dnn.readNet(path), [CARD]
+
+    def get_providers(self):
+        return self.providers
+
+    def get_inputs(self):
+        return [types.SimpleNamespace(name="picture")]
+
+    def run(self, _, pictures):
+        Network.asked += 1
+        self.network.setInput(pictures["picture"])
+        return [Network.changed(self.network.forward().copy())]
+
+
+@pytest.fixture
+def card(monkeypatch):
+    package = types.ModuleType("onnxruntime")
+    package.__spec__ = types.SimpleNamespace(name="onnxruntime")
+    package.get_available_providers = lambda: [CARD]
+    package.InferenceSession = Network
+    package.preload_dlls = package.disable_telemetry_events = lambda: None
+    package.set_default_logger_severity = lambda level: None
+    monkeypatch.setitem(sys.modules, "onnxruntime", package)
+    monkeypatch.setattr(Network, "asked", 0)
+    monkeypatch.setattr(Network, "changed", staticmethod(lambda found: found))
+    return package
+
+
+def picture():
+    drawn = np.zeros((200, 300), np.uint8)
+    return cv2.putText(drawn, "TESTCASE", (20, 60), cv2.FONT_HERSHEY_SIMPLEX, 1, 200, 2)
+
+
+def loaded(model):
+    graphics._begun[model].join(60)
+    return graphics.is_ready(model)
+
+
+def test_the_card_finds_the_same_text(card):
+    by_processor = text_search.text_boxes(picture())  # and loads the network
+    assert by_processor and loaded(text_search.MODEL)
+    before = Network.asked
+    assert text_search.text_boxes(picture()) == by_processor and Network.asked > before
+
+
+def test_both_networks_use_the_card(card):
+    find_area.warm_up()
+    assert loaded(find_area.MODEL) and not graphics.is_ready(text_search.MODEL)  # nobody has asked for text yet
+
+
+@pytest.mark.parametrize("wrong", [lambda found: found + 0.01, lambda found: found * np.nan])
+def test_a_card_with_other_results_is_not_used(wrong, card, monkeypatch):
+    monkeypatch.setattr(Network, "changed", staticmethod(wrong))
+    text_search.text_boxes(picture())
+    assert not loaded(text_search.MODEL) and not graphics.may_be_used()
+
+
+def _full(_):
+    raise RuntimeError("Failed to allocate memory")
+
+
+@pytest.mark.parametrize("fails", [_full, lambda found: found * np.nan])
+def test_the_processor_goes_on_if_the_card_fails_later(fails, card, monkeypatch):
+    expected = text_search.text_boxes(picture())
+    assert loaded(text_search.MODEL)
+    monkeypatch.setattr(Network, "changed", staticmethod(fails))
+    assert text_search.text_boxes(picture()) == expected and not graphics.may_be_used()
+
+
+@pytest.mark.parametrize("how", ["no package", "no card", "falls back", "breaks"])
+def test_without_a_card_the_processor_does_it(how, card, monkeypatch):
+    if how == "no package":
+        monkeypatch.setitem(sys.modules, "onnxruntime", None)
+        monkeypatch.setattr(graphics, "find_spec", lambda name: None)
+    elif how == "no card":
+        card.get_available_providers = lambda: ["CPUExecutionProvider"]
+    elif how == "falls back":  # the package does so without an error
+        monkeypatch.setattr(Network, "get_providers", lambda self: ["CPUExecutionProvider"])
+    else:
+        card.preload_dlls = lambda: _full(None)
+    assert text_search.text_boxes(picture())
+    assert not loaded(text_search.MODEL) and not graphics.may_be_used()
+
+
+@pytest.mark.parametrize("has_package, has_card", [(True, True), (False, True), (False, False)])
+def test_the_advice_comes_only_if_it_helps(has_package, has_card, monkeypatch):
+    monkeypatch.setattr(graphics, "find_spec", lambda name: has_package or None)
+    monkeypatch.setattr(graphics.shutil, "which", lambda name: has_card or None)
+    assert bool(graphics.advice()) == (has_card and not has_package)

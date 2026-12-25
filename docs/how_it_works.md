@@ -93,6 +93,17 @@ it), and repeat `scripts/measure_area.py` or `scripts/measure_text_search.py`, b
 [measurements.md](measurements.md) describe the present networks. Saved results of earlier searches are discarded
 automatically: `search.fingerprint` changes with both files.
 
+### On a graphics card
+
+`graphics.run` runs both networks on an NVIDIA card if the packages of `ultrasound-deidentification[gpu]` are installed.
+Otherwise it returns `None`, and OpenCV runs them on the processor, as on every Mac. The files of the networks are the
+same. Loading happens in the background, and the processor works until it is finished. Three rules keep the result the
+same (`test_graphics.py`):
+
+- The card is used for a network only after it gave the same scores as the processor for one picture, to within 0.001.
+- After any error, or a score that is no number, the processor does that picture and all later ones.
+- With *Text* switched off, the text network is not loaded onto the card either.
+
 ### A missing or damaged network
 
 | Network | Effect | Message |
@@ -105,7 +116,7 @@ automatically: `search.fingerprint` changes with both files.
 | What | Where | Order and limit |
 |---|---|---|
 | Files are opened | thread pool in `deidentify._Opening.run` | at most 32 files open (`FILES`); `_Room` admits a file only while the frames of all open files, the largest not counted, fit into `ROOM` bytes |
-| Files are decoded, and both networks run | `text_search.networks`, 2 or 3 threads (`NETWORKS`), each with its own networks | the task that is due first: the region of the next 11 files (`AHEAD`), then the text of the file on the screen and those after it, then the text of files that the person has passed |
+| Files are decoded, and both networks run | `text_search.networks`, 2 or 3 threads (`NETWORKS`), each with its own networks, or up to 4 (`WITH_CARD`) that share those on a graphics card | the task that is due first: the region of the next 11 files (`AHEAD`), then the text of the file on the screen and those after it, then the text of files that the person has passed |
 | Files reach the session | `Session.arrived` | in the order of the folder; a file arrives when its region is known, before its text |
 | Text of a file is known | `Session.searched`, or `Session.not_searched` after an error | any order; `Session.news` tells the page |
 | Decisions are saved | `Session._save_decisions`, with every decision; it formats only what changed, and reads the file again only if another tab has written it | `PRIVATE_review_decisions.json`; regions and text found, in `PRIVATE_found.json` |
@@ -217,7 +228,7 @@ determines what is approved.
 | Part | Start here | Further modules |
 |---|---|---|
 | Shared | `config.py`: shared types, and the number of usable cores | `files.py` reads images and videos, `decoder.py` decodes rare DICOM formats in a separate process, `tables.py` reads and writes tables, `pictures.py` draws contours, `geometry.py` sector and its table `fans.csv` |
-| De-identification | `deidentify.py`: use from Python; `session.py`: files and decisions | `item.py` one file, `originals.py` lists and opens the originals, `search.py` saved results of the detection, `find_area.py` and `fit_area.py` retained region, `text_search.py` burned-in text, `clean_copies.py` writes the copies, `_slicer/dicom_header.py` new header, `who_is_who.py` new names and private table, `output_folders.py` the folders of the output and their new names, `names.py` file names without identifiers |
+| De-identification | `deidentify.py`: use from Python; `session.py`: files and decisions | `item.py` one file, `originals.py` lists and opens the originals, `search.py` saved results of the detection, `find_area.py` and `fit_area.py` retained region, `text_search.py` burned-in text, `graphics.py` runs both networks on a graphics card, `clean_copies.py` writes the copies, `_slicer/dicom_header.py` new header, `who_is_who.py` new names and private table, `output_folders.py` the folders of the output and their new names, `names.py` file names without identifiers |
 | Residual-identifier check | `privacy_check.py`: the check, and the field report | `hidden_parts.py` parts of a file that no viewer displays |
 | App | `app/server.py`: web server, `app/start.py`: front page | `app/clean.py` the page for the review. Parts: `app/folders.py`, `app/folder_window.py`, `app/gallery.py`, `app/header_fields.py`, `app/last_search.py` |
 | Pages | `app/static/start.js`, `app/static/clean.js` | no external libraries and no build step. `app/static/fields.js` metadata and `app/static/output.js` images and folders on the front page, `app/static/viewer.js` one file on the screen, `app/static/several.js` six at once, `app/static/kept.js` draws the retained region, `app/static/common.js` requests to the server, `app/static/unsupported.js` the message of a browser that cannot run the others |

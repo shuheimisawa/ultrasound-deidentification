@@ -34,6 +34,17 @@ uv tool install https://github.com/shuheimisawa/ultrasound-deidentification/arch
 ultrasound-deidentification                      # opens in the browser
 ```
 
+**With an NVIDIA graphics card**, the text is found about five times as fast. This needs a current driver, Linux or
+Windows on a 64-bit Intel or AMD processor, Python 3.11 or later, and 2.3 GB of additional packages:
+
+```bash
+uv tool install "ultrasound-deidentification[gpu] @ https://github.com/shuheimisawa/ultrasound-deidentification/archive/main.zip"
+uv sync --extra gpu                              # instead, in a clone of the repository
+```
+
+The app then uses the card by itself. If the card gives other results than the processor, or fails, the processor does
+the work.
+
 Two commands start with a folder:
 
 ```bash

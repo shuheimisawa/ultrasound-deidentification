@@ -23,12 +23,14 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from ultrasound_deidentification import graphics
 from ultrasound_deidentification.config import CORES
 
 MODEL = Path(__file__).parent / "_models" / "burned_in_text.onnx"
 # Networks at the same time: each needs 150 to 300 MB, and more than three are hardly faster. A computer with few cores
 # has little memory, too.
 NETWORKS = min(3, max(2, int(CORES) // 2))
+WITH_CARD = min(4, max(2, int(CORES) // 2))  # the same if the graphics card runs them, see `graphics`
 TOGETHER = 8  # frames of a video whose darkest and brightest values the network sees
 EVERY = 4  # and it sees every fourth frame, because moving text is lost in the darkest and brightest values
 LONG_SIDE = 1024  # pixels; smaller pictures are enlarged, because small letters get lost
@@ -87,7 +89,7 @@ class _Networks:
     def __enter__(self) -> None:
         with self._door:
             if not self._users:
-                self._threads = ThreadPoolExecutor(NETWORKS, "text")
+                self._threads = ThreadPoolExecutor(WITH_CARD if graphics.may_be_used() else NETWORKS, "text")
             self._users += 1
 
     def __exit__(self, *_: object) -> None:
@@ -271,14 +273,34 @@ def _score(picture: np.ndarray, width: int, height: int) -> np.ndarray:
     """How likely each cell of a picture is text, 0 to 1, if the network sees the picture at this size."""
     is_large = width * height > LARGE
     with _large if is_large else contextlib.nullcontext():
-        colour = _dark_parts_raised(cv2.resize(picture, (width, height)))
-        colour = cv2.cvtColor(colour, cv2.COLOR_GRAY2RGB) if colour.ndim == 2 else colour
+        seen = _as_seen(cv2.resize(picture, (width, height)))
+        if is_large:
+            del _own.input
+        if (score := graphics.run(MODEL, seen) if is_usable() else None) is not None:
+            return score[0, 0]
         network = _network()
-        network.setInput(cv2.dnn.blobFromImage(colour))
+        network.setInput(seen)
         score = network.forward()[0, 0]
         if is_large:
             del _own.network  # or the thread would keep the memory for this size until the folder is done
     return score
+
+
+def _as_seen(picture: np.ndarray) -> np.ndarray:
+    """A picture as the network wants it, float32 (1, 3, H, W), with its dark parts raised. Good until the next call in
+    this thread: with new memory for every picture, clearing that took longer than all the rest."""
+    planes = cv2.split(picture)
+    if getattr(_own, "input", np.empty(0)).shape != (1, 3, *picture.shape[:2]):
+        _own.input = np.empty((1, 3, *picture.shape[:2]), np.float32)
+    brightest = planes[0] if len(planes) == 1 else cv2.max(cv2.max(planes[0], planes[1]), planes[2])
+    around = cv2.dilate(brightest, np.ones((NEIGHBOURHOOD, NEIGHBOURHOOD), np.uint8))
+    factor = cv2.LUT(around, RAISED)
+    factor = cv2.blur(factor, (NEIGHBOURHOOD, NEIGHBOURHOOD))  # a sudden step could look like a letter
+    for place, plane in zip(_own.input[0], planes):
+        place[:] = cv2.multiply(plane, factor, dtype=cv2.CV_8U)
+    if len(planes) == 1:
+        _own.input[0, 1:] = _own.input[0, 0]
+    return _own.input
 
 
 def is_usable() -> bool:
@@ -310,13 +332,6 @@ def _brightest_colour(picture: np.ndarray) -> np.ndarray:
 def _is_line(box: Box) -> bool:
     short, long = sorted((box[2] - box[0], box[3] - box[1]))
     return short >= SMALLEST and long > LINE * short
-
-
-def _dark_parts_raised(picture: np.ndarray) -> np.ndarray:
-    around = cv2.dilate(_brightest_colour(picture), np.ones((NEIGHBOURHOOD, NEIGHBOURHOOD), np.uint8))
-    factor = cv2.LUT(around, RAISED)
-    factor = cv2.blur(factor, (NEIGHBOURHOOD, NEIGHBOURHOOD))  # a sudden step could look like a letter
-    return cv2.multiply(picture, factor if picture.ndim == 2 else cv2.merge([factor] * 3), dtype=cv2.CV_8U)
 
 
 def _in_part(part: np.ndarray, marked: np.ndarray | None) -> list[Box]:

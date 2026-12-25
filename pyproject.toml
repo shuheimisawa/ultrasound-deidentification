@@ -29,6 +29,13 @@ dependencies = [
     "python-gdcm>=3.0.25",  # for a damaged picture, earlier versions give whatever is in the memory
 ]
 
+[project.optional-dependencies]
+# An NVIDIA graphics card runs the two networks, see graphics.py. About 2.3 GB
+gpu = [
+    "onnxruntime-gpu[cuda,cudnn]>=1.32 ; python_version >= '3.11' and platform_machine == 'x86_64' and sys_platform == 'linux'",
+    "onnxruntime-gpu[cuda,cudnn]>=1.32 ; python_version >= '3.11' and platform_machine == 'AMD64' and sys_platform == 'win32'",
+]
+
 [project.urls]
 Repository = "https://github.com/shuheimisawa/ultrasound-deidentification"
 Issues = "https://github.com/shuheimisawa/ultrasound-deidentification/issues"

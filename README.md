@@ -106,6 +106,7 @@ print(summary, summary.fields)
 [SlicerUltrasound](https://github.com/SlicerUltrasound/SlicerUltrasound)
 ([MIT](src/ultrasound_deidentification/_slicer/LICENSE)), with a stricter DICOM header. The networks for text and region
 detection were trained for this project; [their model card](src/ultrasound_deidentification/_models/README.md) lists the
-public training images and their authors.
+public training images and their authors. They are included in the program, and also available
+on [Hugging Face](https://huggingface.co/shuheimisawa/ultrasound-deidentification).
 
 For citation, see [CITATION.cff](CITATION.cff).

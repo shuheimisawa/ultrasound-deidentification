@@ -13,6 +13,10 @@ a copy written.
 
 *The Setup page. All names in this picture are made up.*
 
+![The Review page: four files at once, each with the area that is kept outlined in yellow](docs/pictures/review.png)
+
+*The Review page. Everything outside the yellow outline is removed. All scans, names and numbers are made up.*
+
 | Location of identifiers | Performed by the program | Decided by a person |
 |---|---|---|
 | Burned-in text | Detects the scan region and the text in it; sets everything outside the region and every detected text to black | Approval of every file; correction of the region; a click retains a text |

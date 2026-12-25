@@ -54,9 +54,6 @@ body.plain { display: block; height: auto; min-height: 100vh; overflow: auto; ba
 .place button, #begin { flex: none; width: 144px; height: 40px; padding: 0; border-color: var(--ink); font-weight: 500; }
 .place button { background: var(--panel); }
 
-#window-open { width: min(480px, 94vw); padding: 32px; border: 1px solid var(--ink); }
-#window-open h2 { font-size: 20px; line-height: 28px; font-weight: 600; margin-bottom: 8px; }
-#window-open .buttons { margin-top: 24px; }
 
 .found { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
 .found .link { flex: none; margin-top: 8px; }

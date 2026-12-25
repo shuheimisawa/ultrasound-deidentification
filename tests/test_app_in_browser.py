@@ -947,10 +947,9 @@ def test_original_scans_at_a_glance_without_their_names(visit, raw_scans):
         page.locator("#one-of-them").get_by_role("button", name="Close").click()
 
 
-@pytest.mark.parametrize("answer", ["chosen", "closed", "cancel", "failed", "none"])
+@pytest.mark.parametrize("answer", ["chosen", "closed", "failed", "none"])
 def test_a_folder_is_chosen_in_the_window_of_the_system(visit, raw_scans, tmp_path, monkeypatch, answer):
     """The window itself is a program that only waits here, so that none opens on the screen."""
-    wait = "import time; time.sleep(60)"
     says = {"chosen": f"import time; time.sleep(0.8); print({str(raw_scans)!r})", "failed": "import sys; sys.exit(3)"}
     says["closed"] = "import sys, time; time.sleep(0.8); sys.exit(1)"
     opened = []
@@ -958,45 +957,42 @@ def test_a_folder_is_chosen_in_the_window_of_the_system(visit, raw_scans, tmp_pa
     def window(title, folder):
         if answer == "none":  # as on a computer that is used over the network
             return None
-        opened.append(folder_window.FolderWindow([sys.executable, "-c", says.get(answer, wait)]))
+        opened.append(folder_window.FolderWindow([sys.executable, "-c", says[answer]]))
         return opened[-1]
 
     monkeypatch.setattr(folder_window, "ask", window)
     page = visit(start.StartPage(tmp_path))
     page.locator("[data-for=from]").click()
-    if answer == "cancel":
-        page.locator("#window-open").get_by_role("button", name="Cancel").click()
-        until(page, lambda: opened[0]._process.poll() is not None)  # the window goes with the dialog
-    expect(page.locator("#window-open")).to_have_count(0)
+    until(page, lambda: answer == "none" or opened)
+    expect(page.locator("dialog[open]")).to_have_count(0)  # nothing lies over the page while the window is open
+    if opened:
+        opened[0]._process.wait(20)
+        page.wait_for_timeout(300)
     if answer in ("failed", "none"):  # the path can still be entered
         expect(page.locator("#message")).to_contain_text("Enter the path")
         page.locator("#from").fill(str(raw_scans))
         page.locator("#from").press("Tab")
         expect(page.locator("#found")).to_contain_text("2 DICOM files")
-    expect(page.locator("#from")).to_have_value("" if answer in ("closed", "cancel") else str(raw_scans))
+    expect(page.locator("#from")).to_have_value("" if answer == "closed" else str(raw_scans))
 
 
-def test_a_window_that_was_given_up_does_not_take_the_answer_of_the_next_one(visit, tmp_path, monkeypatch):
-    """The page asks again and again whether the window has an answer. That must end with the window."""
-    wait = [sys.executable, "-c", "import time; time.sleep(60)"]
-    monkeypatch.setattr(folder_window, "ask", lambda title, folder: folder_window.FolderWindow(wait))
-    page, asked = visit(start.StartPage(tmp_path)), []
-    held = threading.Event()
+def test_a_second_click_opens_a_new_window_and_only_that_one_counts(visit, raw_scans, tmp_path, monkeypatch):
+    codes = ["import time; time.sleep(60)", f"import time; time.sleep(1); print({str(raw_scans)!r})"]
+    opened = []
 
-    def window(self):
-        asked.append(self._window)
-        held.wait(20)
-        return {"waits": True}
+    def window(title, folder):
+        opened.append(folder_window.FolderWindow([sys.executable, "-c", codes[len(opened)]]))
+        return opened[-1]
 
-    window.verb = "GET"
-    monkeypatch.setattr(start.StartPage, "window", window)
+    monkeypatch.setattr(folder_window, "ask", window)
+    page = visit(start.StartPage(tmp_path))
+    page.locator("[data-for=to]").click()
+    until(page, lambda: len(opened) == 1)
     page.locator("[data-for=from]").click()
-    until(page, lambda: len(asked) == 1)
-    page.locator("#window-no").click()
-    expect(page.locator("#window-open")).to_have_count(0)
-    held.set()  # only now it is told that the window is still open
-    page.wait_for_timeout(500)
-    assert len(asked) == 1
+    expect(page.locator("#from")).to_have_value(str(raw_scans))
+    assert opened[0]._process.poll() is not None  # no window is left behind
+    expect(page.locator("#to")).to_have_value(str(raw_scans.parent / "clean_files"))
+    expect(page.locator("#message")).not_to_have_class("visible")
 
 
 def test_a_picture_that_arrives_too_late_is_closed(visit, tmp_path):
@@ -1035,10 +1031,12 @@ def test_the_first_file_can_arrive_in_an_open_overview(visit, tmp_path):
     assert number == 1
 
 
-def test_an_empty_folder_becomes_the_output_folder_itself(visit, raw_scans, tmp_path, monkeypatch):
+def test_an_empty_or_earlier_folder_becomes_the_output_folder_itself(visit, raw_scans, tmp_path, monkeypatch):
     """Whoever makes a new folder in the window wants the results in it, and not in another folder inside."""
     (tmp_path / "results").mkdir()
     (tmp_path / "full" / "something").mkdir(parents=True)
+    (tmp_path / "earlier").mkdir()
+    (tmp_path / "earlier" / "patients.csv").touch()  # from an earlier run
     chosen = []
     monkeypatch.setattr(
         folder_window,
@@ -1050,6 +1048,7 @@ def test_an_empty_folder_becomes_the_output_folder_itself(visit, raw_scans, tmp_
         ("from", raw_scans, "#from", raw_scans),
         ("to", tmp_path / "results", "#to", tmp_path / "results"),
         ("to", tmp_path / "full", "#to", tmp_path / "full" / "clean_files"),
+        ("to", tmp_path / "earlier", "#to", tmp_path / "earlier"),
     ):
         chosen.append(folder)
         page.locator(f"[data-for={button}]").click()

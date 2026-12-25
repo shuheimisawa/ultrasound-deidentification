@@ -7,16 +7,12 @@ from pathlib import Path
 
 from ultrasound_deidentification._slicer.dicom_header import OPTIONS, PRESETS, STANDARD
 from ultrasound_deidentification.app.clean import CleanPage
-from ultrasound_deidentification.app.folders import FolderPage, existing_folder, scans_in, scans_in_words
+from ultrasound_deidentification.app.folders import FolderPage, existing_folder, scans_in, scans_in_words, takes_results
 from ultrasound_deidentification.app.header_fields import HeaderFields
 from ultrasound_deidentification.app.server import Page, changes, reads
 from ultrasound_deidentification.clean_copies import check_new_folder, usual_folder
 from ultrasound_deidentification.deidentify import Session, check_folder, load_in_background
 from ultrasound_deidentification.files import DataError
-from ultrasound_deidentification.who_is_who import PATIENTS_FILE, REPORT_FILE
-
-# What an output folder holds: a folder with any other content was not made by this program
-OURS = (PATIENTS_FILE, REPORT_FILE)
 
 
 class StartPage(FolderPage):
@@ -127,6 +123,6 @@ def _output(folder: Path, name: str) -> Path:
     path = Path(name).expanduser()
     if not path.is_absolute() or not path.parent.is_dir() or path.exists() and not path.is_dir():
         raise DataError("The results cannot be saved there. Choose an existing folder, or a new one inside it.")
-    if path.is_dir() and any(path.iterdir()) and not any(any(path.glob(name)) for name in OURS):
+    if path.is_dir() and not takes_results(path):
         raise DataError("The output folder contains unrelated files. Choose an empty or a new folder.")
     return path.resolve()

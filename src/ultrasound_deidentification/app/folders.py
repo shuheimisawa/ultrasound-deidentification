@@ -12,7 +12,7 @@ from ultrasound_deidentification.app.gallery import Gallery
 from ultrasound_deidentification.app.server import File, Page, changes, reads
 from ultrasound_deidentification.names import is_outline
 from ultrasound_deidentification.originals import is_hidden, kind_of, no_folder
-from ultrasound_deidentification.who_is_who import PRIVATE_FOLDER
+from ultrasound_deidentification.who_is_who import PATIENTS_FILE, PRIVATE_FOLDER, REPORT_FILE
 
 ENOUGH = 10_000  # files that are counted before the page says "more than"
 PATIENCE = 20  # seconds until the page asks again for the answer of a window: browsers give up after some minutes
@@ -43,7 +43,7 @@ class FolderPage(Page):
     @reads
     def window(self) -> dict:
         """What came out of the window. `waits`: it is still open. `opens`: False if it did not open after all.
-        `folder`: "" if it was closed. `empty`: whether nothing is in the chosen folder."""
+        `folder`: "" if it was closed. `takes`: whether results can go right into the chosen folder."""
         window = self._window
         if window is None:
             raise LookupError
@@ -54,7 +54,7 @@ class FolderPage(Page):
         if chosen is None:
             return {"waits": True}
         folder = existing_folder(chosen) if chosen else None
-        return {"folder": str(folder or ""), "empty": folder is not None and is_empty(folder)}
+        return {"folder": str(folder or ""), "takes": folder is not None and takes_results(folder)}
 
     @changes
     def close_window(self) -> None:
@@ -91,10 +91,10 @@ class FolderPage(Page):
         return self._gallery
 
 
-def is_empty(folder: Path) -> bool:
-    """Whether nothing is in a folder that this user may read."""
+def takes_results(folder: Path) -> bool:
+    """Whether a folder is empty, or was made by this program: a folder with any other content was not."""
     try:
-        return not any(folder.iterdir())
+        return not any(folder.iterdir()) or any((folder / name).exists() for name in (PATIENTS_FILE, REPORT_FILE))
     except OSError:
         return False
 

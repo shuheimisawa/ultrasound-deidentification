@@ -6,6 +6,7 @@ import { inside, last, parent, pickFolder } from "./picker.js";
 
 const STEP = "clean";
 const TITLES = { from: "Input folder", to: "Output folder" };
+const UNCHANGED = "Original files are never modified.";
 const NOTHING = "No scans found"; // as the server says it
 
 const state = await askJson("state");
@@ -56,14 +57,19 @@ async function pick(which) {
     // the folder for the results is a new one as a rule, so it is chosen where that will be
     chosen = await pickFolder({ title: TITLES[which], from: which === "to" ? parent(now) : now });
   if (!chosen) return;
-  const { folder, empty } = chosen;
+  const { folder, takes } = chosen;
   if (which === "from") {
     get("from").value = folder;
     ownPlace = false;
+    get("to-says").textContent = UNCHANGED;
     await folderChosen();
   } else {
-    // a new folder was made for them, or one is made in it
-    get("to").value = empty ? folder : inside(folder, last(usual) || "results");
+    // copies never go between other files, so a folder that holds some gets a new one inside
+    const name = last(usual) || "clean_files";
+    get("to").value = takes ? folder : inside(folder, name);
+    get("to-says").textContent = takes
+      ? UNCHANGED
+      : `The selected folder contains other files, so the copies go into ${name} inside it. ${UNCHANGED}`;
     ownPlace = true;
   }
   showEnds();
@@ -79,6 +85,7 @@ get("from").oninput = check;
 get("view").onclick = () => attempt(() => showGallery(get("from").value.trim()));
 get("from").onchange = () => attempt(folderChosen);
 get("to").oninput = () => {
+  get("to-says").textContent = UNCHANGED;
   ownPlace = true;
 };
 get("step").onsubmit = event => {

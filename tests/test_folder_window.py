@@ -151,7 +151,7 @@ def test_the_page_learns_what_was_chosen(page, tmp_path):
         assert page.window() == {"waits": True}
         while (answer := page.window()).get("waits"):
             pass
-        assert answer == {"folder": str(chosen), "empty": is_empty}
+        assert answer == {"folder": str(chosen), "takes": is_empty}
     assert page.began == [full, full]  # the nearest folder that exists
 
 

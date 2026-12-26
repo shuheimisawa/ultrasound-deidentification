@@ -41,6 +41,7 @@ from ultrasound_deidentification.deidentify import (
     SKIPPED,
     TO_REVIEW,
     WHOLE,
+    check_folder,
     load_files,
 )
 from ultrasound_deidentification.files import DataError
@@ -811,6 +812,14 @@ def test_the_home_folder_is_refused(monkeypatch, tmp_path):
     monkeypatch.setattr("pathlib.Path.home", lambda: tmp_path)
     with Server(StartPage()) as server:
         assert "more than scans" in Browser(server).send("clean", folder=str(tmp_path))["error"]
+
+
+def test_the_home_folder_is_refused_also_with_other_capital_letters(monkeypatch, tmp_path):
+    """As on macOS, where both names lead to one folder, and `resolve` leaves the name as it was typed."""
+    monkeypatch.setattr("pathlib.Path.home", lambda: tmp_path.with_name(tmp_path.name.upper()))
+    monkeypatch.setattr("pathlib.Path.samefile", lambda one, other: str(one).lower() == str(other).lower())
+    with pytest.raises(DataError, match="more than scans"):
+        check_folder(tmp_path)
 
 
 def test_the_command_starts_and_ends_the_app(raw_scans, monkeypatch, capsys):

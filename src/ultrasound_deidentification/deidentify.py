@@ -540,7 +540,7 @@ def check_folder(folder: Path, out_dir: Path | None = None) -> str:
     `out_dir`: for the copies, if they do not go next to the folder. It need not exist."""
     folder = folder.resolve()
     place = next(each for each in (out_dir, *out_dir.parents) if each.is_dir()) if out_dir else folder.parent
-    if folder in (Path.home().resolve(), Path(folder.anchor)):
+    if any(_is_same(folder, each) for each in (Path.home(), Path(folder.anchor))):
         raise DataError(
             "This folder contains more than scans. Move the scans to a dedicated folder, and choose that folder."
         )
@@ -568,6 +568,14 @@ def check_folder(folder: Path, out_dir: Path | None = None) -> str:
             "folder that is not synchronized, and start again."
         )
     return ""
+
+
+def _is_same(one: Path, other: Path) -> bool:
+    # Not by their names: on macOS, `resolve` leaves capital and small letters as they were typed
+    try:
+        return one.samefile(other)
+    except OSError:  # one of them is not there
+        return False
 
 
 def _can_write(folder: Path) -> bool:

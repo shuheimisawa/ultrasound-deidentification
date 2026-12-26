@@ -280,7 +280,7 @@ this without the browser:
 | Write 10,000 copies | 0.8 GB |
 | Check 10,000 copies | 1.3 GB |
 
-A preview of each file stays in memory, 33 KB on average, or 0.3 GB for 10,000 files. Cine loops need more: 24 loops of
+Two small pictures of each file stay in memory, 52 KB on average, or 0.5 GB for 10,000 files. Cine loops need more: 24 loops of
 100 frames with 1024 x 768 pixels took up to 1.9 GB, because several are open at the same time. One long recording takes
 about twice the size of its frames in addition to the networks. It is refused if its frames alone would fill more than a
 third of the memory of the computer. In a separate run with 10,000 files, the browser took up to 0.9 GB with all of them

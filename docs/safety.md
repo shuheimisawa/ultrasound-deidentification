@@ -130,8 +130,8 @@ The folder also stores the decisions and the detected regions and text positions
 Anyone with access to this folder can re-identify every copy, as can anyone with access to the originals, by comparing
 the images. On Linux and macOS, only the user can open the folder, or the user's group if it can read all of the
 originals. The group receives access when all files are loaded; if the first session ends before that, the folder
-remains closed to the group, and its rights must be changed manually. On Windows, the folder has the permissions of the
-folder that contains it.
+remains closed to the group, and its rights must be changed manually. On Windows, only the user and administrators
+can open the folder from Python 3.12.4 on; with earlier versions, it has the permissions of the folder that contains it.
 
 The app runs only on the local computer. Its server listens on 127.0.0.1, responds only to requests with the random key
 in the address, and instructs the browser to store no copies and to load nothing from other sources. During

@@ -39,8 +39,9 @@ of a removed text inside the region if it is at least 15 pixels high and wide. N
 the up to 7 pixels next to retained content, where bright content cannot be distinguished from the effect of JPEG.
 
 All omissions are reported. Files that cannot be read are listed with the reason, as are folders without read
-permission, broken links, and videos that could be read only in part. Hidden scans and linked folders are counted. 3D
-volumes, and PNG and TIFF files with several images, are rejected.
+permission, broken links, and videos that could be read only in part. Hidden scans, linked folders and segmentation
+masks are counted. A file counts as a mask by its name or folder, such as `scan_mask.png` or `labels/scan.png`; rename the
+file or folder to include it. 3D volumes, and PNG and TIFF files with several images, are rejected.
 
 ## Supported files
 
@@ -50,16 +51,18 @@ volumes, and PNG and TIFF files with several images, are rejected.
 | PNG, JPEG, BMP, TIFF | Single images | PNG |
 | MP4, M4V, MOV, AVI, WMV, MKV, MPG, MPEG, WebM, GIF | Cine loops | AVI |
 
-Every other file is listed with the reason, and nothing is copied from it: 3D volumes, reports, archives such as ZIP,
-DICOM data without the file header of PS3.10, and raw data of the scanners, such as `.vol` (GE Voluson) or `.FRM` and
-`.CIN` (Mindray). Export these examinations from the scanner as DICOM.
+Every other file is listed with the reason or counted, and nothing is copied from it: 3D volumes, reports, archives such
+as ZIP, DICOM data without the file header of PS3.10, and raw data of the scanners, such as `.vol` (GE Voluson) or
+`.FRM` and `.CIN` (Mindray). Export these examinations from the scanner as DICOM.
 
 ## Contents of a de-identified DICOM file
 
-The images are saved again as JPEG with quality 95. In 297 public files, this changed a pixel by 0.3 of 255 gray levels
-on average, and by 1.5 in the worst file. The file is always an *Ultrasound Image* or an *Ultrasound Multi-frame Image*.
+The images are saved again as JPEG with quality 95 and 8 bits per channel; images with more bits are converted. In 297
+public files, this changed a pixel by 0.3 of 255 gray levels on average, and by 1.5 in the worst file. The file is
+always an *Ultrasound Image* or an *Ultrasound Multi-frame Image*.
 
-In addition to the description of the file type and the pixels, the header contains only the following fields:
+In addition to the description of the file type and the pixels, the header contains only the following fields, and those
+selected as described below:
 
 | Fields | Contents |
 |---|---|
@@ -103,12 +106,13 @@ weight or allergies.
 ## Responsibilities of the reviewer
 
 The app proposes the region that contains the ultrasound image and sets all text detected in it to black. The reviewer
-verifies that no name, date or number of the patient remains inside the yellow line. Enter approves the file and opens
-the next one. Cine loops play automatically.
+verifies that no name, date or number of the patient remains inside the yellow line. Cine loops play automatically.
+
+- **Enter approves every file on the screen**, up to six at once, and shows the next ones. *One* shows a single file.
 
 - The proposed region [can be incorrect](measurements.md#retained-region). Correct it by dragging its corners or
   selecting another shape. *Upside down* and *Two images* select the layout of the screen.
-- Backspace reverts the last decision and displays its file again.
+- Backspace reverts the last decision and displays its files again.
 - **The app does not verify the diligence of the review.** A cine loop can be approved before its end, although an
   identifier may be visible in a single frame only. *Max. projection* and *Min. projection* combine all frames in one
   image; bright tissue can cover short-lived text in them.
@@ -118,16 +122,18 @@ the next one. Cine loops play automatically.
 ## Confidential data
 
 The folder `PRIVATE_do_not_share` is located inside the folder with the originals. Its table links the new names to the
-patients, and its key generates the new UIDs. Both are needed when files are added later or the review is started over. The folder also stores the
-decisions and the detected regions and text positions, which accelerates the next start. Anyone with access to this
-folder can re-identify every copy, as can anyone with access to the originals, by comparing the images. On Linux and
-macOS, only the user can open the folder, or the user's group if it can read all of the originals. The group receives
-access when all files are loaded; if the first session ends before that, the folder remains closed to the group, and
-its rights must be changed manually. On Windows, the folder has the permissions of the folder that contains it.
+patients, and its key generates the new UIDs. Both are needed when files are added later or the review is started over.
+The folder also stores the decisions and the detected regions and text positions, which accelerates the next start.
+Anyone with access to this folder can re-identify every copy, as can anyone with access to the originals, by comparing
+the images. On Linux and macOS, only the user can open the folder, or the user's group if it can read all of the
+originals. The group receives access when all files are loaded; if the first session ends before that, the folder
+remains closed to the group, and its rights must be changed manually. On Windows, the folder has the permissions of the
+folder that contains it.
 
 The app runs only on the local computer. Its server listens on 127.0.0.1, responds only to requests with the random key
 in the address, and instructs the browser to store no copies and to load nothing from other sources. During
-de-identification, messages mask the names of files, because terminals and log files store them.
+de-identification, messages mask the names of files, because terminals and log files store them. The optional package
+for graphics cards reports its use to Microsoft on Windows; the program switches this off.
 
 ## Rationale for removing all burned-in text
 
@@ -150,6 +156,8 @@ were taken for text. Text may be retained if it is essential to the image and co
 - **Text over tissue can be missed**, in particular if it is hardly brighter than the tissue, or only two letters long
   and slanted. The rates are given in [Measurements](measurements.md#detection-of-burned-in-text). Handwriting was not
   tested.
+- **Only text is searched for.** Logos, barcodes and photographs inside the retained region are not the target of the
+  detection, and their detection was not measured.
 - **Very large letters can be missed.** Letters up to a tenth of the shorter side of the image are found, in tests with
   images of up to 4,000 x 3,000 pixels. Larger ones are not found reliably. The text of a scanner has about a fiftieth
   of the height.
@@ -165,6 +173,9 @@ were taken for text. Text may be retained if it is essential to the image and co
   incorrect regions; nothing can be approved there.
 - **Faces.** A 3D image of a face identifies a person. The program reports a header that indicates a 3D image but does
   not detect faces: skip such files.
+- **Files can be assigned to the wrong patient.** The program relies on the patient ID, the name or the file name
+  ([README](../README.md#output)). A patient with two IDs becomes two patients, and patients who share a placeholder
+  such as `ANONYMOUS` become one. The summary points out such cases where the files show them.
 - **Scanner names.** If manufacturer and model are retained, short additions can pass the automatic rule, for example
   `E95 SN 4711`, or a surname that occurs nowhere else in the header, as in `E95 Smithers`. The values are displayed for
   this reason.

@@ -34,8 +34,9 @@ uv tool install https://github.com/shuheimisawa/ultrasound-deidentification/arch
 ultrasound-deidentification                      # opens in the browser
 ```
 
-**With an NVIDIA graphics card**, the text is found about five times as fast. This needs a current driver, Linux or
-Windows on a 64-bit Intel or AMD processor, Python 3.11 or later, and 2.3 GB of additional packages:
+**With an NVIDIA graphics card**, 40 test files were opened 4 times and checked 7 times as fast
+([measurements](docs/measurements.md#processing-time-and-memory)). This needs a current driver, Linux or Windows on a
+64-bit Intel or AMD processor, Python 3.11 or later, and additional packages of 2.3 GB:
 
 ```bash
 uv tool install "ultrasound-deidentification[gpu] @ https://github.com/shuheimisawa/ultrasound-deidentification/archive/main.zip"
@@ -52,6 +53,9 @@ ultrasound-deidentification clean my_scans       # review and approval in the br
 ultrasound-deidentification check clean_files    # searches any folder for residual identifiers, and changes nothing
 ```
 
+For scripts, `check` ends with exit code 2 if it has findings, 0 if it has none and 1 after an error. `--help` lists the
+other options, for example for a browser on another computer.
+
 ## Output
 
 The copies are written to `clean_files` next to the folder with the originals, or to a folder of your choice. Original
@@ -60,11 +64,16 @@ their names are often those of patients. The Setup page offers the original name
 
 | Written | Content |
 |---|---|
-| A copy of each approved file | DICOM remains DICOM; single images become PNG; videos become AVI. All at the original resolution, with names such as `patient482913_1f0c9a7e.dcm` |
+| A copy of each approved file | DICOM remains DICOM; single images become PNG; videos become AVI. All at the original resolution and with 8 bits per channel, with names such as `patient482913_1f0c9a7e.dcm` |
 | `patients.csv` | Which copies belong to the same patient, by random patient names |
 | `fans.csv` | For each copy with a sector or curvilinear region: apex, angles and radii in pixels |
 | `fields_report.csv` | What the new files contain, field by field |
 | `PRIVATE_do_not_share/`, inside the folder with the originals | The tables that link copies and folders to originals, and the decisions of the review. It keeps the new names the same in a later run. Never share it |
+
+**Which files belong to one patient** is taken from the patient ID in the DICOM header or, without one, from name and
+birth date. For other files, it is taken from a file or folder name such as `patient012`. A file without any of these
+counts as a patient of its own. A table `patients.csv` with the columns `file` and `patient` in the input folder takes
+precedence.
 
 **Opening a folder again.** The Setup page says how many files of an earlier review are approved, and offers to continue
 with the others, including files added since, or to start over. Patients and files keep their new names either way.

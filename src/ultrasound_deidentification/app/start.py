@@ -169,8 +169,9 @@ class StartPage(FolderPage):
             session.notes += [warning] if warning else []
         self._opening.add(session)
         try:
-            session.remember_decisions(anew is True)
             is_there = session.wait_for_a_file()
+            if is_there:  # only then: a folder without scans is the wrong one, and gets no private folder
+                session.remember_decisions(anew is True)
         except DataError:
             session.stop()
             raise

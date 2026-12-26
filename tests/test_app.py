@@ -729,7 +729,10 @@ def test_the_front_page_leads_to_the_files(raw_scans, tmp_path):
         assert "does not exist" in page.send("usual", folder=str(tmp_path / "nowhere"))["error"]
         (tmp_path / "empty").mkdir()
         assert page.send("usual", folder=str(tmp_path / "empty"))["scans"] == "No scans found"
+        (tmp_path / "empty" / "letter.txt").write_text("no scan")
         assert "no image or video" in page.send("clean", folder=str(tmp_path / "empty"))["error"]
+        time.sleep(0.5)  # nothing is written into a folder that was chosen by mistake, also not a moment later
+        assert [path.name for path in (tmp_path / "empty").iterdir()] == ["letter.txt"]
         scans = shutil.copytree(raw_scans, tmp_path / "scans")
         assert page.send("usual", folder=str(scans))["to"] == str(tmp_path / "clean_files")
         page.send("clean", folder=str(scans))

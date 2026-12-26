@@ -44,6 +44,7 @@ from ultrasound_deidentification.originals import (
     unchanged,
 )
 from ultrasound_deidentification.output_folders import (
+    FOLDERS_FILE,
     LAYOUTS,
     MARK,
     ORIGINAL,
@@ -287,8 +288,9 @@ def _replace_copies(
     write_patients(out_dir, copies_in(here, rows), others)
     for old in out_dir.glob(f"{UNFINISHED}_*"):  # from a run that was cut short
         shutil.rmtree(old, ignore_errors=True)
-    for table in (PATIENTS_FILE, FANS_FILE, REPORT_FILE):
-        for old in out_dir.glob(f"{table}.{'[0-9a-f]' * 8}.tmp"):  # the same, see `whole_or_nothing`
+    tables = [out_dir / name for name in (PATIENTS_FILE, FANS_FILE, REPORT_FILE)] + [key_file, keys_dir / FOLDERS_FILE]
+    for table in tables:
+        for old in table.parent.glob(f"{table.name}.{'[0-9a-f]' * 8}.tmp"):  # the same, see `whole_or_nothing`
             with contextlib.suppress(OSError):
                 old.unlink()
     staging = out_dir / f"{UNFINISHED}_{secrets.token_hex(4)}"
@@ -430,11 +432,23 @@ def usual_folder(folder: Path, rows: list[dict] | None = None, folders: str = RE
     # Never the folder of other originals with the same parent: patient01 there is another person
     marked = CLEAN_FOLDER + f"_{MARK}" * (folders == ORIGINAL)
     names = (f"{marked}{f'_{n}' * (n > 1)}" for n in count(1))
-    return next(
-        parent / name
-        for name in names
-        if not (parent / name).exists() or ((parent / name).is_dir() and not any((parent / name).iterdir()))
-    )
+    return next(parent / name for name in names if _is_free(parent / name))
+
+
+def _is_free(place: Path) -> bool:
+    """Whether the copies of a folder that never had any can go there: nothing is there, or only what an export leaves
+    that was cut off before a copy got its name. The next export into the folder removes that, and only that one."""
+    if not place.is_dir():
+        return not place.exists()
+    for path in place.iterdir():
+        if path.name.startswith(UNFINISHED) or re.fullmatch(rf"{PATIENTS_FILE}\.[0-9a-f]{{8}}\.tmp", path.name):
+            continue
+        try:  # the table of an export that wrote no copy has no rows
+            if path.name != PATIENTS_FILE or read_rows(path)[1]:
+                return False
+        except (DataError, OSError):
+            return False
+    return True
 
 
 def withdrawn_copies(session: Session, out_dir: Path | None) -> int:

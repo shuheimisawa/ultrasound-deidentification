@@ -52,12 +52,14 @@ from ultrasound_deidentification.files import DataError, read_pixels
 from ultrasound_deidentification.geometry import read_fans, render_fan
 from ultrasound_deidentification.item import FAILED
 from ultrasound_deidentification.originals import FileProblem
+from ultrasound_deidentification.output_folders import FOLDERS_FILE
 from ultrasound_deidentification.privacy_check import field_report, find_patient_details
 from ultrasound_deidentification.search import FOUND_FILE
 from ultrasound_deidentification.tables import listed_as, read_rows, write_table
 from ultrasound_deidentification.text_search import text_in_frames
 from ultrasound_deidentification.who_is_who import (
     KEY_COLUMNS,
+    KEY_FILE,
     PRIVATE_FOLDER,
     REMOVED,
     UID_KEY_FILE,
@@ -820,6 +822,35 @@ def test_two_exports_into_one_output_folder_are_refused(tmp_path):
     listed = {row["file"] for row in read_rows(out_dir / "patients.csv")[1]}
     assert listed == {one.items[0].new_file, two.items[0].new_file}
     assert set(files_in(out_dir)) == {*listed, "patients.csv", "fans.csv", "fields_report.csv"}
+
+
+def test_the_next_export_goes_where_the_first_one_was_cut_off(tmp_path, monkeypatch):
+    """Otherwise its unfinished copies, which nobody has checked, stay for good in a folder that looks finished."""
+    photo(tmp_path / "scans" / "a.png")
+    session = approved(tmp_path / "scans")
+    out_dir, really_write = usual_folder(session.folder), clean_copies._write_all
+
+    def power_cut(*args):
+        really_write(*args)
+        shutil.copytree(out_dir, tmp_path / "as_it_was")
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(clean_copies, "_write_all", power_cut)
+    with pytest.raises(KeyboardInterrupt):
+        session.export()
+    monkeypatch.undo()
+    shutil.rmtree(out_dir)  # the program had no time to tidy up
+    (tmp_path / "as_it_was").rename(out_dir)
+    private = session.folder / PRIVATE_FOLDER
+    for table in (out_dir / "patients.csv", private / KEY_FILE, private / FOLDERS_FILE):
+        table.with_name(f"{table.name}.1a2b3c4d.tmp").touch()
+    assert list(out_dir.glob(f"{UNFINISHED}_*/*.png")) and (out_dir / OUTPUT_LOCK).exists()
+    assert usual_folder(session.folder) == out_dir
+    assert session.export().out_dir == out_dir
+    assert files_in(out_dir) == {session.items[0].new_file, "patients.csv", "fans.csv", "fields_report.csv"}
+    assert not list(private.glob("*.tmp"))
+    photo(tmp_path / "others" / "b.png", 1)
+    assert usual_folder(tmp_path / "others") == tmp_path / "clean_files_2"  # never to the copies of other scans
 
 
 def test_nothing_in_an_output_folder_is_read_while_another_export_writes_there(tmp_path, monkeypatch):

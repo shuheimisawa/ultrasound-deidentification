@@ -59,6 +59,7 @@ from ultrasound_deidentification.output_folders import (
     write_folders,
 )
 from ultrasound_deidentification.privacy_check import field_report, removed_fields
+from ultrasound_deidentification.tables import _put_in_place as move
 from ultrasound_deidentification.tables import locked, read_rows, take_lock, write_table
 from ultrasound_deidentification.who_is_who import (
     KEY_COLUMNS,
@@ -296,15 +297,19 @@ def _replace_copies(
         replaced = [row for row in renamed if row["approved_as"] not in failed_as]
         as_before += [row for row in renamed if row["approved_as"] in failed_as]
         outdated += replaced
-        with _set_aside([row for row in as_before if row["new_file"] in new] + replaced, out_dir, staging):
-            # The private table before the files move: after a crash, every file in the clean folder can be traced back
-            # and is known to be ours
-            rows = [row for row in rows if row["new_file"] not in new or row["clean_folder"] != here]
-            rows += [new[name] for name in sorted(new)]
-            write_table(key_file, KEY_COLUMNS, rows)
-        for item, copy in written:
-            (out_dir / item.new_file).parent.mkdir(parents=True, exist_ok=True)
-            os.replace(copy, out_dir / item.new_file)
+        as_now = rows
+        try:
+            with _set_aside([row for row in as_before if row["new_file"] in new] + replaced, out_dir, staging):
+                # The private table before the files move: after a crash, every file in the clean folder can be traced
+                # back and is known to be ours
+                rows = [row for row in rows if row["new_file"] not in new or row["clean_folder"] != here]
+                rows += [new[name] for name in sorted(new)]
+                write_table(key_file, KEY_COLUMNS, rows)
+                _give_names(written, out_dir)
+        except BaseException:
+            with contextlib.suppress(DataError, OSError):  # it must not speak of files that are not there
+                write_table(key_file, KEY_COLUMNS, as_now)
+            raise
     finally:
         shutil.rmtree(staging, ignore_errors=True)
     write_patients(out_dir, copies_in(here, rows), others)
@@ -449,16 +454,35 @@ def _check_folders(folder: Path, out_dir: Path, keys_dir: Path, folders: str) ->
             f"Original names of folders and files may identify patients. The name of the output folder has to contain "
             f"{MARK}, so that everyone who receives it knows."
         )
-    if out_dir.is_relative_to(folder) or folder.is_relative_to(out_dir):
+    try:
+        str(out_dir).encode()
+    except UnicodeEncodeError:
+        raise DataError(  # OpenCV would end the whole program at the first video
+            "The path of the output folder contains characters in an old encoding, which videos cannot be written to. "
+            "Choose another output folder."
+        ) from None
+    if _is_inside(out_dir, folder) or _is_inside(folder, out_dir):
         raise DataError(
             "The new files must be kept apart from the originals. Choose an output folder that is neither inside the "
             "input folder nor contains it."
         )
-    if keys_dir.is_relative_to(out_dir) or out_dir.is_relative_to(keys_dir):
+    if _is_inside(keys_dir, out_dir) or _is_inside(out_dir, keys_dir):
         raise DataError(
             "The private linkage table and the new files require separate folders, neither inside the other, because "
             "the table allows re-identification of the patients."
         )
+
+
+def _is_inside(path: Path, folder: Path) -> bool:
+    """Whether a path is the folder or lies in it, also if it is not there yet. The paths alone do not tell: for macOS
+    and Windows, Scans and scans are one folder."""
+    if path.is_relative_to(folder):
+        return True
+    for each in (path, *path.parents):
+        with contextlib.suppress(OSError):  # one of them does not exist
+            if os.path.samefile(each, folder):
+                return True
+    return False
 
 
 def _split(items: list[Item], earlier: list[dict]) -> tuple[list[dict], list[dict]]:
@@ -654,18 +678,44 @@ def _set_aside(rows: list[dict], out_dir: Path, staging: Path) -> Iterator[None]
         for n, row in enumerate(rows):
             copy, aside = out_dir / row["new_file"], staging / f"earlier_{n}"
             try:
-                os.replace(copy, aside)
+                move(copy, aside)
             except PermissionError as error:
                 raise DataError(
                     "An earlier de-identified file is open in another program. Close it there and repeat this step."
                 ) from error
-            moved.append((copy, aside))
+            moved.append((copy, aside, row))
         delete_copies(rows, out_dir)  # only their rows and empty folders are left to do
         yield
     except BaseException:
-        for copy, aside in moved:
+        for copy, aside, row in moved:
             copy.parent.mkdir(parents=True, exist_ok=True)
-            os.replace(aside, copy)
+            move(aside, copy)
+            row["state"] = WRITTEN
+        raise
+
+
+def _give_names(written: list[tuple[Item, Path]], out_dir: Path) -> None:
+    """Give the new copies their names, or none of them."""
+    done = []
+    try:
+        for item, copy in written:
+            path = out_dir / item.new_file
+            path.parent.mkdir(parents=True, exist_ok=True)
+            move(copy, path)
+            done.append((copy, path))
+    except BaseException as error:
+        for copy, path in done:
+            move(path, copy)
+        for item, _ in written:
+            with contextlib.suppress(OSError):  # it stops at the first folder that holds something else
+                for folder in list(Path(item.new_file).parents)[:-1]:
+                    (out_dir / folder).rmdir()
+        if isinstance(error, OSError) and error.errno not in FULL:
+            raise DataError(
+                "A new file could not get its name in the output folder, so no new file was written. Another program, "
+                "such as a virus scanner, may have it open, or the path of the output folder may be too long. Repeat "
+                "this step, or choose another output folder."
+            ) from error
         raise
 
 

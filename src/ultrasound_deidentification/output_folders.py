@@ -25,6 +25,7 @@ MARK = "MAY_CONTAIN_PHI"  # in the name of an output folder with the original na
 FOLDERS_FILE = "PRIVATE_folder_names.csv"  # in the private folder
 COLUMNS = ("original_folder", "new_folder", "number")
 RESERVED = re.compile(r"(CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(COM|LPT)[0-9¹²³]) *(\.|$)", re.IGNORECASE)  # on Windows
+LONGEST = 240  # bytes of a name that stays
 SHOWN = 8  # subfolders of one folder that the front page lists
 
 
@@ -44,9 +45,10 @@ def usable(name: str) -> str:
 
     A name in an old encoding has bytes that no table can hold. Windows knows no <>:"|?* and backslashes in names, no
     dots and spaces at their end, and no file CON or COM1, whatever its ending. A table such as patients.csv takes a
-    cell that begins with =, +, - or @ for a formula.
+    cell that begins with =, +, - or @ for a formula. A name has room for 255 bytes, with its ending.
     """
-    name = re.sub(r'[\ud800-\udfff\0-\x1f<>:"|?*\\]', "_", name).lstrip(" =+-@").rstrip(" .")
+    name = re.sub(r'[\ud800-\udfff\0-\x1f<>:"|?*\\]', "_", name).lstrip(" =+-@")
+    name = name.encode()[:LONGEST].decode(errors="ignore").rstrip(" .")
     return f"_{name}" if RESERVED.match(name) else name
 
 

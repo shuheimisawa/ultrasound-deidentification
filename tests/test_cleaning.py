@@ -1134,6 +1134,25 @@ def test_folders_that_would_mix_private_and_clean(out, keys, said, tmp_path):
         session.export(tmp_path / out, keys and tmp_path / keys)
 
 
+def test_a_folder_in_other_letters_is_the_same_folder(tmp_path, monkeypatch):
+    """As on a Mac, where the path that a person typed keeps its capitals."""
+    session = approved(photo(tmp_path / "scans/a.png").parent)
+    monkeypatch.setattr(os.path, "samefile", lambda one, other: str(one).lower() == str(other).lower())
+    for out in (tmp_path / "SCANS/clean", tmp_path / "Scans", Path(str(tmp_path).upper())):
+        with pytest.raises(DataError, match="kept apart from the originals"):
+            session.export(out)
+    assert session.export(tmp_path / "scans_clean").exported == 1
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="other systems have no such names")
+def test_an_output_folder_that_would_end_the_program_is_refused(tmp_path):
+    session = approved(photo(tmp_path / "scans/a.png").parent)
+    out = tmp_path / os.fsdecode(b"M\xfcller")
+    with pytest.raises(DataError, match="old encoding"):
+        session.export(out)
+    assert not out.exists()
+
+
 def test_a_changed_private_table_is_refused(tmp_path):
     photo(tmp_path / "scans" / "a.png")
     session = approved(tmp_path / "scans")

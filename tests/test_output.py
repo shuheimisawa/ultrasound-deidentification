@@ -163,6 +163,47 @@ def test_two_names_that_a_system_takes_for_one_never_meet(where, one, other, tmp
     assert "2 files received a new name" in str(done)
 
 
+@pytest.mark.skipif(os.name == "nt", reason="the path would be too long there")
+def test_a_name_that_leaves_no_room_for_an_ending_is_shortened(tmp_path):
+    folder, long = tmp_path / "scans", "a" * 254
+    for seed, name in enumerate((f"{long}1", f"{long}2", "b" * 255, "\u00fc" * 127)):
+        dicom(folder / name, seed)
+    done = approved(folder).export(folders=ORIGINAL)
+    names = [path.name for path in pictures(done.out_dir)]
+    assert done.exported == len(names) == 4 and {"b" * 240 + ".dcm", "\u00fc" * 120 + ".dcm"} <= {*names}
+    assert sum(name.startswith("patient") for name in names) == 2  # the two that would have the same one
+    rows = read_rows(done.key_file)[1]
+    assert {row["new_file"] for row in rows} == {*names}
+
+
+@pytest.mark.parametrize("again", [False, True])
+def test_no_table_speaks_of_a_new_copy_that_could_not_be_moved(again, scans, monkeypatch):
+    session = approved(scans)
+    if again:
+        session.export()
+    out = usual_folder(scans)
+    out.mkdir(exist_ok=True)
+    before = {path: (out / path).read_bytes() for path in pictures(out)}
+    really_move, moved = clean_copies.move, []
+
+    def move(path, new):
+        if path.parent.name.startswith(".") and not path.name.startswith("earlier"):
+            moved.append(path)
+            if len(moved) == 3:
+                raise PermissionError
+        really_move(path, new)
+
+    monkeypatch.setattr(clean_copies, "move", move)
+    with pytest.raises(DataError, match="no new file was written"):
+        session.export(out, folders=ONE_FOLDER)
+    monkeypatch.undo()
+    assert {path: (out / path).read_bytes() for path in pictures(out)} == before
+    assert not list(out.glob(".*")) and (again or not any(path.is_dir() for path in out.iterdir()))
+    rows = read_rows(scans / PRIVATE_FOLDER / "PRIVATE_who_is_who.csv")[1]
+    assert {row["new_file"] for row in rows if row["state"] == "written"} == {path.as_posix() for path in before}
+    assert session.export(out, folders=ONE_FOLDER).exported == len(pictures(out)) == 4
+
+
 def test_no_empty_folder_with_a_name_stays(scans, tmp_path):
     out = tmp_path / f"results_{MARK}"
     session = approved(scans)

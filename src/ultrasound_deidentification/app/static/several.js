@@ -207,9 +207,11 @@ export class Several {
   async update(n, values) {
     if (!this.ready.has(n)) return;
     const { file } = await this.ready.get(n),
-      tile = this.tiles.get(n);
+      tile = this.tiles.get(n),
+      before = JSON.stringify(asShown(file));
     Object.assign(file, values);
     if (!tile?.picture) return;
+    if (JSON.stringify(asShown(file)) !== before) tile.since = performance.now(); // it has to be seen first
     tile.area = asPath(file.area);
     this.tell(n);
     this.draw(n);

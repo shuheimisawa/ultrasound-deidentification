@@ -37,6 +37,7 @@ def test_the_layout_is_shown_and_can_be_changed(visit, tmp_path):
         assert item.status == TO_REVIEW
     assert is_right(item.corners, truth)
     expect(page.locator("#how")).to_contain_text("Both images have the same shape")
+    page.wait_for_timeout(300)  # the new line has to be seen before an approval counts
     page.locator("#approve").click()
     until(page, lambda: item.status == APPROVED)
 

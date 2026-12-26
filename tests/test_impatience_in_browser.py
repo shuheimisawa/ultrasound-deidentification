@@ -457,3 +457,32 @@ def test_a_small_window_leaves_room_for_names_and_pictures(visit, many):
     assert page.evaluate("document.activeElement.id") == "stage"
     assert page.locator("#stage").evaluate("stage => getComputedStyle(stage).outlineStyle") == "solid"
 
+
+def test_a_region_that_nobody_has_seen_yet_is_not_approved(visit, folder, monkeypatch):
+    session = load_files(folder)
+    page = one_by_one(visit, session)
+    on_file(page, 0)
+    slower(monkeypatch, CleanPage, "layout", 1)
+    page.keyboard.press("u")  # the network looks for another region, which takes a while
+    page.keyboard.press("Enter")
+    until(page, lambda: session.items[0].upside_down)
+    page.wait_for_timeout(700)
+    assert statuses(session) == [TO_REVIEW] * 4
+    page.keyboard.press("Enter")  # now it was on the screen
+    until(page, lambda: session.items[0].status == APPROVED)
+
+
+def test_a_region_that_nobody_has_seen_yet_is_not_approved_among_several_files(visit, folder, monkeypatch):
+    session = load_files(folder)
+    page = visit(CleanPage(session))
+    page.wait_for_selector("body[data-group]")
+    page.wait_for_timeout(250)
+    page.keyboard.press("1")
+    on_file(page, 0)
+    slower(monkeypatch, CleanPage, "shape", 1)
+    page.keyboard.press("r")
+    page.keyboard.press("Escape")
+    page.keyboard.press("Enter")
+    until(page, lambda: session.items[0].area_shape == RECTANGLE)
+    page.wait_for_timeout(700)
+    assert statuses(session) == [TO_REVIEW, APPROVED, APPROVED, APPROVED]

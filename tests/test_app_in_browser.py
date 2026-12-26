@@ -586,6 +586,7 @@ def test_six_files_at_once_and_one_of_them_alone(visit, raw_scans, tmp_path):
     page.wait_for_timeout(300)
     page.keyboard.press("r")
     until(page, lambda: session.items[2].area_shape == RECTANGLE)
+    page.wait_for_timeout(300)  # the new line has to be seen before an approval counts
     page.keyboard.press("Enter")
     shows(0, 1, 2, 3, 4, 5)
     assert approved() == [2]
@@ -614,6 +615,7 @@ def test_six_files_at_once_and_one_of_them_alone(visit, raw_scans, tmp_path):
     page.wait_for_timeout(300)
     page.keyboard.press("w")
     until(page, lambda: session.items[1].area_shape == WHOLE)
+    page.wait_for_timeout(300)
     page.keyboard.press("Enter")
     until(page, lambda: session.items[1].status == APPROVED)
     expect(state).to_contain_text("All files are reviewed")

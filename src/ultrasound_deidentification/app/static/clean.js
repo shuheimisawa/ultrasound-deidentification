@@ -247,6 +247,8 @@ function change(what, sent) {
       files[here] = answer;
       showRow(here);
       showFar();
+      // Where another shape or layout puts the line is not known before it is drawn, so it has to be seen first
+      if (what === "shape" || what === "layout") shownAt = Math.max(shownAt, performance.now());
       if (file && here === i) return take(answer);
       await several.update(here, answer);
       showDecision();
@@ -774,6 +776,7 @@ async function approve() {
   await changing.catch(() => {}); // the decision is about what the last change has left
   // the last one: pressed twice
   if (mine !== opening || get("approve").disabled || (waited && !isWaiting(file))) return;
+  if (performance.now() - shownAt < DOUBLE) return; // that change has drawn a line that nobody has seen yet
   if (isWaiting(file)) await decide("approve", asShown(file));
   else if (next() !== undefined) await goOn();
   else await askWhatToSave();

@@ -332,6 +332,8 @@ def read_keys(path: Path) -> list[dict]:
         NEW_PATIENT.fullmatch(row["patient"])
         and (_is_whole_path(name := row["clean_folder"]) or Path(name).name == name != "")
         and _is_shift(row.get("date_shift_days", ""))
+        # It comes after the original patient. In a line that breaks off before, that could be the start of another ID
+        and re.fullmatch("[0-9a-f]{64}", row["sha256"])
         for row in rows
     ):
         raise DataError(

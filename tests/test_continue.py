@@ -15,8 +15,8 @@ from ultrasound_deidentification.deidentify import APPROVED, SKIPPED, TO_REVIEW,
 from ultrasound_deidentification.files import DataError
 from ultrasound_deidentification.output_folders import new_folders, number_folders, read_numbers, write_folders
 from ultrasound_deidentification.session import DECISIONS_FILE, SET_ASIDE_FILE, reviewed_before
-from ultrasound_deidentification.tables import write_table
-from ultrasound_deidentification.who_is_who import PRIVATE_FOLDER
+from ultrasound_deidentification.tables import read_rows, write_table
+from ultrasound_deidentification.who_is_who import KEY_COLUMNS, KEY_FILE, PRIVATE_FOLDER, read_keys
 
 
 @pytest.fixture
@@ -137,3 +137,13 @@ def test_folders_with_spaces_at_the_ends_of_their_names_keep_their_numbers(tmp_p
     numbers = number_folders(folders, {})
     write_folders(tmp_path, numbers, new_folders(numbers, {}))
     assert read_numbers(tmp_path) == numbers
+
+
+def test_a_table_that_breaks_off_inside_a_patient_id_is_refused(scans):
+    table = scans / PRIVATE_FOLDER / KEY_FILE
+    rows = read_rows(table)[1]
+    write_table(table, KEY_COLUMNS, [rows[0] | {"original_patient": "DICOM patient ID 1234"}])
+    assert read_keys(table)
+    table.write_bytes(table.read_bytes().split(b"ID 1234")[0] + b"ID 12")  # 12 is another patient
+    with pytest.raises(DataError, match="was modified"):
+        read_keys(table)

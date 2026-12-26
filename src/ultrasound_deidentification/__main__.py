@@ -52,16 +52,22 @@ def _parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(title="commands", metavar="command")
 
     clean = commands.add_parser("clean", parents=[browser], help="de-identify the scans of a folder")
-    clean.add_argument("folder", type=Path)
+    clean.add_argument("folder", type=_folder)
     clean.add_argument(
         "--classes", default="", metavar="A,B", help="names of class folders to preserve, for example healthy,disease"
     )
     clean.set_defaults(begin=True)
 
     check = commands.add_parser("check", help="search a folder for residual identifiers before sharing it")
-    check.add_argument("folder", type=Path)
+    check.add_argument("folder", type=_folder)
     check.set_defaults(do=_check)
     return parser
+
+
+def _folder(text: str) -> Path:
+    if not text.strip():  # such as a variable of a script that has no value. Python takes "" for the current folder
+        raise argparse.ArgumentTypeError("the path is empty")
+    return Path(text)
 
 
 def _names(text: str) -> list[str]:

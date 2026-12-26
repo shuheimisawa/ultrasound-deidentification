@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from ultrasound_deidentification.__main__ import _parser
 from ultrasound_deidentification.app.server import Page, Server, _handler, _Http
 
 SOURCE = Path(__file__).parents[1] / "src"
@@ -50,6 +51,14 @@ def test_help_needs_only_the_letters_of_every_terminal():
     for words in (["--help"], ["clean", "--help"], ["check", "--help"]):
         done = ultrasound_deidentification(*words, PYTHONIOENCODING="ascii")
         assert done.returncode == 0 and done.stdout.isascii() and not done.stderr
+
+
+@pytest.mark.parametrize("word", ["clean", "check"])
+def test_an_empty_path_is_not_the_current_folder(word, capsys):
+    """A script whose variable had no value got the result of another folder."""
+    with pytest.raises(SystemExit) as end:
+        _parser().parse_args([word, ""])
+    assert end.value.code == 2 and "the path is empty" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(

@@ -6,13 +6,14 @@ import contextlib
 import ctypes
 import io
 import math
+import struct
 from collections.abc import Callable, Generator, Iterable, Iterator, MutableSequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from functools import partial
 from itertools import islice
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, BinaryIO
 
 import cv2
 import numpy as np
@@ -45,6 +46,7 @@ CUT_OFF = (
     "compare it with the original."
 )
 MORE_FRAMES = "The file contains {} frames, but its header specifies {}. The remaining frames are omitted."
+SIZE_MARKS = {*range(0xC0, 0xD0), 0xF7} - {0xC4, 0xC8, 0xCC}  # of the part of a JPEG or JPEG-LS picture with its size
 USUAL_NAMES = {"L": ([0], [1]), "RGB": ([0, 1, 2], [1, 2, 3])}  # of the parts of a JPEG picture, by Pillow's mode
 # Programs that decode the frames of one file at the same time, where only GDCM can do it: each frame takes it long
 PROGRAMS = min(4, max(1, int(CORES) // 4))
@@ -489,12 +491,55 @@ def _coded_frames(path: Path, header: Dataset, first: int, last: int) -> Iterato
 
     stopped_at = yield from _usual_frames(path, header, first, last)
     if stopped_at is not None:
+        _refuse_other_size(path, header)
         # pydicom turns YBR colours into RGB. In lossless JPEG it trusts a mark in the picture that says YBR, although
         # the header is right there (PS3.5, 8.2.1).
         is_lossless = header.file_meta.TransferSyntaxUID in (JPEGLossless, JPEGLosslessSV1)
         is_raw = is_lossless and header.PhotometricInterpretation == "RGB"
         programs = PROGRAMS if last - stopped_at > FEW else 1
         yield from decoded_together(path, stopped_at, last, is_raw, programs)
+
+
+def _refuse_other_size(path: Path, header: Dataset) -> None:
+    """Refuse compressed pictures of another size than the header says. pydicom and GDCM fill the rows of the header
+    with the pixels as they come: a slanted picture, in which neither a person nor a network can read a name."""
+    import pydicom
+    from pydicom.encaps import parse_basic_offsets, parse_fragments
+
+    said = header.Rows, header.Columns, header.SamplesPerPixel
+    with path.open("rb") as content:
+        pydicom.dcmread(content, stop_before_pixels=True)
+        content.read(12)  # the number of the field, its type and its length
+        try:
+            parse_basic_offsets(content)
+            starts = parse_fragments(content)[1]
+        except ValueError:  # the decoding reports it, if it needs what is missing
+            return
+        for start in starts:
+            rows, columns, samples = _coded_size(content, start) or said
+            if rows < said[0] or (columns, samples) != said[1:]:  # some programs add rows, and those are left out
+                raise UnreadableDicom(
+                    path,
+                    f"its compressed image has {columns} x {rows} pixels with {samples} values each, but its header "
+                    f"specifies {said[1]} x {said[0]} with {said[2]}",
+                )
+
+
+def _coded_size(content: BinaryIO, start: int) -> tuple[int, int, int] | None:
+    """Rows, columns and values per pixel as a compressed picture gives them itself. None if it begins elsewhere, or
+    does not say it at its beginning."""
+    content.seek(start + 4)
+    data = content.read(min(4096, int.from_bytes(content.read(4), "little")))
+    if data[:4] == b"\xff\x4f\xff\x51" and len(data) >= 42:  # JPEG 2000 (ISO 15444-1, A.5.1)
+        right, bottom, left, top = struct.unpack(">4I", data[8:24])
+        return bottom - top, right - left, int.from_bytes(data[40:42], "big")
+    at = 2 if data[:2] == b"\xff\xd8" else len(data)
+    while at + 10 <= len(data) and data[at] == 0xFF:  # JPEG and JPEG-LS: parts, each with a mark and its length
+        if data[at + 1] in SIZE_MARKS:
+            rows, columns, samples = struct.unpack(">HHB", data[at + 5 : at + 10])
+            return (rows, columns, samples) if rows else None  # 0: only the end of the picture says it
+        at += 2 + int.from_bytes(data[at + 2 : at + 4], "big")
+    return None
 
 
 def _usual_frames(path: Path, header: Dataset, first: int, last: int) -> Generator[np.ndarray, None, int | None]:

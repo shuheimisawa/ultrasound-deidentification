@@ -340,10 +340,35 @@ def test_every_kind_of_compression(kind, colour, tmp_path):
     assert "Lossless" not in kind or np.array_equal(opened, frames if colour else frames[..., 0])
 
 
+@pytest.mark.parametrize("kind", COMPRESSIONS)
+def test_a_compressed_picture_of_another_size_than_its_header_says(kind, tmp_path):
+    """The rows were filled with the pixels as they came, and the slanted picture passed for a good one."""
+    frames = cv2.GaussianBlur(np.random.default_rng(0).integers(0, 255, (48, 64, 3), np.uint8), (0, 0), 2)[None]
+    path = _compress(_scan(tmp_path / "scan.dcm", frames), kind)
+    file, reason = pydicom.dcmread(path), "compressed image has 64 x 48 pixels with 3 values each"
+    for rows, columns in ((64, 48), (24, 128), (48, 63), (49, 64)):
+        file.Rows, file.Columns = rows, columns
+        file.save_as(path)
+        with pytest.raises(DataError, match=f"{reason}, but its header specifies {columns} x {rows} with 3"):
+            read_dicom(path, colour=True)
+    file.Rows, file.Columns, file.SamplesPerPixel, file.PhotometricInterpretation = 48, 64, 1, "MONOCHROME2"
+    file.save_as(path)
+    with pytest.raises(DataError, match=f"{reason}, but its header specifies 64 x 48 with 1"):
+        read_dicom(path)
+
+
+def test_rows_that_a_program_added_before_compression_are_left_out(tmp_path):
+    frames = np.random.default_rng(0).integers(0, 255, (1, 48, 64), np.uint8)
+    file = pydicom.dcmread(_compress(_scan(tmp_path / "scan.dcm", frames), "JPEGLSLossless"))
+    file.Rows = 44
+    file.save_as(tmp_path / "scan.dcm")
+    assert np.array_equal(read_dicom(tmp_path / "scan.dcm").frames, frames[:, :44])
+
+
 def test_a_picture_that_ends_gdcm_does_not_end_this_program(tmp_path, monkeypatch):
     commands, start = [], subprocess.Popen
     monkeypatch.setattr(subprocess, "Popen", lambda words, **options: commands.append(words) or start(words, **options))
-    # GDCM 3.2 ends the whole program if a header says 7 bits and the picture has 8, or if it gives the wrong height
+    # GDCM 3.2 ends the whole program if a header says 7 bits and the picture has 8
     path = _jpeg_scan(tmp_path / "Doe_Jane.dcm", [_jpeg(frame) for frame in synthetic.heart(3).frames], BitsStored=7)
     with contextlib.suppress(DataError):
         read_dicom(path)
@@ -352,9 +377,9 @@ def test_a_picture_that_ends_gdcm_does_not_end_this_program(tmp_path, monkeypatc
     file = pydicom.dcmread(path)
     file.Rows += 2
     file.save_as(path)
-    with contextlib.suppress(DataError):
+    with pytest.raises(DataError, match="its header specifies"):  # GDCM would end on this one, and never sees it
         read_dicom(path)
-    assert len(commands) == 3 and "Doe" not in str(commands)  # other people can see the commands that run
+    assert len(commands) == 2 and "Doe" not in str(commands)  # other people can see the commands that run
 
 
 def _stand_in(monkeypatch, code: str) -> None:

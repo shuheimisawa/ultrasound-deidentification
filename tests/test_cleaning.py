@@ -60,6 +60,7 @@ from ultrasound_deidentification.text_search import text_in_frames
 from ultrasound_deidentification.who_is_who import (
     KEY_COLUMNS,
     KEY_FILE,
+    NOT_OURS,
     PRIVATE_FOLDER,
     REMOVED,
     UID_KEY_FILE,
@@ -1123,6 +1124,25 @@ def test_the_work_of_others_in_the_clean_folder_stays(tmp_path):
     said = str(session.export())
     assert clean.exists() and (done.out_dir / "Jane_Doe.txt").read_text() == "mine"
     assert "1 file in the output folder changed after export" in said and "3 other files" in said and "Jane" not in said
+
+
+def test_the_tables_know_what_became_of_a_copy_whose_original_is_gone(tmp_path):
+    for k, name in enumerate(("gone", "changed", "kept", "still_there")):
+        photo(tmp_path / "scans" / f"{name}.png", k)
+    session = approved(tmp_path / "scans")
+    out_dir = session.export().out_dir
+    gone, changed, kept, _ = (out_dir / item.new_file for item in sorted(session.items, key=lambda item: item.number))
+    for item in session.items[:3]:
+        item.source.unlink()
+    gone.unlink()
+    changed.write_bytes(b"something else")
+    said = str(approved(tmp_path / "scans").export())
+    assert "1 file of an earlier export belongs to an original that is no longer in the input folder" in said
+    assert "1 file in the output folder changed after export" in said and "1 earlier copy was not found" in said
+    listed = {row["file"] for row in read_rows(out_dir / "patients.csv")[1]}
+    assert listed == {path.name for path in out_dir.glob("*.png")} - {changed.name} and kept.name in listed
+    states = {row["new_file"]: row["state"] for row in read_keys(tmp_path / "scans" / PRIVATE_FOLDER / KEY_FILE)}
+    assert [states[path.name] for path in (gone, changed, kept)] == [REMOVED, NOT_OURS, WRITTEN]
 
 
 def test_fields_that_this_tool_did_not_write_are_reported_without_their_values(tmp_path):

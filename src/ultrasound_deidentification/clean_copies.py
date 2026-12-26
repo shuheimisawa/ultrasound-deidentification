@@ -264,8 +264,9 @@ def _replace_copies(
     except PermissionError as error:
         raise DataError(f"{REPORT_FILE} is open in another program. Close it there and repeat this step.") from error
 
-    mine, orphans = _split(session.items, earlier)
-    unchanged, changed, missing = look_at_copies(mine, out_dir)
+    # Also of the copies whose original is gone: or the tables would speak of one that is no longer there, or not ours
+    unchanged, changed, missing = look_at_copies(earlier, out_dir)
+    unchanged, orphans = _split(session.items, unchanged)
     replaceable = {row["new_file"] for row in unchanged}
     numbers, new_folder = _new_folders(session, keys_dir) if folders == RENAMED else ({}, {})
     _choose_names(session, approved, rows, out_dir, folders, new_folder, set(others.values()), replaceable)

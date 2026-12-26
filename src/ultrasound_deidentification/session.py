@@ -161,10 +161,10 @@ class Session:
             return bool(self.items)
 
     def stop(self) -> None:
-        """Open no more files. What was decided stays saved."""
+        """Open no more files. What was decided stays saved, and what was found, so that it is not searched again."""
         with self.lock:
             self.stopped = True
-            if self.unsaved:  # the last chance
+            if self.unsaved or not self.is_complete:  # the last chance
                 self._save_decisions()
             self._arrival.notify_all()
 
@@ -564,7 +564,8 @@ class Session:
 
     def _write_found(self) -> None:
         new = [item for item in self.items if item._found and not item._found_is_saved]
-        if not new or not self.is_complete and time.monotonic() - self._found_saved_at < NOW_AND_THEN:
+        waits = not self.is_complete and not self.stopped and time.monotonic() - self._found_saved_at < NOW_AND_THEN
+        if not new or waits:
             return
         found = self._found_before | {item._digest: item._found for item in self.items if item._found}
         with contextlib.suppress(OSError):  # it only saves time

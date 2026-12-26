@@ -264,6 +264,29 @@ def test_ending_early_opens_no_more_files_and_loses_no_decision(scans, held, mon
     assert again.items[0].status == SKIPPED
 
 
+def test_what_was_found_before_the_end_is_not_searched_again(raw_scans, tmp_path, monkeypatch):
+    """Whoever goes back to Setup before all files are there got all of them searched anew."""
+    scans, go_on, really = shutil.copytree(raw_scans, tmp_path / "scans"), threading.Event(), deidentify.text_in_frames
+    searched = []
+
+    def search(*asked):
+        searched.append(1)
+        assert len(searched) == 1 or go_on.wait(PATIENCE)
+        return really(*asked)
+
+    monkeypatch.setattr(deidentify, "text_in_frames", search)
+    session = load_in_background(scans)
+    session.remember_decisions()
+    until = time.monotonic() + PATIENCE
+    while not any(item.search == SEARCHED for item in session.items):
+        assert time.monotonic() < until
+        time.sleep(0.01)
+    session.stop()
+    go_on.set()
+    found = json.loads((scans / PRIVATE_FOLDER / "PRIVATE_found.json").read_text())["found"]
+    assert {*found} == {item._digest for item in session.items if item._found_is_saved} != set()
+
+
 def test_decisions_that_cannot_be_read_for_a_moment_are_not_lost(scans, monkeypatch):
     first = load_files(scans)
     first.remember_decisions()

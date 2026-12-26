@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import os
 import shutil
+import socket
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
-from ultrasound_deidentification.app.server import Page, Server
+from ultrasound_deidentification.app.server import Page, Server, _handler, _Http
 
 SOURCE = Path(__file__).parents[1] / "src"
 
@@ -71,3 +72,11 @@ def test_without_a_desktop_no_browser_is_started(monkeypatch, system, screen, op
         monkeypatch.setenv(name, ":0") if name == screen else monkeypatch.delenv(name, raising=False)
     with Server(Page()) as server:
         assert server.open_browser() == opens == bool(opened)
+
+
+def test_many_connections_at_once_find_room():
+    """A browser opens several at the same moment. One that finds the queue full tries again only after a second."""
+    with Server(Page()) as server, _Http(("127.0.0.1", 0), _handler(server)) as busy:
+        lines = [socket.create_connection(busy.server_address, timeout=0.5) for _ in range(40)]
+        for line in lines:
+            line.close()

@@ -279,6 +279,9 @@ class Server:
 
 class _Http(ThreadingHTTPServer):
     daemon_threads = True
+    # Connections that may wait until they are taken. The usual 5 are too few for a browser that opens several at once
+    # while this program is busy: one that finds no room tries again only after a second
+    request_queue_size = 128
     # On Windows, this setting would let another program listen at the same address and get the pictures
     allow_reuse_address = os.name != "nt"
 

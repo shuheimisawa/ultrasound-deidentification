@@ -413,3 +413,26 @@ def test_an_old_tab_stays_closed_off(visit, folder):
     page.keyboard.press("Enter")
     until(page, lambda: statuses(session) == [APPROVED] * 4)
     second.close()
+
+
+def test_a_small_window_leaves_room_for_names_and_pictures(visit, many):
+    """As a usual window with a page zoom of 200 % and 300 %. The tab key also shows where it is on the picture."""
+    page = visit(CleanPage(load_files(many)))
+    page.wait_for_selector("body[data-group='0 1 2 3 4 5']")
+    for width, height in ((1000, 600), (700, 450), (467, 300)):
+        page.set_viewport_size({"width": width, "height": height})
+        page.wait_for_timeout(300)
+        assert page.locator(".tile canvas").first.bounding_box()["height"] > 40
+        if width > 500:
+            assert page.locator("#scan-name").bounding_box()["width"] > 40
+            assert page.locator(".tile .name").first.bounding_box()["width"] > 40
+            for name in ("#one", "#all"):
+                page.locator(name).click(trial=True)
+    page.set_viewport_size({"width": 1000, "height": 600})
+    page.keyboard.press("g")
+    on_file(page, 0)
+    assert page.locator("aside").evaluate("side => side.scrollWidth <= side.clientWidth")
+    page.locator("#all").focus()
+    page.keyboard.press("Tab")
+    assert page.evaluate("document.activeElement.id") == "stage"
+    assert page.locator("#stage").evaluate("stage => getComputedStyle(stage).outlineStyle") == "solid"

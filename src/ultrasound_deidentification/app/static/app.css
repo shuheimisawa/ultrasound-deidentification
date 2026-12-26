@@ -40,7 +40,7 @@ button.main { background: var(--main); color: var(--on-main); font-weight: 600; 
 button.main:hover:not(:disabled) { background: color-mix(in srgb, var(--main), #808080 20%); }
 button.icon { padding: 5px; background: none; width: auto; height: auto; }
 :focus-visible { outline: 2px solid var(--word); outline-offset: 1px; }
-#stage:focus-visible, #stage:focus { outline: none; }
+#stage:focus-visible { outline-offset: -2px; }  /* inside, as the stage cuts off what is around it */
 input[type=range] { width: 100%; cursor: pointer; height: 16px; }
 
 header { grid-area: top; display: flex; align-items: center; gap: 10px; padding: 0 12px; background: var(--panel); border-bottom: 1px solid var(--line); }
@@ -192,5 +192,13 @@ dialog h3 { font-size: 13px; font-weight: 600; margin-bottom: 9px; }
   #scans button { display: block; }
   #scans .name { display: none; }
   #message { width: 220px; }
+  aside .choice { flex-wrap: wrap; }  /* the side is too narrow for all shapes in one row */
+}
+/* A small window, or a large one at 200 %: the names of the files and all buttons need the room */
+@media (max-width: 800px) and (min-height: 400px) {
+  #far { display: none; }
+  #bar { display: flex; flex-wrap: wrap; justify-content: space-between; height: auto; padding: 4px 10px; }
+  .tile .about { flex-wrap: wrap; gap: 0 8px; padding: 4px 5px 4px 8px; }
+  .tile .name { flex-basis: calc(100% - 32px); }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }

@@ -21,7 +21,7 @@ import re
 import tempfile
 import threading
 import weakref
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from functools import partial
 from pathlib import Path
@@ -266,7 +266,7 @@ class _Opening:
         one arrives only when the search for text in this one is over."""
         session = self.session
         names, taken, coming = {}, set(), [(Future(), threading.Event()) for _ in self.numbered]
-        with quiet, networks, ThreadPoolExecutor(FILES) as pool:
+        with quiet, networks, ThreadPoolExecutor(FILES) as pool, self._until_interrupted():
             pool.submit(self._let_in, pool, coming)
             # In the order of the folder, whichever file is ready first: the new names follow this order
             for n, (arrives, is_over) in enumerate(coming, 1):
@@ -297,6 +297,15 @@ class _Opening:
                 *patient_notes([(item._patient, item._person, item._issuer) for item in session.items]),
             ],
         )
+
+    @contextlib.contextmanager
+    def _until_interrupted(self) -> Iterator[None]:
+        # After Ctrl+C in a script or a notebook, the files that are open would all be searched to their end
+        try:
+            yield
+        except KeyboardInterrupt:
+            self.session.stop()
+            raise
 
     def _let_in(self, pool: ThreadPoolExecutor, coming: list[tuple[Future, threading.Event]]) -> None:
         # A thread of its own, because it waits for memory while `run` waits for files

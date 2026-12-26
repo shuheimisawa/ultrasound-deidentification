@@ -287,6 +287,26 @@ def test_what_was_found_before_the_end_is_not_searched_again(raw_scans, tmp_path
     assert {*found} == {item._digest for item in session.items if item._found_is_saved} != set()
 
 
+def test_a_script_that_is_interrupted_searches_no_more(scans, monkeypatch):
+    began, until = [], time.monotonic() + PATIENCE
+
+    def interrupted(done, total):
+        raise KeyboardInterrupt
+
+    def search(frames, due, stopped, marked):
+        is_first = not began
+        began.append(1)
+        while not is_first and not stopped() and time.monotonic() < until:
+            time.sleep(0.01)
+        return []
+
+    monkeypatch.setattr(deidentify, "text_in_frames", search)
+    loading = threading.Thread(target=lambda: pytest.raises(KeyboardInterrupt, load_files, scans, progress=interrupted))
+    loading.start()
+    loading.join()
+    assert time.monotonic() < until
+
+
 def test_decisions_that_cannot_be_read_for_a_moment_are_not_lost(scans, monkeypatch):
     first = load_files(scans)
     first.remember_decisions()

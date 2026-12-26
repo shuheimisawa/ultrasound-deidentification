@@ -123,15 +123,25 @@ def read_numbers(private: Path) -> dict[str, int]:
             f"{FOLDERS_FILE} was modified and cannot be used. Restore it, or move it to a safe place; the folders then "
             "receive new names."
         )
-    return {row["original_folder"]: int(row["number"]) for row in rows}
+    return {_unmarked(row["original_folder"]): int(row["number"]) for row in rows}
 
 
 def write_folders(private: Path, numbers: Mapping[str, int], new: Mapping[str, str]) -> None:
     """Record which folder became which."""
     rows = [
-        {"original_folder": folder, "new_folder": new[folder], "number": number} for folder, number in numbers.items()
+        {"original_folder": _marked(folder), "new_folder": new[folder], "number": number}
+        for folder, number in numbers.items()
     ]
     write_table(private / FOLDERS_FILE, COLUMNS, sorted(rows, key=lambda row: row["new_folder"]))
+
+
+def _marked(folder: str) -> str:
+    # Tables are read without spaces at the ends of a cell, but the name of a folder can have some: "./Smith /"
+    return folder if folder == folder.strip() else f"./{folder}/"
+
+
+def _unmarked(folder: str) -> str:
+    return folder[2:-1] if folder.startswith("./") else folder
 
 
 def rows_to_show(numbers: Mapping[str, int], keep: Collection[str]) -> list[dict]:

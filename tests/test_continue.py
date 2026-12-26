@@ -13,6 +13,7 @@ from ultrasound_deidentification import tables
 from ultrasound_deidentification.app.start import StartPage
 from ultrasound_deidentification.deidentify import APPROVED, SKIPPED, TO_REVIEW, load_files
 from ultrasound_deidentification.files import DataError
+from ultrasound_deidentification.output_folders import new_folders, number_folders, read_numbers, write_folders
 from ultrasound_deidentification.session import DECISIONS_FILE, SET_ASIDE_FILE, reviewed_before
 from ultrasound_deidentification.tables import write_table
 from ultrasound_deidentification.who_is_who import PRIVATE_FOLDER
@@ -129,3 +130,10 @@ def test_a_table_that_another_program_holds_for_a_moment_is_written(tmp_path, mo
             write_table(tmp_path / "table.csv", ("a",), [{"a": 2}])
     assert [path.name for path in tmp_path.iterdir()] == ["table.csv"]
     assert (tmp_path / "table.csv").read_text(encoding="utf-8-sig").split() == ["a", "1"]
+
+
+def test_folders_with_spaces_at_the_ends_of_their_names_keep_their_numbers(tmp_path):
+    folders = ["Smith", "Smith ", " Smith", "Smith/ left ", "Smith /left"]
+    numbers = number_folders(folders, {})
+    write_folders(tmp_path, numbers, new_folders(numbers, {}))
+    assert read_numbers(tmp_path) == numbers

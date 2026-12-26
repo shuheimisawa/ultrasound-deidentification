@@ -25,10 +25,10 @@ and files.
 | Text stays | The text detection does not run, neither while files are opened and reviewed nor in the check after saving. All text in the retained region stays, also text that is almost as dark as its surroundings: a brighter copy would reveal it. No text is marked, a single text cannot be removed, and every file shows a warning. The residual-identifier check after saving searches names, headers and hidden parts, and says that it did not search the images. `ultrasound-deidentification check FOLDER` always searches them. |
 | Original names of folders and files | The name of the output folder has to contain `MAY_CONTAIN_PHI`; otherwise nothing is written. Its copies are never mixed with those of other settings. The residual-identifier check still reports the names. Characters that Windows or a table cannot hold are replaced, very long names are shortened, and files whose names would then count as one get random names. |
 
-The summary after saving states each of these settings. If text stays, or the area around the scan and no region
-was chosen for the file, its DICOM copy does not state that the image is free of identifiers (`BurnedInAnnotation`,
-code 113101). A review decision counts only for the settings under
-which it was made: after a change, the files have to be approved again.
+The summary after saving states each of these settings. If text stays, or if the area around the scan stays and no region
+was chosen for the file, its DICOM copy does not state that the image is free of identifiers (`BurnedInAnnotation`, code
+113101). A review decision counts only for the settings under which it was made: after a change, the files have to be
+approved again.
 
 Before a copy is written, the original is compared with the approved file; if it has changed, no copy is created.
 Afterwards, each copy is opened again. It is discarded if frames are missing or if any content remains outside the
@@ -77,7 +77,7 @@ selected as described below:
 | `NumberOfFrames`, `FrameTime` | the frame rate of a cine loop. If the original does not specify it, 20 frames per second are assumed. If the interval between frames varies, every interval is set to the mean |
 | `DerivationDescription`, `LossyImageCompression` and its method and ratio | in fixed sentences: what was set to black, the compression, the assumed frame rate |
 | `PatientIdentityRemoved`, `DeidentificationMethod` and its codes, `LongitudinalTemporalInformationModified` | that identifiers were removed, the method, and the treatment of dates |
-| `BurnedInAnnotation` | `NO`; omitted if detected text was retained, or if a setting retains text or the area around the scan |
+| `BurnedInAnnotation` | `NO`; omitted if detected text was retained, if a setting retains text, or if one retains the area around the scan and no region was chosen |
 | `ContrastBolusAgent` | empty, if a contrast agent was used |
 | birth date, dates and times, referring physician, accession number and others required by the standard | empty |
 

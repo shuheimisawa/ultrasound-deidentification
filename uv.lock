@@ -14,9 +14,6 @@ resolution-markers = [
     "python_full_version < '3.11' and sys_platform != 'darwin'",
 ]
 
-[manifest]
-constraints = [{ name = "opencv-python-headless", marker = "sys_platform == 'darwin'", specifier = "<5.1" }]
-
 [[package]]
 name = "colorama"
 version = "0.4.6"
@@ -1760,7 +1757,8 @@ requires-dist = [
     { name = "numpy", specifier = ">=1.26" },
     { name = "onnxruntime-gpu", extras = ["cuda", "cudnn"], marker = "python_full_version >= '3.11' and platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'gpu'", specifier = ">=1.32" },
     { name = "onnxruntime-gpu", extras = ["cuda", "cudnn"], marker = "python_full_version >= '3.11' and platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'gpu'", specifier = ">=1.32" },
-    { name = "opencv-python-headless", specifier = ">=4.11" },
+    { name = "opencv-python-headless", marker = "sys_platform != 'darwin'", specifier = ">=4.11" },
+    { name = "opencv-python-headless", marker = "sys_platform == 'darwin'", specifier = ">=4.11,<5.1" },
     { name = "pillow", specifier = ">=10.1" },
     { name = "pydicom", specifier = ">=3.0" },
     { name = "python-gdcm", specifier = ">=3.0.25" },

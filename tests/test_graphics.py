@@ -81,6 +81,16 @@ def test_the_card_gives_the_memory_for_a_large_picture_back(card):
     assert text_search.text_boxes(np.pad(picture(), ((0, 950), (0, 2100)))) and Network.options
 
 
+def test_the_example_of_a_large_first_picture_is_a_part_of_it(card, monkeypatch):
+    # With all of it, the card kept 2.3 GB after a photo of 12 million pixels, and the processor ran a second network
+    # on it beside the search
+    sizes = []
+    monkeypatch.setattr(Network, "changed", staticmethod(lambda found: sizes.append(found.size * 48) or found))
+    large = np.pad(picture(), ((0, 1500), (0, 1400)))
+    assert text_search.text_boxes(large) and loaded(text_search.MODEL)
+    assert sizes[0] <= graphics.LARGE
+
+
 @pytest.mark.parametrize("module", [find_area, text_search])
 def test_a_network_is_loaded_from_any_folder(module, tmp_path, monkeypatch):
     # OpenCV must never get the path: on Windows, it cannot open this one

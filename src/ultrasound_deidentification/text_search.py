@@ -325,7 +325,9 @@ def _as_seen(picture: np.ndarray) -> np.ndarray:
 
 
 def _with_text(seen: np.ndarray) -> np.ndarray:
-    """A copy of what `_as_seen` gives, with text in it: the example for `graphics.prepare`."""
+    """A copy of what `_as_seen` gives, with text in it: the example for `graphics.prepare`. Of a large picture, only a
+    part: the card would keep the memory for all of it, and the processor would need as much again beside the search."""
+    seen = seen[:, :, :LONG_SIDE, :LONG_SIDE]
     drawn = np.zeros(seen.shape[2:], np.uint8)
     return np.maximum(seen, cv2.putText(drawn, "NAME 01", (8, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.8, 255, 2))
 

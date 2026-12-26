@@ -217,13 +217,13 @@ class CleanPage(Page):
         self._known(i)
         with self._one_at_a_time:
             self.session.skip(i)
-            return self._short(i)
+            return self._decided(i)
 
     @changes
     def back(self) -> dict:
         """Take back the newest decision. The page then shows its files again."""
         with self._one_at_a_time:
-            return {i: self._short(i) for i in self.session.take_back()}
+            return {i: self._decided(i) for i in self.session.take_back()}
 
     @reads
     def before_saving(self) -> dict:
@@ -287,7 +287,7 @@ class CleanPage(Page):
                 )
             self.session.approve(*files)
             self.session.now = self.session.items[max(files)].number + 1  # what is looked at next is searched first
-            return {i: self._short(i) for i in files}
+            return {i: self._decided(i) for i in files}
 
     def _known(self, i: int) -> Item:
         if not 0 <= i < len(self.session.items):
@@ -344,10 +344,15 @@ class CleanPage(Page):
             "drawn": zlib.crc32(repr(item.corners).encode()) % 10**9,
         }
 
+    def _decided(self, i: int) -> dict:
+        # After a decision or a change. `unsaved`: it could not be written into the private folder, so the page says so:
+        # otherwise a person learns only from the summary of an export that the review of hours ends with the program
+        return self._short(i) | {"unsaved": self.session.unsaved}
+
     def _file(self, i: int) -> dict:
         item = self.session.items[i]
         inside, staying = set(item.text_inside()), set(item.text_that_stays())
-        return self._short(i) | {
+        return self._decided(i) | {
             "height": item.shape[0],
             "width": item.shape[1],
             "corners": _plain(item.corners),

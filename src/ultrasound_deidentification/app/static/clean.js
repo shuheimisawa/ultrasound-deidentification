@@ -244,6 +244,7 @@ function change(what, sent) {
       const before = files[here];
       if (what === "move" && !before.corners) return; // meanwhile the whole picture was chosen
       const answer = await askJson(`${what}/${here}`, { json: typeof sent === "function" ? sent(before) : sent });
+      heed(answer);
       files[here] = answer;
       showRow(here);
       showFar();
@@ -657,9 +658,22 @@ async function approveAll() {
   showDecision();
 }
 
+let unsaved = false;
+
+/** Says once if the server could not save a decision, and again if that happens after it could. */
+function heed({ unsaved: now }) {
+  if (now && !unsaved)
+    tell(
+      "The review decisions could not be saved in the private folder. Unless a later one can be saved, they are lost when the application ends. Check that the disk is not full and that the folder of the originals is writable.",
+      { problem: true },
+    );
+  unsaved = now;
+}
+
 /** The server has decided about these files: number -> what is known about it now. */
 function took(answers) {
   for (const [n, answer] of Object.entries(answers)) {
+    heed(answer);
     Object.assign(files[n], answer);
     several.update(Number(n), answer);
     showRow(Number(n));

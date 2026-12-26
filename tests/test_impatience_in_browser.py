@@ -8,11 +8,13 @@ import numpy as np
 import pytest
 
 from in_browser import choose, expect, on_file, one_by_one, slower, until
+from test_trouble import needs_rights
 from ultrasound_deidentification.app import folder_window
 from ultrasound_deidentification.app.clean import CleanPage
 from ultrasound_deidentification.app.start import StartPage
 from ultrasound_deidentification.deidentify import APPROVED, RECTANGLE, SKIPPED, TO_REVIEW, WHOLE, load_files
 from ultrasound_deidentification.files import DataError
+from ultrasound_deidentification.who_is_who import PRIVATE_FOLDER
 
 
 @pytest.fixture
@@ -486,3 +488,26 @@ def test_a_region_that_nobody_has_seen_yet_is_not_approved_among_several_files(v
     until(page, lambda: session.items[0].area_shape == RECTANGLE)
     page.wait_for_timeout(700)
     assert statuses(session) == [TO_REVIEW, APPROVED, APPROVED, APPROVED]
+
+
+@needs_rights
+def test_a_decision_that_could_not_be_saved_is_told(visit, many):
+    session = load_files(many)
+    session.remember_decisions()
+    page = visit(CleanPage(session))
+    page.wait_for_selector("body[data-group]")
+    page.wait_for_timeout(250)
+    private, message = many / PRIVATE_FOLDER, page.locator("#message")
+    private.chmod(0o500)  # as if the disk were full
+    try:
+        page.locator(".tile").first.get_by_text("Skip").click()
+        expect(message).to_contain_text("could not be saved")
+        message.get_by_role("button", name="Close").click()
+        page.locator(".tile").nth(1).get_by_text("Skip").click()  # it was said already
+        until(page, lambda: session.items[1].status == SKIPPED)
+        expect(message).not_to_have_class("visible")
+    finally:
+        private.chmod(0o700)
+    page.locator(".tile").nth(2).get_by_text("Skip").click()
+    until(page, lambda: not session.unsaved)
+    expect(message).not_to_have_class("visible")

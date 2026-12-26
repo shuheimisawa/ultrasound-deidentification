@@ -46,6 +46,7 @@ from ultrasound_deidentification.deidentify import (
 )
 from ultrasound_deidentification.files import DataError
 from ultrasound_deidentification.item import BRIGHTEST, GLANCE, MOVING, SHAPES, overview
+from ultrasound_deidentification.who_is_who import PRIVATE_FOLDER
 
 SECRET = "Testcase_Anna_1950"
 
@@ -403,6 +404,24 @@ def test_approving_and_taking_it_back(cleaning):
         [(number, answer)] = page.send("back").items()
         assert (int(number), answer["status"]) == (expected, TO_REVIEW)
     assert page.send("back") == {}
+
+
+@needs_rights
+def test_the_page_is_told_if_a_decision_could_not_be_saved(cleaning):
+    page, session = cleaning
+    session.remember_decisions()
+    private = session.folder / PRIVATE_FOLDER
+    assert page.send("skip/0")["unsaved"] is False
+    private.chmod(0o500)  # as if the disk were full
+    try:
+        assert page.send("skip/1")["unsaved"] is True
+        assert page.send("shape/2", shape=RECTANGLE)["unsaved"] is True
+    finally:
+        private.chmod(0o700)
+    assert [answer["unsaved"] for answer in page.send("back").values()] == [False]
+    later = load_files(session.folder)
+    later.remember_decisions()
+    assert [item.status for item in later.items[:2]] == [SKIPPED, TO_REVIEW] and later.items[2].area_shape == RECTANGLE
 
 
 def test_the_page_shows_the_area_that_will_be_kept(cleaning):

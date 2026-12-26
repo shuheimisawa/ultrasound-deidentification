@@ -9,7 +9,7 @@ uv sync
 uv run pytest                 # all tests without further requirements
 uv run ruff check .           # style
 uv run ruff format .
-npx prettier --write "src/ultrasound_deidentification/app/static/*.js"   # only after a change to these files; requires Node.js
+npx prettier@3.10.3 --write "src/ultrasound_deidentification/app/static/*.js"   # only after a change to these files; requires Node.js
 ```
 
 Some tests require a browser or dicom-validator. They are skipped if these are missing:
@@ -26,8 +26,8 @@ TEST_BROWSER=firefox uv run --group full pytest tests/test_*_in_browser.py
 work in the background, the rules that the code enforces with their tests, and the list of modules.
 
 **Dependencies point one way.** No module imports itself through others, and `config.py` imports no other module. The
-program needs numpy, OpenCV, Pillow, pydicom, python-gdcm and nibabel, and nothing else. `tests/test_structure.py`
-checks all three.
+program needs numpy, OpenCV, Pillow, pydicom, python-gdcm and nibabel; only the optional use of a graphics card needs
+ONNX Runtime. `tests/test_structure.py` checks these rules.
 
 **Module paths are part of the interface.** The README and the command line name modules by their path. The names in
 use are listed in `tests/test_structure.py`. Names with a leading underscore, and the modules `_slicer` and `_models`,

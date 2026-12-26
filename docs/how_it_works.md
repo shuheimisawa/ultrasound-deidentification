@@ -41,20 +41,24 @@ flowchart LR
 | 10. Tables | end of `clean_copies._export` | copies → private linkage table, then the copies move to their names, then `patients.csv`, `fans.csv`, `fields_report.csv` | none |
 | 11. Check | `LastSearch` in `app/last_search.py` → `privacy_check.find_patient_details` | output folder → findings on the page | reads the result before sharing |
 
-Step 2 decodes in three ways (`files.py`). Pillow opens images, and the usual JPEG frames of a DICOM file. OpenCV opens
-videos. pydicom with python-gdcm, a required package, decodes the rarer kinds of DICOM compression. GDCM crashes on some
-damaged images, so `decoder.py` runs it in a separate process: the app continues and lists the file as damaged.
-A recording of more than 8 frames is shared among up to 4 such processes (`PROGRAMS`).
+Step 2 decodes in three ways (`files.py`). OpenCV opens image files and videos. Pillow opens the usual JPEG and JPEG
+2000 frames of a DICOM file. pydicom opens all other DICOM files, with python-gdcm for the rarer kinds of compression.
+GDCM crashes on some damaged images, so `decoder.py` runs it in a separate process: the app continues and lists the file
+as damaged. A recording of more than 8 frames is shared among up to 4 such processes (`PROGRAMS`).
 
 In step 6, `reel.Reel` opens the file on the screen. The page shows the first frame as soon as it is decoded, and the
 others follow. `CleanPage.open` answers only then, because the page allows an approval from this answer on, and
-`CleanPage._approve` refuses a file on the screen of which a frame could not be opened. A frame is passed on early only if it cannot change any more: the brightness of some gray images depends
-on all frames, and those wait for the last one. Meanwhile, the SHA-256 of the file is compared. The list of files
-needs no original: its small pictures were made in step 3 (`Item._in_list`).
+`CleanPage._approve` refuses a file on the screen of which a frame could not be opened. A frame is passed on early only
+if it cannot change any more: the brightness of some gray images depends on all frames, and those wait for the last one.
+Meanwhile, the SHA-256 of the file is compared. The list of files needs no original: its small pictures were made in
+step 3 (`Item._in_list`).
 
 With *Text* switched off on the front page, step 5 does not take place: `text_search.py` is not called, `Item.search` is
 `"off"`, and the review shows no text regions. `Found.text` is then saved as `null`, not as an empty list, so a later
 start with *Text* switched on searches these files. Results of an earlier search stay saved for such a start.
+
+If a file of SlicerUltrasound with the same name and the ending `.json` lies beside the original, its region is proposed
+instead (`_slicer/annotation_file.py`).
 
 If the region network is not sure enough in step 3, `find_area.by_rules` proposes a region from brightness and motion
 after step 5. If this region leaves out more than 15 % of what the network has marked, the network's own shape is
@@ -73,7 +77,8 @@ becomes a PNG, and a video an AVI; both contain pixels only.
 
 ## The two networks
 
-Both are ONNX files in `_models/`, run on the CPU by OpenCV (`cv2.dnn`).
+Both are ONNX files in `_models/`. OpenCV (`cv2.dnn`) runs them on the processor, or ONNX Runtime
+[on a graphics card](#on-a-graphics-card).
 [The model card](../src/ultrasound_deidentification/_models/README.md) describes their training.
 
 | | Region network | Text network |
@@ -132,11 +137,12 @@ same (`test_graphics.py`):
 | The copies are checked | `LastSearch`, one thread | after every save; a later save stops the earlier check |
 
 Five limits keep a small computer usable. Because of them, the memory hardly depends on the number of files: a file is
-closed once its text is known, and only its decision and two small pictures of about 40 KB stay (`Item._glance`, `Item._in_list`).
+closed once its text is known, and only its decision and two small pictures of about 40 KB stay (`Item._glance`,
+`Item._in_list`).
 
 | Limit | Where | Value |
 |---|---|---|
-| Usable cores | `config.CORES`, from `config.usable_cores` | the cores of the computer, or fewer if a container allows fewer or only a share of their time. `NETWORKS`, `WORKERS` and `files.AT_ONCE` are derived from it |
+| Usable cores | `config.CORES`, from `config.usable_cores` | the cores of the computer, or fewer if a container allows fewer or only a share of their time. `NETWORKS`, `WITH_CARD`, `WORKERS`, `files.AT_ONCE` and `files.PROGRAMS` are derived from it |
 | Usable memory | `config.MEMORY`, from `config.usable_memory` | the memory of the computer, or less if a container allows less. `ROOM` is at most a quarter of it |
 | Longest recording | `originals.LONGEST`, checked in `originals.opened` | a file whose frames take more than a third of the usable memory is listed as a problem, with its size and the limit, and is not opened: with the copies made during the work, it needs twice its size |
 | Threads inside OpenCV | `cv2.setNumThreads` in `files.py` | 4 with at least 4 usable cores, otherwise none: with less processor time than threads, the work takes longer |
@@ -218,13 +224,12 @@ any browser.
 
 | | Chrome, Edge | Firefox | Safari | Decided by |
 |---|---|---|---|---|
-| The message appears below (review page) | 85 | 79 | 14 | [`??=`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/Nullish_coalescing_assignment) |
-| The message appears below (front page) | 89 | 89 | 15 | [top-level `await`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/await#browser_compatibility) |
+| The message appears below | 89 | 89 | 15 | [top-level `await`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/await#browser_compatibility) |
 | Every feature in use is available from | 111 | 121 | 16.2 | [`color-mix()`](https://developer.mozilla.org/en-US/docs/Web/CSS/color_value/color-mix#browser_compatibility), [`:has()`](https://developer.mozilla.org/en-US/docs/Web/CSS/:has#browser_compatibility), [`Array.findLast`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/findLast#browser_compatibility), [`<dialog>`](https://developer.mozilla.org/en-US/docs/Web/API/HTMLDialogElement/showModal#browser_compatibility) |
 
 The versions are those of the compatibility tables of MDN (read in December 2026), for the newest features found in
 the scripts and style sheets. No browser of these versions was run. The tests use the current Chromium and Firefox
-only, and between the rows of the table the pages start, but parts of them may fail without a message.
+only, and between the two rows of the table the pages start, but parts of them may fail without a message.
 
 ## Modules
 
@@ -235,7 +240,7 @@ determines what is approved.
 | Part | Start here | Further modules |
 |---|---|---|
 | Shared | `config.py`: shared types, and the number of usable cores | `files.py` reads images and videos, `decoder.py` decodes rare DICOM formats in a separate process, `tables.py` reads and writes tables, `pictures.py` draws contours, `geometry.py` sector and its table `fans.csv` |
-| De-identification | `deidentify.py`: use from Python; `session.py`: files and decisions | `item.py` one file, `reel.py` the frames of the file on the screen, `originals.py` lists and opens the originals, `search.py` saved results of the detection, `find_area.py` and `fit_area.py` retained region, `text_search.py` burned-in text, `graphics.py` runs both networks on a graphics card, `clean_copies.py` writes the copies, `_slicer/dicom_header.py` new header, `who_is_who.py` new names and private table, `output_folders.py` the folders of the output and their new names, `names.py` file names without identifiers |
+| De-identification | `deidentify.py`: use from Python; `session.py`: files and decisions | `item.py` one file, `reel.py` the frames of the file on the screen, `originals.py` lists and opens the originals, `search.py` saved results of the detection, `find_area.py` and `fit_area.py` retained region, `text_search.py` burned-in text, `graphics.py` runs both networks on a graphics card, `clean_copies.py` writes the copies, `_slicer/dicom_header.py` new header, `_slicer/image_area.py` corners and pixels of a region, and the rules for finding one, `_slicer/annotation_file.py` regions from SlicerUltrasound, `who_is_who.py` new names and private table, `output_folders.py` the folders of the output and their new names, `names.py` file names without identifiers |
 | Residual-identifier check | `privacy_check.py`: the check, and the field report | `hidden_parts.py` parts of a file that no viewer displays |
 | App | `app/server.py`: web server, `app/start.py`: front page | `app/clean.py` the page for the review. Parts: `app/folders.py`, `app/folder_window.py`, `app/gallery.py`, `app/header_fields.py`, `app/last_search.py` |
-| Pages | `app/static/start.js`, `app/static/clean.js` | no external libraries and no build step. `app/static/fields.js` metadata and `app/static/output.js` images and folders on the front page, `app/static/viewer.js` one file on the screen, `app/static/several.js` six at once, `app/static/kept.js` draws the retained region, `app/static/common.js` requests to the server, `app/static/unsupported.js` the message of a browser that cannot run the others |
+| Pages | `app/static/start.js`, `app/static/clean.js` | no external libraries and no build step. `app/static/fields.js` metadata and `app/static/output.js` images and folders on the front page, `app/static/viewer.js` one file on the screen, `app/static/several.js` six at once, `app/static/kept.js` draws the retained region, `app/static/common.js` requests to the server, `app/static/unsupported.js` the message of a browser that cannot run the others. The other scripts each draw one part of a page |

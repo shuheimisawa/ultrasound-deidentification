@@ -190,6 +190,10 @@ in the copy of this program.
 uv run python scripts/measure_midi_b.py SYNTHETIC CURATED MIDI-B-UID-Mapping-Test.csv
 ```
 
+The benchmark has a test and a validation part, each with its own table of UIDs, so the script runs once for each. The
+ultrasound images are 67 files with 1,287 fields in the test part, and 143 files with 3,250 fields in the validation
+part.
+
 | Part of MIDI-B | Files | Fields with identifiers | Words retained |
 |---|---:|---:|---:|
 | All ultrasound images, GE LOGIQ E9 and Siemens S2000 | 210 | 4,537 | **0** |
@@ -225,9 +229,8 @@ Of the three missed red identifiers, two were 10 pixels high and nearly illegibl
 **De-identification** of a cine loop of 200 frames with 1024 x 768 pixels, on the CPU only: 13 ms per frame to read the
 file and to detect the region and the text, and 7 ms to write and check the de-identified file.
 
-**With a graphics card.** 40 cine loops and images from scanners, chosen at random, with 2,168 frames in total, on a
-computer with 24 cores and an NVIDIA RTX 5080. The two runs with the card differed by less than 10%; the first of them
-is shown:
+**With a graphics card.** 40 cine loops and images from scanners, chosen at random, with 2,168 frames in total, on the
+computer above. The two runs with the card differed by less than 10%; the first of them is shown:
 
 | Step | Processor only | With the graphics card |
 |---|---:|---:|

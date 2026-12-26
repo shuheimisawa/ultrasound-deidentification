@@ -16,7 +16,7 @@ from ultrasound_deidentification.app.folder_window import (  # `ask` as it is, b
     FolderWindow,
     ask,
 )
-from ultrasound_deidentification.app.folders import existing_folder, scans_in_words
+from ultrasound_deidentification.app.folders import existing_folder, look_at
 from ultrasound_deidentification.app.start import StartPage
 from ultrasound_deidentification.files import DataError
 
@@ -173,7 +173,7 @@ def test_the_files_of_this_program_are_no_scans(tmp_path, monkeypatch):
         for i in range(3):
             (folder / f"{i}.png").touch()
     monkeypatch.setattr("ultrasound_deidentification.app.folders.ENOUGH", 4)
-    assert scans_in_words(tmp_path / "scans") == "3 images"
+    assert look_at(tmp_path / "scans").in_words == "3 images"
 
 
 def test_choosing_begins_in_a_folder_that_exists(page, tmp_path):

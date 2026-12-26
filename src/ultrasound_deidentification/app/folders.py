@@ -145,16 +145,11 @@ def scans_in(folder: Path) -> Iterator[Path]:
         yield from (Path(place, name) for name in names if name in ordinary and not is_hidden(Path(name)))
 
 
-def scans_in_words(folder: Path) -> str:
-    """12 DICOM files and 3 videos: enough to see that it is the right folder."""
-    return look_at(folder).in_words
-
-
 @dataclass(frozen=True)
 class Look:
     """What a folder holds, after one look at it."""
 
-    in_words: str
+    in_words: str  # 12 DICOM files and 3 videos: enough to see that it is the right folder
     folders: set[str]  # those inside it that hold scans, see `output_folders.folder_of`
     names: list[str]  # of the scans, relative to the folder, with /
     files: list[Path] | None  # all that `scans_in` gives. None if there are more than were counted

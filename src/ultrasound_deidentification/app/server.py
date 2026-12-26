@@ -39,7 +39,6 @@ from ultrasound_deidentification.app.last_search import LastSearch
 from ultrasound_deidentification.files import DataError
 from ultrasound_deidentification.originals import quiet
 
-PREVIEW = 176  # pixels, longest side of a file in the list of a page
 # Hardly packed: the way from server to browser is short, and packing would make playing jerky. The second pair is
 # IMWRITE_PNG_FILTER, IMWRITE_PNG_FILTER_NONE, by number because OpenCV 4.11 has no such names, and then ignores them
 QUICKLY = [cv2.IMWRITE_PNG_COMPRESSION, 1, 19, 8]

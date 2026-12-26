@@ -81,6 +81,32 @@ def test_the_card_gives_the_memory_for_a_large_picture_back(card):
     assert text_search.text_boxes(np.pad(picture(), ((0, 950), (0, 2100)))) and Network.options
 
 
+@pytest.mark.parametrize("module", [find_area, text_search])
+def test_a_network_is_loaded_from_any_folder(module, tmp_path, monkeypatch):
+    # OpenCV must never get the path: on Windows, it cannot open this one
+    monkeypatch.setattr(cv2.dnn, "readNet", None)
+    copy = tmp_path / "\u7530\u4e2d J\u00f6rg \u0416" / module.MODEL.name
+    copy.parent.mkdir()
+    copy.write_bytes(module.MODEL.read_bytes())
+    example = find_area._example() if module is find_area else text_search._with_text(np.zeros((1, 3, 320, 640), "f4"))
+    answers = []
+    for path in (module.MODEL, copy):
+        network = graphics.for_processor(path)
+        network.setInput(example)
+        answers.append(network.forward().copy())
+    assert np.array_equal(*answers) and answers[0].max() > 0.9
+
+
+@pytest.mark.parametrize("content", [None, b"", b"no network", "half"])
+def test_a_network_that_cannot_be_read_is_an_error_of_opencv(content, tmp_path):
+    path = tmp_path / "network.onnx"
+    if content is not None:
+        whole = text_search.MODEL.read_bytes()
+        path.write_bytes(whole[: len(whole) // 2] if content == "half" else content)
+    with pytest.raises(cv2.error):
+        graphics.for_processor(path)
+
+
 def test_both_networks_use_the_card(card):
     find_area.warm_up()
     assert loaded(find_area.MODEL) and not graphics.is_ready(text_search.MODEL)  # nobody has asked for text yet

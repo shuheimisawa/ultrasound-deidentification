@@ -368,7 +368,7 @@ def _network() -> cv2.dnn.Net | None:
         return None
     if not hasattr(_own, "network"):
         try:
-            _own.network = cv2.dnn.readNet(str(MODEL))
+            _own.network = graphics.for_processor(MODEL)
         except cv2.error:
             _damaged.add(MODEL)
             return None

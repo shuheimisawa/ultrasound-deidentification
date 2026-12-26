@@ -88,6 +88,16 @@ def advice() -> str:
     )
 
 
+def for_processor(model: Path) -> cv2.dnn.Net:
+    """The network, for OpenCV on the processor. Raises cv2.error if its file is damaged or cannot be read."""
+    # OpenCV gets the content and not the path: on Windows, it cannot open a path with letters of another language
+    try:
+        content = np.fromfile(model, np.uint8)
+    except OSError:
+        content = np.zeros(1, np.uint8)  # OpenCV says no to it, as to any other damaged file
+    return cv2.dnn.readNetFromONNX(content)
+
+
 def turn_off() -> None:
     """Use only the processor from now on."""
     global _is_off
@@ -100,7 +110,7 @@ def _load(model: Path, picture: np.ndarray) -> None:
         if (network := _on_card(model)) is None:
             return turn_off()
         found = network.run(None, {network.get_inputs()[0].name: picture})[0]
-        by_processor = cv2.dnn.readNet(str(model))
+        by_processor = for_processor(model)
         by_processor.setInput(picture)
         if not np.abs(found - by_processor.forward().reshape(found.shape)).max() <= SAME:  # `not`: also for NaN
             return turn_off()

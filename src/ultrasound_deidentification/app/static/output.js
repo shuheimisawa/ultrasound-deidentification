@@ -108,7 +108,7 @@ function keepTick(name, checked) {
 /** The output folder that suits the choice: one that holds original names says so in its name. */
 export function suited(to, { plain, marked, isOwn }) {
   const isMarked = last(to).includes(mark);
-  if (!to || isMarked === (layout() === "original")) return to;
+  if (!to.trim() || isMarked === (layout() === "original")) return to;
   if (!isOwn && plain) return isMarked ? plain : marked;
   return isMarked ? to.replace(`_${mark}`, "") : `${to.replace(/[\\/]+$/, "")}_${mark}`;
 }

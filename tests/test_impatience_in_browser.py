@@ -6,7 +6,7 @@ import shutil
 import numpy as np
 import pytest
 
-from in_browser import expect, on_file, one_by_one, slower, until
+from in_browser import choose, expect, on_file, one_by_one, slower, until
 from ultrasound_deidentification.app.clean import CleanPage
 from ultrasound_deidentification.app.start import StartPage
 from ultrasound_deidentification.deidentify import APPROVED, RECTANGLE, SKIPPED, TO_REVIEW, WHOLE, load_files
@@ -221,6 +221,32 @@ def test_two_clicks_on_save_ask_once(visit, folder):
     expect(page.locator("#message")).not_to_have_class("visible")
 
 
+def test_start_with_a_folder_that_was_just_typed(visit, folder, many, monkeypatch):
+    page_of_app = StartPage(folder)
+    page = visit(page_of_app)
+    page.locator("#from").fill(str(folder))
+    page.locator("#from").press("Tab")
+    expect(page.locator("#to")).to_have_value(str(folder.parent / "clean_files"))
+    first = page.locator("#to").input_value()
+    slower(monkeypatch, StartPage, "usual", 0.6)
+    other = shutil.copytree(many, folder.parent / "elsewhere" / "scans")
+    choose(page, other)
+    page.wait_for_selector("body[data-group]")
+    assert str(page_of_app.server.page.out_dir) != first
+
+
+def test_enter_twice_starts_once(visit, folder, monkeypatch):
+    page = visit(StartPage(folder))
+    page.locator("#from").fill(str(folder))
+    page.locator("#from").press("Tab")
+    expect(page.locator("#found")).to_contain_text("DICOM")
+    slower(monkeypatch, StartPage, "clean", 0.5)
+    page.locator("#from").press("Enter")
+    page.locator("#from").press("Enter")
+    page.wait_for_selector("body[data-group]")
+    expect(page.locator("#old-page")).to_have_count(0)
+
+
 def test_no_picture_of_another_file_under_a_name(visit, folder, monkeypatch):
     page = visit(StartPage(folder))
     page.locator("#from").fill(str(folder))
@@ -337,6 +363,32 @@ def test_a_frame_that_cannot_be_opened_is_told(visit, folder, monkeypatch):
     expect(message).not_to_have_class("visible")
     page.keyboard.press("End")
     expect(message).to_contain_text("This frame is damaged.")
+
+
+def test_the_output_folder_goes_with_the_input_folder(visit, folder, many):
+    """Back from another folder to the one of the last time, the copies went to the place for the other one."""
+    page_of_app = StartPage(folder)
+    page_of_app.folders = folder, folder.parent / "copies of the last time"
+    page = visit(page_of_app)
+    other = shutil.copytree(many, folder.parent / "elsewhere" / "scans")
+    for chosen, to in (
+        (other, other.parent / "clean_files"),
+        (folder, folder.parent / "copies of the last time"),
+    ):
+        page.locator("#from").fill(str(chosen))
+        page.locator("#from").press("Tab")
+        expect(page.locator("#to")).to_have_value(str(to))
+
+
+def test_a_folder_whose_name_ends_with_a_space_is_asked_for_as_it_is(visit, folder):
+    page, asked = visit(StartPage(folder)), []
+    page.on("request", lambda request: request.url.endswith("/usual") and asked.append(request.post_data_json))
+    for name in (f"{folder} ", "  "):  # the second one is as good as none
+        page.locator("#from").fill(name)
+        page.locator("#from").press("Tab")
+        page.wait_for_timeout(300)
+    assert asked == [{"folder": f"{folder} "}]
+    expect(page.locator("#begin")).to_be_disabled()
 
 
 def test_an_old_tab_stays_closed_off(visit, folder):

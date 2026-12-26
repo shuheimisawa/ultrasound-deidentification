@@ -12,6 +12,7 @@ const NOTHING = "No scans found"; // as the server says it
 
 const state = await askJson("state");
 const reviews = [...document.querySelectorAll("[name=review]")];
+let looking = Promise.resolve(); // until it is known what is in the chosen folder
 let usual = {}, // where the results would go: `plain`, and `marked` if they have their original names
   ownPlace = false; // this folder was chosen by the user, so it stays when the scans change
 
@@ -22,7 +23,7 @@ function show([from = "", to = ""]) {
   [get("from").value, get("to").value, ownPlace] = [from, to, false];
   check();
   showEnds();
-  if (from) attempt(folderChosen);
+  if (from) attempt(() => (looking = folderChosen()));
 }
 
 /** Of a long path, the end says which folder it is. */
@@ -48,26 +49,26 @@ const isAnew = () => reviews.some(({ value, checked }) => checked && value === "
 
 /** Copies with their original names go into a folder that says so. */
 function suit() {
-  get("to").value = suited(get("to").value.trim(), { ...usual, isOwn: ownPlace });
+  get("to").value = suited(get("to").value, { ...usual, isOwn: ownPlace });
 }
 
 /** A folder was chosen: say what is in it, and where the results will go. */
 async function folderChosen() {
-  const name = get("from").value.trim();
+  const name = get("from").value; // as it is: the name of a folder can end with a space
   get("found").textContent = "";
   get("view").hidden = true;
   check();
   readFields("");
   showTree([]);
   showBefore();
-  if (!name) return;
+  if (!name.trim()) return;
   const { from, to, marked, scans, tree, before } = await askJson("usual", { json: { folder: name } });
-  if (get("from").value.trim() !== name) return; // something else was chosen by now
+  if (get("from").value !== name) return; // something else was chosen by now
   get("from").value = from;
   get("found").textContent = scans;
   get("view").hidden = scans === NOTHING;
   usual = { plain: to, marked };
-  if (!ownPlace && !(state.folders[0] === from && state.folders[1])) get("to").value = to;
+  if (!ownPlace) get("to").value = (state.folders[0] === from && state.folders[1]) || to; // as the last time
   suit();
   showTree(tree);
   showBefore(before);
@@ -78,7 +79,7 @@ async function folderChosen() {
 // ---- choosing a folder
 
 async function pick(which) {
-  const now = get(which).value.trim(),
+  const now = get(which).value,
     // the folder for the results is a new one as a rule, so it is chosen where that will be
     chosen = await pickFolder({ title: TITLES[which], from: which === "to" ? parent(now) : now });
   if (!chosen) return;
@@ -103,14 +104,13 @@ async function pick(which) {
 
 // ----
 
-const begin = (from, to) =>
-  waitFor(["Opening files"], moveOn(STEP, { folder: from, to, keep: kept(), ...output(), anew: isAnew() }));
+const begin = (from, to) => moveOn(STEP, { folder: from, to, keep: kept(), ...output(), anew: isAnew() });
 
 for (const button of document.querySelectorAll("[data-for]"))
   button.onclick = () => attempt(() => pick(button.dataset.for));
 get("from").oninput = check;
-get("view").onclick = () => attempt(() => showGallery(get("from").value.trim()));
-get("from").onchange = () => attempt(folderChosen);
+get("view").onclick = () => attempt(() => showGallery(get("from").value));
+get("from").onchange = () => attempt(() => (looking = folderChosen()));
 for (const each of reviews) each.onchange = () => (get("anew-says").hidden = !isAnew());
 get("to").oninput = () => {
   get("to-says").textContent = UNCHANGED;
@@ -118,8 +118,11 @@ get("to").oninput = () => {
 };
 get("step").onsubmit = event => {
   event.preventDefault();
+  if (!get("busy").hidden) return; // it begins already
   hush();
-  attempt(() => begin(get("from").value, get("to").value));
+  // Whoever types a folder and presses Enter does not wait for the output folder that belongs to it
+  const work = looking.catch(() => {}).then(() => begin(get("from").value, get("to").value));
+  attempt(() => waitFor(["Opening files"], work));
 };
 
 followLastSearch(({ over, clean, found }) => {
@@ -132,5 +135,5 @@ showOutput(state, () => {
   check();
 });
 show(state.folders);
-if (state.begin) await attempt(() => begin(...state.folders));
+if (state.begin) await attempt(() => waitFor(["Opening files"], begin(...state.folders)));
 document.body.dataset.ready = "yes";

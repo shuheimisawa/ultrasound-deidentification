@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import gc
+import weakref
 from pathlib import Path
 
 import cv2
@@ -114,6 +116,16 @@ def test_images_of_another_folder_are_never_sent_for_this_one(datasets):
     assert page.gallery(str(datasets / "nerve"))["number"] != before
     with pytest.raises(LookupError):
         page.small(before, 0)
+
+
+def test_no_picture_stays_in_memory_when_another_page_takes_over(raw_scans):
+    """The frames of a long video can take some hundred megabytes, which the review needs."""
+    page = StartPage(raw_scans)
+    page.large(page.gallery(str(raw_scans))["number"], 0, 0)
+    gallery = weakref.ref(page._gallery)
+    page.close()
+    gc.collect()
+    assert gallery() is None
 
 
 def test_an_empty_folder_shows_nothing(tmp_path):

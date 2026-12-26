@@ -39,6 +39,7 @@ class FolderPage(Page):
         super().close()
         self.close_window()
 
+        self._gallery = None  # it holds the frames of the last video, and the front page stays while files are reviewed
     @changes
     def open_window(self, title: str, folder: str = "") -> dict:
         """Open the folder window of the system. `opens`: False if it has none, and the path is entered."""

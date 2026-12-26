@@ -40,6 +40,9 @@ from ultrasound_deidentification.files import DataError
 from ultrasound_deidentification.originals import quiet
 
 PREVIEW = 176  # pixels, longest side of a file in the list of a page
+# Hardly packed: the way from server to browser is short, and packing would make playing jerky. The second pair is
+# IMWRITE_PNG_FILTER, IMWRITE_PNG_FILTER_NONE, by number because OpenCV 4.11 has no such names, and then ignores them
+QUICKLY = [cv2.IMWRITE_PNG_COMPRESSION, 1, 19, 8]
 LARGEST_REQUEST = 1 << 20  # bytes; the approval of six files with all their text is a few thousand
 KINDS = {
     ".css": "text/css; charset=utf-8",
@@ -81,8 +84,7 @@ def picture(frame: np.ndarray, longest: int | None = None) -> File:
         scale = longest / max(frame.shape[:2])
         frame = cv2.resize(frame, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
     frame = cv2.cvtColor(frame, cv2.COLOR_RGB2BGR) if frame.ndim == 3 else frame
-    # Hardly packed: the way from server to browser is short, and packing would make playing jerky
-    return File(cv2.imencode(".png", frame, [cv2.IMWRITE_PNG_COMPRESSION, 1])[1].tobytes(), "image/png")
+    return File(cv2.imencode(".png", frame, QUICKLY)[1].tobytes(), "image/png")
 
 
 def where_it_happened(error: Exception) -> str:

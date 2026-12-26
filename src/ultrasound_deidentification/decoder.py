@@ -39,11 +39,13 @@ def decoded_apart(path: Path, first: int, last: int, raw: bool = False, step: in
     order = json.dumps([str(path), first, last, raw, step]).encode()
     changes = {
         "PYTHONPATH": os.pathsep.join(filter(None, sys.path)),
-        "PYTHONSAFEPATH": "1",  # no modules from the folder in which the user happens to be
         "OPENBLAS_NUM_THREADS": "1",  # starts faster
     }
+    # No modules from the folder in which the user happens to be: Python puts it first, as an empty entry, and only
+    # from 3.11 on there is a setting against that
+    start = f"import sys; sys.path[:] = filter(None, sys.path); from {__name__} import _main; _main()"
     with subprocess.Popen(
-        [sys.executable, "-m", __name__],
+        [sys.executable, "-c", start],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
@@ -149,7 +151,3 @@ def leave_no_memory() -> None:
         ctypes.CDLL(None).prctl(4, 0, 0, 0, 0)  # PR_SET_DUMPABLE
     elif sys.platform == "win32":
         ctypes.windll.kernel32.SetErrorMode(3)  # SEM_FAILCRITICALERRORS and SEM_NOGPFAULTERRORBOX
-
-
-if __name__ == "__main__":
-    _main()

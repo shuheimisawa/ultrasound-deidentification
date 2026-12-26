@@ -388,6 +388,15 @@ def _stand_in(monkeypatch, code: str) -> None:
     monkeypatch.setattr(subprocess, "Popen", lambda words, **options: start([sys.executable, "-c", code], **options))
 
 
+def test_the_program_that_opens_pictures_runs_nothing_from_the_folder_of_the_user(monkeypatch, tmp_path):
+    """Python 3.10 knows no PYTHONSAFEPATH, and took a json.py in the current folder for its own module."""
+    path = _compress(_scan(tmp_path / "scan.dcm", synthetic.gallbladder().frames), "JPEGLSLossless")
+    (tmp_path / "json.py").write_text("import pathlib\npathlib.Path(__file__).with_name('was_run').touch()\n")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("PYTHONSAFEPATH", raising=False)
+    assert len(list(decoder.decoded_apart(path, 0, 1))) == 1 and not (tmp_path / "was_run").exists()
+
+
 def test_a_picture_on_which_gdcm_never_comes_back_is_given_up(monkeypatch, tmp_path):
     monkeypatch.setattr(decoder, "PATIENCE", 1)
     monkeypatch.setattr(decoder, "TICK", 0.1)

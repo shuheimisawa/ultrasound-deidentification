@@ -40,6 +40,7 @@ from ultrasound_deidentification.item import (
     BRIGHTEST,
     FAN,
     FANS,
+    IN_LIST,
     OFF,
     POINTED,
     RECTANGLE,
@@ -368,9 +369,10 @@ def _open(
     what a person needs first. What an earlier session found in the same file (`found_before`) is not searched again.
     """
     with contextlib.ExitStack() as files:
+        before = stamp(path)
 
         def first_look() -> tuple[str, Picture, np.ndarray, bytes, Found | None, Corners | None]:  # steps 1 to 3
-            before, digest = stamp(path), digest_of(path)
+            digest = digest_of(path)
             if kind == "DICOM" and (modality := str(header_of(path).get("Modality") or "")) not in ULTRASOUND:
                 # The clean copy says that it is ultrasound, which must be true
                 what = f" ({modality})" if modality in ("CR", "CT", "DX", "MG", "MR", "NM", "PT", "RF", "XA") else ""
@@ -407,6 +409,7 @@ def _open(
             if text is None and corners is None:  # it may be a screen full of text, so a person has to decide
                 is_proposed = False
         item = _item(path, kind, picture, brightest, digest, corners, is_proposed)
+        item._stamp, item._in_list = before, at_a_glance(picture.frames[len(picture.frames) // 2], IN_LIST)
         item._glance, item.keeps_outside, item.keeps_text = glance, keeps["keeps_outside"], keeps["keeps_text"]
         if item.keeps_outside:  # the scan was found all the same, in case a person wants to cut it out
             item.corners, item.undecided = None, False

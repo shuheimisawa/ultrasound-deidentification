@@ -6,7 +6,7 @@ import contextlib
 import ctypes
 import io
 import math
-from collections.abc import Generator, Iterable, Iterator, MutableSequence
+from collections.abc import Callable, Generator, Iterable, Iterator, MutableSequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from functools import partial
@@ -19,7 +19,7 @@ import numpy as np
 from PIL import Image, ImageOps, TiffImagePlugin
 
 from ultrasound_deidentification.config import CORES
-from ultrasound_deidentification.decoder import decoded_apart
+from ultrasound_deidentification.decoder import decoded_together
 
 if TYPE_CHECKING:  # pydicom and nibabel are opened only when they are needed
     from nibabel.spatialimages import SpatialImage
@@ -27,6 +27,7 @@ if TYPE_CHECKING:  # pydicom and nibabel are opened only when they are needed
     from pydicom.uid import UID
 
 
+Came = Callable[[np.ndarray], None]  # see `read_dicom`
 DICOM_TYPES = (".dcm", ".dicom")
 IMAGE_TYPES = (".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".nii", ".nii.gz", *DICOM_TYPES)
 VIDEO_TYPES = (".mp4", ".avi", ".gif", ".mov", ".mkv", ".wmv", ".m4v", ".mpg", ".mpeg", ".webm")
@@ -45,6 +46,9 @@ CUT_OFF = (
 )
 MORE_FRAMES = "The file contains {} frames, but its header specifies {}. The remaining frames are omitted."
 USUAL_NAMES = {"L": ([0], [1]), "RGB": ([0, 1, 2], [1, 2, 3])}  # of the parts of a JPEG picture, by Pillow's mode
+# Programs that decode the frames of one file at the same time, where only GDCM can do it: each frame takes it long
+PROGRAMS = min(4, max(1, int(CORES) // 4))
+FEW = 8  # frames, for which a second program is not worth its start
 
 
 # OpenCV's threads share the work on one picture, which is mostly that of the networks, while `text_search.NETWORKS`
@@ -105,16 +109,16 @@ def file_stem(path: Path) -> str:
     return path.name[: len(path.name) - len(kind)] if kind in (*IMAGE_TYPES, *VIDEO_TYPES) else path.name
 
 
-def read_pixels(path: str | Path, colour: bool = False) -> Pixels:
-    """The content of any picture or video file, before its values are scaled to 0..255."""
+def read_pixels(path: str | Path, colour: bool = False, came: Came | None = None) -> Pixels:
+    """The content of any picture or video file, before its values are scaled to 0..255. `came`: see `read_dicom`."""
     path = Path(path)
     kind = content_type(path)
     if kind in DICOM_TYPES:
-        return read_dicom(path, colour=colour)
+        return read_dicom(path, colour=colour, came=came)
     if kind.startswith(".nii"):
         pixels = _read_nifti(path)
     elif kind in VIDEO_TYPES:
-        pixels = _read_video(path, colour)
+        pixels = _read_video(path, colour, came)
     else:
         with _in_our_words(path):
             pixels = Pixels(_read_photo(path, colour))
@@ -284,7 +288,7 @@ def _nifti_rate(file: SpatialImage) -> float:
     return 1 / seconds if 0.001 <= seconds < 1 else DEFAULT_FPS
 
 
-def _gather(frames: Iterable[np.ndarray], expected: int) -> np.ndarray:
+def _gather(frames: Iterable[np.ndarray], expected: int, came: Came | None = None) -> np.ndarray:
     # Not a list and np.stack: for a moment, that needs twice the memory
     store, n = None, 0
     for frame in frames:
@@ -294,11 +298,17 @@ def _gather(frames: Iterable[np.ndarray], expected: int) -> np.ndarray:
             store = np.concatenate([store, np.empty_like(store)])
         store[n] = frame
         n += 1
+        if came:
+            came(store[:n])
     return store[:n] if n else np.empty((0, 0, 0), np.uint8)
 
 
-def read_dicom(path: Path, colour: bool = False, only: int | None = None) -> Pixels:
-    """A DICOM file, whatever its name. `only`: the number of a single frame, from 0, to open just this one."""
+def read_dicom(path: Path, colour: bool = False, only: int | None = None, came: Came | None = None) -> Pixels:
+    """A DICOM file, whatever its name. `only`: the number of a single frame, from 0, to open just this one.
+
+    `came` is called after each frame with those that are ready to be shown by then, from the first one on. None of
+    them, as long as their brightness depends on what is still to come.
+    """
     import pydicom
     from pydicom.pixels import apply_color_lut
 
@@ -311,13 +321,16 @@ def read_dicom(path: Path, colour: bool = False, only: int | None = None) -> Pix
         if is_colour and not colour and file.BitsAllocated == 8:
             frames = (cv2.cvtColor(frame, cv2.COLOR_RGB2GRAY) for frame in frames)
             is_colour = False
-        array = _gather(frames, 1 if only is not None else int(file.get("NumberOfFrames") or 1))
+        is_deep = _has_deep_palette(file) if shown_as == "PALETTE COLOR" else None
+        if is_deep is not None:
+            frames, is_colour = (_with_palette(frame, file, is_deep) for frame in frames), True
+        expected = 1 if only is not None else int(file.get("NumberOfFrames") or 1)
+        array = _gather(frames, expected, came and _ready_ones(came, file, is_colour))
         if not len(array):
             raise ValueError("no frames")
-        if shown_as == "PALETTE COLOR":
-            is_deep = _has_deep_palette(file)
+        if shown_as == "PALETTE COLOR" and is_deep is None:
             array, is_colour = apply_color_lut(array, file)[..., :3], True
-            array = (array >> 8 if is_deep or array.max() > 255 else array).astype(np.uint8)
+            array = (array >> 8 if array.max() > 255 else array).astype(np.uint8)
     except UnreadableDicom:
         raise
     except Exception as error:
@@ -335,16 +348,41 @@ def read_dicom(path: Path, colour: bool = False, only: int | None = None) -> Pix
     return Pixels(array, rate or DEFAULT_FPS, rate > 0, finished=True, warning=warning)
 
 
-def _has_deep_palette(file: Dataset) -> bool:
-    """Whether the colors of a palette have 16 bits. The header can say 16 for colors of 8 bits, and a dark picture may
-    use only the lowest ones of 16 bits. So this goes by the brightest color of the whole palette."""
+def _ready_ones(came: Came, file: Dataset, is_colour: bool) -> Came:
+    """`came`, but only with frames that `read_dicom` leaves as they are."""
+    shown_as, bits = file.PhotometricInterpretation, (file.BitsAllocated, file.BitsStored, file.PixelRepresentation)
+    is_grey, is_sure = (
+        shown_as == "MONOCHROME2" and bits == (8, 8, 0),
+        is_colour and (file.BitsAllocated == 8 or shown_as == "PALETTE COLOR"),
+    )
+
+    def ready(so_far: np.ndarray) -> None:
+        nonlocal is_sure
+        # Once the values lie that far apart, `_shown_range` goes by the bit depth, whatever comes after them
+        is_sure = is_sure or is_grey and int(so_far[-1].max()) - int(so_far[-1].min()) >= 256 / 8
+        came(so_far if is_sure else so_far[:0])
+
+    return ready
+
+
+def _with_palette(frame: np.ndarray, file: Dataset, is_deep: bool) -> np.ndarray:
+    from pydicom.pixels import apply_color_lut
+
+    colours = apply_color_lut(frame, file)[..., :3]
+    return (colours >> 8 if is_deep else colours).astype(np.uint8)
+
+
+def _has_deep_palette(file: Dataset) -> bool | None:
+    """Whether the colors of a palette have 16 bits, or None if only the picture can tell. The header can say 16 for
+    colors of 8 bits, and a dark picture may use only the lowest ones of 16 bits. So this goes by the brightest color of
+    the whole palette."""
     from pydicom.pixels import apply_color_lut
 
     n_colours, first = file.RedPaletteColorLookupTableDescriptor[:2]
     try:
         return bool(apply_color_lut(np.arange(first, first + (n_colours or 1 << 16)), file)[..., :3].max() > 255)
     except IndexError:  # fewer colors than the header says. The picture may do without the missing ones
-        return False
+        return None
 
 
 def _scaled(array: np.ndarray, black: float, white: float) -> np.ndarray:
@@ -442,7 +480,9 @@ def _coded_frames(path: Path, header: Dataset, first: int, last: int) -> Iterato
         # pydicom turns YBR colours into RGB. In lossless JPEG it trusts a mark in the picture that says YBR, although
         # the header is right there (PS3.5, 8.2.1).
         is_lossless = header.file_meta.TransferSyntaxUID in (JPEGLossless, JPEGLosslessSV1)
-        yield from decoded_apart(path, stopped_at, last, raw=is_lossless and header.PhotometricInterpretation == "RGB")
+        is_raw = is_lossless and header.PhotometricInterpretation == "RGB"
+        programs = PROGRAMS if last - stopped_at > FEW else 1
+        yield from decoded_together(path, stopped_at, last, is_raw, programs)
 
 
 def _usual_frames(path: Path, header: Dataset, first: int, last: int) -> Generator[np.ndarray, None, int | None]:
@@ -452,7 +492,7 @@ def _usual_frames(path: Path, header: Dataset, first: int, last: int) -> Generat
     from pydicom.uid import JPEG2000, JPEG2000Lossless, JPEGBaseline8Bit, JPEGLossless, JPEGLosslessSV1
 
     colours = {
-        JPEGBaseline8Bit: ("YBR_FULL", "YBR_FULL_422"),
+        JPEGBaseline8Bit: ("YBR_FULL", "YBR_FULL_422", "RGB"),
         JPEGLossless: ("RGB",),
         JPEGLosslessSV1: ("RGB",),
         JPEG2000Lossless: ("RGB", "YBR_RCT"),
@@ -463,7 +503,10 @@ def _usual_frames(path: Path, header: Dataset, first: int, last: int) -> Generat
     bits = header.BitsAllocated, header.BitsStored, header.PixelRepresentation
     if mode is None or bits != (8, 8, 0) or "ExtendedOffsetTable" in header:
         return first
-    open_one = partial(_usual_picture, mode=mode, size=(header.Columns, header.Rows))
+    if header.file_meta.TransferSyntaxUID in (JPEG2000, JPEG2000Lossless) and last - first > FEW and PROGRAMS > 1:
+        return first  # Pillow opens only one of these at a time, however many threads ask it
+    is_rgb = header.PhotometricInterpretation == "RGB"
+    open_one = partial(_usual_picture, mode=mode, size=(header.Columns, header.Rows), is_rgb=is_rgb)
     with path.open("rb") as content, ThreadPoolExecutor(4) as pool:
         pydicom.dcmread(content, stop_before_pixels=True)
         content.read(12)  # the number of the field, its type and its length
@@ -478,7 +521,19 @@ def _usual_frames(path: Path, header: Dataset, first: int, last: int) -> Generat
     return None
 
 
-def _usual_picture(data: bytes, mode: str, size: tuple[int, int]) -> np.ndarray | None:
+def _colours_agree(picture: Image.Image, mode: str, is_rgb: bool) -> bool:
+    """Whether the marks and names in a JPEG say the same about its colours as the header, and Pillow goes by them.
+
+    Without a mark, the parts called R, G and B are taken for RGB, and all others for YBR.
+    """
+    names, mark = [part[0] for part in picture.layer], picture.info.get("adobe_transform")
+    if mode == "RGB" and is_rgb:
+        # With a JFIF part, Pillow takes them for YBR, whatever else the picture says
+        return "jfif" not in picture.info and (mark == 0 or "adobe" not in picture.info and names == [*b"RGB"])
+    return names in USUAL_NAMES[mode] and ("adobe" not in picture.info or mode == "RGB" and mark == 1)
+
+
+def _usual_picture(data: bytes, mode: str, size: tuple[int, int], is_rgb: bool = False) -> np.ndarray | None:
     is_jpeg = data[:2] == b"\xff\xd8"
     try:
         with Image.open(io.BytesIO(data), formats=["JPEG" if is_jpeg else "JPEG2000"]) as picture:
@@ -486,8 +541,7 @@ def _usual_picture(data: bytes, mode: str, size: tuple[int, int]) -> np.ndarray 
                 return None
             if not is_jpeg and data[42] != 7:  # 8 bits without a sign (ISO 15444-1, A.5.1)
                 return None
-            # Marks and names that can mean other colours than YBR
-            if is_jpeg and ("adobe" in picture.info or [part[0] for part in picture.layer] not in USUAL_NAMES[mode]):
+            if is_jpeg and not _colours_agree(picture, mode, is_rgb):
                 return None
             return np.asarray(picture)
     except Exception:  # noqa: BLE001 - damaged pictures fail in many ways
@@ -723,7 +777,7 @@ def runs_unevenly(header: Dataset) -> bool:
     return len(steps) > 1 and max(steps) - min(steps) > max(1, 0.1 * sum(steps) / len(steps))
 
 
-def _read_video(path: Path, colour: bool = False) -> Pixels:
+def _read_video(path: Path, colour: bool = False, came: Came | None = None) -> Pixels:
     # FFMPEG by name during de-identification: OpenCV's other readers print the file name when they fail
     video = cv2.VideoCapture(str(path), cv2.CAP_FFMPEG if colour else cv2.CAP_ANY)
     fps, expected = video.get(cv2.CAP_PROP_FPS), int(video.get(cv2.CAP_PROP_FRAME_COUNT))
@@ -733,7 +787,7 @@ def _read_video(path: Path, colour: bool = False) -> Pixels:
             frame = read[1]
             yield cv2.cvtColor(frame, cv2.COLOR_BGR2RGB if colour else cv2.COLOR_BGR2GRAY) if frame.ndim == 3 else frame
 
-    frames = _gather(play(), expected)
+    frames = _gather(play(), expected, came)
     video.release()
     if not len(frames):
         raise DataError(

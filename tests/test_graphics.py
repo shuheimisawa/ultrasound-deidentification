@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 from ultrasound_deidentification import find_area, graphics, text_search
+from ultrasound_deidentification.files import read_pixels
 
 CARD = "CUDAExecutionProvider"
 
@@ -108,6 +109,15 @@ def test_without_a_card_the_processor_does_it(how, card, monkeypatch):
         card.preload_dlls = lambda: _full(None)
     assert text_search.text_boxes(picture())
     assert not loaded(text_search.MODEL) and not graphics.may_be_used()
+
+
+def test_a_real_card_finds_the_same_text(raw_scans):
+    pytest.importorskip("onnxruntime")
+    scans = [read_pixels(path, colour=True).frames[0] for path in sorted(raw_scans.rglob("*.dcm"))]
+    by_processor = [text_search.text_boxes(scan) for scan in scans]
+    if not loaded(text_search.MODEL):
+        pytest.skip("no card")
+    assert any(by_processor) and [text_search.text_boxes(scan) for scan in scans] == by_processor
 
 
 @pytest.mark.parametrize("has_package, has_card", [(True, True), (False, True), (False, False)])

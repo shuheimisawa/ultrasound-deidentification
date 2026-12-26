@@ -7,7 +7,7 @@ const AHEAD = 6; // frames that are opened in advance while the video plays
 const CLOSEST = 60,
   SHARP = 6; // screen pixels for one pixel of the picture: at most, and from when on they show as squares
 
-export const fetchPicture = async address => createImageBitmap(await (await ask(address)).blob());
+export const fetchPicture = async (address, signal) => createImageBitmap(await (await ask(address, { signal })).blob());
 
 /** A video in small pictures that are still packed, and how many of them to show per second. */
 export async function fetchVideo(address) {
@@ -45,6 +45,8 @@ export class Viewer {
    */
   async open({ frames, width, height, fps, address, box = [0, 0, width, height] }) {
     this.pause();
+    this.leave();
+    this.leaving = new AbortController();
     for (const bitmap of this.store?.values() ?? []) bitmap.close();
     Object.assign(this, {
       count: frames,
@@ -62,6 +64,12 @@ export class Viewer {
     this.loading = new Map();
     this.fit();
     await this.show(0);
+  }
+
+  /** Ask for no more frames of this recording: another one is about to be opened. */
+  leave() {
+    this.pause();
+    this.leaving?.abort();
   }
 
   /** Go to a frame. */
@@ -108,7 +116,7 @@ export class Viewer {
 
   async fetchFrame(t, store, loading) {
     try {
-      const bitmap = await fetchPicture(this.address(t));
+      const bitmap = await fetchPicture(this.address(t), this.leaving.signal);
       if (this.store !== store) {
         bitmap.close(); // another recording is open by now, and nobody else would free the memory
         return bitmap;

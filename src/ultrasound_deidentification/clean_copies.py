@@ -29,7 +29,7 @@ import cv2
 import numpy as np
 
 from ultrasound_deidentification._slicer.dicom_header import OPTIONS, Copy, count_anew, write_clean_dicom
-from ultrasound_deidentification.files import DEFAULT_FPS, DataError, file_stem, read_pixels
+from ultrasound_deidentification.files import AT_ONCE, DEFAULT_FPS, DataError, file_stem, read_pixels
 from ultrasound_deidentification.geometry import FANS_FILE, read_fans, write_fans
 from ultrasound_deidentification.item import APPROVED, SKIPPED, TO_REVIEW, Item
 from ultrasound_deidentification.names import label, new_ending, shown_name
@@ -37,10 +37,10 @@ from ultrasound_deidentification.originals import (
     WORKERS,
     FileProblem,
     Finding,
-    alone_if_big,
     list_files,
     quiet,
     reason,
+    room_if_big,
     unchanged,
 )
 from ultrasound_deidentification.output_folders import (
@@ -629,7 +629,7 @@ def _write(item: Item, path: Path, about: Copy | None) -> tuple[bool, list[str],
     keep, clear, refused, removed = item.keep, True, [], set()
     with unchanged(item.source, item.kind, item._digest) as picture:
         frames = picture.frames
-        frames[:, ~keep] = 0
+        _blacken(frames, keep)
         shape = frames.shape
         if item.kind == "DICOM":
             fps = picture.fps if picture.fps_known else None
@@ -795,9 +795,17 @@ def write_video(path: Path, frames: np.ndarray, fps: float) -> None:
     video.release()
 
 
+def _blacken(frames: np.ndarray, keep: np.ndarray) -> None:
+    """Set all pixels but `keep`, bool (H, W), to 0 in every frame."""
+    mask = np.where(keep, np.uint8(255), np.uint8(0))
+    mask = cv2.merge([mask] * 3) if frames.ndim == 4 else mask
+    with ThreadPoolExecutor(AT_ONCE) as pool:  # OpenCV, because NumPy lets only one thread at a time do this
+        list(pool.map(lambda frame: cv2.bitwise_and(frame, mask, dst=frame), frames))
+
+
 def _verify(path: Path, shape: tuple[int, ...], keep: np.ndarray) -> None:
     """Read a copy again, and refuse it if frames are missing or anything is left outside the approved region."""
-    with alone_if_big(math.prod(shape)):
+    with room_if_big(math.prod(shape)):
         frames = read_pixels(path).frames
         if len(frames) != shape[0] or any(not 0 <= new - old <= 1 for new, old in zip(frames.shape[1:], shape[1:3])):
             raise FileProblem("it was not written completely")
@@ -808,9 +816,9 @@ def _verify(path: Path, shape: tuple[int, ...], keep: np.ndarray) -> None:
                 (_blocks_without(keep, (BLOCK, BLOCK)), ONLY_COLOUR),
                 (_blocks_without(keep, SHARED[path.suffix], CLOSE), BLACK),
             ]
-        for frame in frames:
-            if any(frame[: shape[1], : shape[2]][area].max(initial=0) > level for area, level in black):
-                raise FileProblem("the area outside the retained region is not completely black")
+        brightest = frames.max(axis=0)[: shape[1], : shape[2]]  # of every pixel in all frames
+        if any(brightest[area].max(initial=0) > level for area, level in black):
+            raise FileProblem("the area outside the retained region is not completely black")
 
 
 def _blocks_without(keep: np.ndarray, size: tuple[int, int], close: int = 0) -> np.ndarray:

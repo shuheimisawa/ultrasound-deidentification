@@ -53,6 +53,7 @@ from ultrasound_deidentification.item import (
 )
 from ultrasound_deidentification.originals import Finding, is_hidden, look_into, quiet, unchanged
 from ultrasound_deidentification.output_folders import RENAMED
+from ultrasound_deidentification.reel import Reel
 from ultrasound_deidentification.search import Found, corners_from, packed, unpacked
 from ultrasound_deidentification.tables import locked, whole_or_nothing
 from ultrasound_deidentification.text_search import Box
@@ -81,8 +82,8 @@ class Session:
 
     The files can arrive one after the other, while the user already looks at the first ones: see `arrived` and
     `searched`. These two are called by the threads that open the files, and everything else by the one that serves the
-    person. So every change is made while holding `lock`: the methods take it themselves. Only `frames`, `forget_frames`
-    and `export` do not, because they open files: whoever calls them from several threads holds it.
+    person. So every change is made while holding `lock`: the methods take it themselves. Only `frames`, `show`,
+    `forget_frames` and `export` do not, because they open files: whoever calls them from several threads holds it.
     """
 
     def __init__(self, folder: Path, to_come: int = 0, found_before: dict[str, Found] | None = None):
@@ -105,7 +106,7 @@ class Session:
         self.kept_folders: dict[str, str] = {}  # names of folders that stay, by their `names.folded` form
         self.folder_numbers: dict[str, int] = {}  # of folders that were numbered before the first export
         self.shifts: dict[str, int] = {}  # original patient -> days by which kept dates move
-        self._shown: tuple[int, np.ndarray] | None = None
+        self._shown: tuple[int, Reel] | None = None
         self._decisions: Path | None = None
         self._written: tuple[int, ...] | None = None  # what the file of decisions was like when this session wrote it
         self._entries: dict[Path, tuple[tuple, str]] = {}  # see `_entry`
@@ -411,18 +412,28 @@ class Session:
 
     def frames(self, i: int) -> np.ndarray:
         """The original pictures, uint8 (T, H, W) or RGB (T, H, W, 3)."""
+        return self.show(i, again=True).frames()
+
+    def show(self, i: int, again: bool = False) -> Reel:
+        """The same without waiting for them: they come one after the other. `again`: try once more if that failed."""
         self.now = self.items[i].number
-        if self._shown is None or self._shown[0] != i:
+        if self._shown is None or self._shown[0] != i or again and self._shown[1].has_failed:
             self.forget_frames()  # before the next one is opened, to save memory
-            self._shown = i, _frames_of(self.items[i])
+            self._shown = i, Reel(self.items[i])
         return self._shown[1]
 
     def small_video(self, i: int, fps: float) -> tuple[list[bytes], float]:
         """See `item.small_video`. Leaves the open file as it is, and needs no `lock`."""
         return small_video(_frames_of(self.items[i]), fps)
 
+    def could_not_be_seen(self, i: int) -> bool:
+        """Whether the file is on the screen, but not all of its frames could be opened."""
+        return self._shown is not None and self._shown[0] == i and self._shown[1].has_failed
+
     def forget_frames(self) -> None:
         """Free the pictures held in memory."""
+        if self._shown:
+            self._shown[1].close()
         self._shown = None
 
     def export(

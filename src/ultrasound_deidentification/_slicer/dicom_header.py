@@ -35,6 +35,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import NamedTuple
 
+import cv2
 import numpy as np
 from PIL import Image
 from pydicom.dataset import Dataset, FileMetaDataset
@@ -44,6 +45,7 @@ from pydicom.uid import JPEGBaseline8Bit, UltrasoundImageStorage, UltrasoundMult
 
 from ultrasound_deidentification import __version__
 from ultrasound_deidentification.files import (
+    AT_ONCE,
     DEFAULT_FPS,
     FRAME_TIME,
     PIXEL_MM,
@@ -384,7 +386,7 @@ def _add_pictures(ds: Dataset, frames: np.ndarray, source: Dataset, keep: np.nda
         ds.PlanarConfiguration = 0
     ds.BitsAllocated = ds.BitsStored = 8
     ds.HighBit, ds.PixelRepresentation = 7, 0
-    with ThreadPoolExecutor(4) as pool:
+    with ThreadPoolExecutor(AT_ONCE) as pool:
         pictures = list(pool.map(_jpeg, frames))
     ds.PixelData = encapsulate(pictures)
     ds["PixelData"].VR = "OB"
@@ -536,12 +538,17 @@ def pixel_spacing(source: Dataset, keep: np.ndarray) -> tuple[tuple[float, float
 
 
 def _jpeg(frame: np.ndarray) -> bytes:
-    content = io.BytesIO()
-    # subsampling 1 is 4:2:2, the form that YBR_FULL_422 promises
-    Image.fromarray(frame).save(content, "JPEG", quality=QUALITY, subsampling=1)
-    content = content.getvalue()
-    # Without the JFIF part, which Pillow puts after the first two bytes. The header says already what the colours are,
-    # and the standard advises against a second statement (PS3.5, 8.2.1).
+    if frame.ndim == 3:
+        # The same bytes as from Pillow, but Pillow lets only one thread at a time do a large part of the work
+        how = (cv2.IMWRITE_JPEG_SAMPLING_FACTOR, cv2.IMWRITE_JPEG_SAMPLING_FACTOR_422)  # what YBR_FULL_422 promises
+        bgr = cv2.cvtColor(frame, cv2.COLOR_RGB2BGR)
+        content = cv2.imencode(".jpg", bgr, [cv2.IMWRITE_JPEG_QUALITY, QUALITY, *how])[1].tobytes()
+    else:
+        file = io.BytesIO()
+        Image.fromarray(frame).save(file, "JPEG", quality=QUALITY, subsampling=1)
+        content = file.getvalue()
+    # Without the JFIF part, which comes after the first two bytes. The header says already what the colours are, and
+    # the standard advises against a second statement (PS3.5, 8.2.1).
     if content[2:4] != b"\xff\xe0":
         return content
     return content[:2] + content[4 + int.from_bytes(content[4:6], "big") :]

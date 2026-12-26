@@ -452,10 +452,11 @@ def test_a_file_that_was_damaged_after_loading_is_not_named(gone, cleaning, capf
         if gone:
             item.source.unlink()
     for i, item in enumerate(session.items[:-1]):
-        for address in ("open/{}", "frame/{}/0", "brightest/{}", "preview/{}"):
+        for address in ("open/{}", "frame/{}/0", "brightest/{}"):
             status, _, answer = page.raw("GET", page.path + address.format(i))
             assert status == 400 and b"This file cannot be displayed" in answer
             assert not any(word in answer.decode() for word in (item.source.name, str(item.source.parent), SECRET))
+        assert page.raw("GET", f"{page.path}preview/{i}")[0] == 200  # made while the file was open
     printed = "".join(capfd.readouterr())
     assert not any(word in printed for word in ("Anna", "Testcase", "TESTCASE"))
 

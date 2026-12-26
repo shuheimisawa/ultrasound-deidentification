@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -25,7 +26,7 @@ from ultrasound_deidentification._slicer.image_area import (
     rectangle_corners,
     with_tip,
 )
-from ultrasound_deidentification.files import DEFAULT_FPS
+from ultrasound_deidentification.files import AT_ONCE, DEFAULT_FPS
 from ultrasound_deidentification.geometry import Fan
 from ultrasound_deidentification.search import Found, unpacked
 from ultrasound_deidentification.text_search import Box
@@ -51,6 +52,7 @@ TEXT_STAYS = (
     "identifies anyone."
 )
 GLANCE = 800  # pixels: the longer side of a picture for looking at several files at once
+IN_LIST = 176  # the same for the list of files
 MOVING = 640  # the same for a video that plays there
 SMOOTH = 15  # about how many pictures it shows per second
 
@@ -89,6 +91,8 @@ class Item:
     # a second time
     _open: Callable[[], np.ndarray | None] = field(default=lambda: None, repr=False)
     _glance: bytes = field(default=b"", repr=False)  # see `at_a_glance`
+    _in_list: bytes = field(default=b"", repr=False)  # the same of the middle frame, for the list of files
+    _stamp: tuple[int, ...] = field(default=(), repr=False)  # of the source, see `originals.stamp`
     _fan: Corners | None = field(default=None, repr=False)  # the last one, in case another shape is tried first
     _found: Found | None = field(default=None, repr=False)
     _found_is_saved: bool = field(default=False, repr=False)
@@ -263,4 +267,9 @@ def small_video(frames: np.ndarray, fps: float) -> tuple[list[bytes], float]:
     follow each other, so that no frame is left out: a name may be on one single frame.
     """
     each = max(1, round(fps / SMOOTH))
-    return [at_a_glance(frames[t : t + each].max(axis=0), MOVING) for t in range(0, len(frames), each)], fps / each
+    with ThreadPoolExecutor(AT_ONCE) as pool:
+        pictures = pool.map(
+            lambda t: at_a_glance(frames[t : t + each].max(axis=0) if each > 1 else frames[t], MOVING),
+            range(0, len(frames), each),
+        )
+        return list(pictures), fps / each

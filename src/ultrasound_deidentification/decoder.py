@@ -6,6 +6,7 @@ continues and reports which file could not be opened.
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import json
 import os
@@ -13,6 +14,7 @@ import subprocess
 import sys
 import threading
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from itertools import islice
 from pathlib import Path
 
@@ -25,13 +27,14 @@ PATIENCE = 300
 TICK = 1.0  # seconds. They are counted one by one, so the time in which the computer sleeps does not count
 
 
-def decoded_apart(path: Path, first: int, last: int, raw: bool = False) -> Iterator[np.ndarray]:
-    """The frames `first` to `last` - 1 of a DICOM file, colours as RGB. `raw`: colours as they are stored.
+def decoded_apart(path: Path, first: int, last: int, raw: bool = False, step: int = 1) -> Iterator[np.ndarray]:
+    """The frames `first` to `last` - 1 of a DICOM file, or every `step`-th of them, colours as RGB. `raw`: colours as
+    they are stored.
 
     Fewer if the file holds fewer. ValueError if one of them cannot be opened, or does not come within PATIENCE.
     """
     # Everybody on this computer can see the words of a command, so the name of the file goes through a pipe
-    order = json.dumps([str(path), first, last, raw]).encode()
+    order = json.dumps([str(path), first, last, raw, step]).encode()
     changes = {
         "PYTHONPATH": os.pathsep.join(filter(None, sys.path)),
         "PYTHONSAFEPATH": "1",  # no modules from the folder in which the user happens to be
@@ -64,6 +67,31 @@ def decoded_apart(path: Path, first: int, last: int, raw: bool = False) -> Itera
             program.kill()
 
 
+def decoded_together(path: Path, first: int, last: int, raw: bool, programs: int) -> Iterator[np.ndarray]:
+    """The same frames, in their order, from several programs that work at the same time.
+
+    If anything is wrong with the file, `decoded_apart` starts over alone and decides what can be used of it.
+    """
+    done = 0
+    if programs > 1:
+        parts = [decoded_apart(path, first + k, last, raw, programs) for k in range(programs)]
+        with contextlib.ExitStack() as all_of_them, ThreadPoolExecutor(programs) as pool:
+            for part in parts:
+                all_of_them.callback(part.close)
+            with contextlib.suppress(ValueError):
+                # Each starts now, and decodes its next frame while the others are asked for theirs
+                waiting = [pool.submit(next, part, None) for part in parts]
+                for _ in range(first, last):
+                    if (frame := waiting[done % programs].result()) is None:
+                        break
+                    waiting[done % programs] = pool.submit(next, parts[done % programs], None)
+                    done += 1
+                    yield frame
+                else:
+                    return
+    yield from islice(decoded_apart(path, first, last, raw), done, None)
+
+
 def _end_if_stuck(program: subprocess.Popen, steps: list[str], is_over: threading.Event) -> None:
     """End the program after PATIENCE without a new frame. Whoever reads from it then finds the end of its answer.
 
@@ -82,10 +110,10 @@ def _main() -> None:
     from pydicom.pixels import iter_pixels
 
     leave_no_memory()
-    path, first, last, raw = json.loads(sys.stdin.buffer.read())
+    path, first, last, raw, step = json.loads(sys.stdin.buffer.read())
     answers = os.fdopen(os.dup(1), "wb")
     os.dup2(2, 1)  # whatever the libraries print must not get between the pictures
-    frames = iter_pixels(path, indices=range(first, last) if first else None, raw=raw)
+    frames = iter_pixels(path, indices=range(first, last, step) if first or step > 1 else None, raw=raw)
     for frame in islice(frames, last - first):
         answers.write(json.dumps([frame.dtype.str, frame.shape]).encode() + b"\n" + frame.tobytes())
         answers.flush()

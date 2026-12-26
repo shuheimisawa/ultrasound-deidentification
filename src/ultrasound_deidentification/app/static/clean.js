@@ -690,7 +690,7 @@ async function open(n) {
   eager = together = false;
   several.pause();
   document.body.classList.remove("several");
-  viewer.pause();
+  viewer.leave();
   const before = i,
     mine = ++opening;
   i = n;
@@ -698,7 +698,7 @@ async function open(n) {
   seen = new Set();
   get("busy").querySelector("span").textContent = "Opening file";
   const slow = setTimeout(() => {
-    get("busy").hidden = false;
+    if (mine === opening) get("busy").hidden = false;
   }, 250);
   try {
     const answer = await askJson(`open/${n}`);
@@ -728,6 +728,8 @@ async function open(n) {
     shownAt = performance.now();
     viewer.play();
     document.body.dataset.scan = n;
+  } catch (error) {
+    if (mine === opening) throw error; // otherwise, another file is wanted by now
   } finally {
     clearTimeout(slow);
     if (mine === opening) get("busy").hidden = true;

@@ -23,6 +23,7 @@ from ultrasound_deidentification.files import (
     DICOM_TYPES,
     IMAGE_TYPES,
     VIDEO_TYPES,
+    Came,
     DataError,
     UnreadableDicom,
     as_shown,
@@ -38,10 +39,12 @@ if TYPE_CHECKING:
 
 # Files that are opened at once. A computer with few cores has little memory, too
 WORKERS = min(4, max(2, int(CORES) // 2))
-BIG_PICTURE = 100_000_000  # bytes when it is open; of these, only one at a time
+BIG_PICTURE = 100_000_000  # bytes when it is open. Those with more share BIG_ONES, and one of them always has room
+BIG_ONES = MEMORY // 8
 # Bytes of the longest recording that is opened at all. While it is read, searched and written, it takes twice as much.
 # Without this limit, the system would end the program in the middle of the work
 LONGEST = MEMORY / 3
+CHANGED = "it was changed after loading. Load the folder again and review the file"
 CHANGING = "it changed while being read. If it is still being copied, wait, and then load the folder again"
 
 
@@ -180,19 +183,34 @@ def kind_of(path: Path) -> str:
         return "DICOM" if file.read(132)[128:] == b"DICM" else ""
 
 
-_big_picture = threading.Lock()
-
-
-def alone_if_big(size: float) -> contextlib.AbstractContextManager:
-    """Of the pictures with more than BIG_PICTURE bytes, only one is open at a time, or a few would fill the memory."""
-    return _big_picture if size > BIG_PICTURE else contextlib.nullcontext()
+_open_ones: list[float] = []  # the sizes of the big pictures that are open
+_closed_one = threading.Condition()
 
 
 @contextlib.contextmanager
-def opened(path: Path, kind: str, waits: bool = True) -> Iterator[Picture]:
-    """The frames of a file. Of the big ones, only one is open at a time.
+def room_if_big(size: float) -> Iterator[None]:
+    """Of the pictures with more than BIG_PICTURE bytes, only as many are open at a time as fit into BIG_ONES, or a few
+    would fill the memory. On a small computer, that is one."""
+    if size <= BIG_PICTURE:
+        yield
+        return
+    with _closed_one:
+        _closed_one.wait_for(lambda: not _open_ones or sum(_open_ones) + size <= BIG_ONES)
+        _open_ones.append(size)
+    try:
+        yield
+    finally:
+        with _closed_one:
+            _open_ones.remove(size)
+            _closed_one.notify_all()
 
-    `waits`: False for a file that a person wants to see now. It is opened next to the one that is searched.
+
+@contextlib.contextmanager
+def opened(path: Path, kind: str, waits: bool = True, came: Came | None = None) -> Iterator[Picture]:
+    """The frames of a file. Only a few of the big ones are open at a time, see `room_if_big`.
+
+    `waits`: False for a file that a person wants to see now. It is opened next to the one that is searched. `came`:
+    see `files.read_dicom`.
     """
     header = header_of(path) if kind == "DICOM" else None
     if (size := size_when_open(path, kind)) > LONGEST:
@@ -200,15 +218,15 @@ def opened(path: Path, kind: str, waits: bool = True) -> Iterator[Picture]:
             f"it is too long for the memory of this computer: its images take {size / 1e9:.1f} GB when open, and the "
             f"limit here is {LONGEST / 1e9:.1f} GB. Export it as several shorter recordings"
         )
-    with alone_if_big(size if waits else 0):
+    with room_if_big(size if waits else 0):
         if kind == "DICOM":
-            pixels = read_dicom(path, colour=True)
+            pixels = read_dicom(path, colour=True, came=came)
         else:
             if kind == "photo" and file_type(path) in (".tif", ".tiff", ".png"):
                 with Image.open(path) as file:
                     if getattr(file, "n_frames", 1) > 1:
                         raise FileProblem("it contains several images. Save each image as a separate file")
-            pixels = read_pixels(path, colour=True)
+            pixels = read_pixels(path, colour=True, came=came)
         known = pixels.fps_known or len(pixels.frames) == 1
         picture = Picture(as_shown(pixels), pixels.fps, known, header, pixels.warning)
         del pixels
@@ -223,7 +241,7 @@ def unchanged(path: Path, kind: str, digest: str, waits: bool = True) -> Iterato
     """The same for a file that has to be as it was at the review: `digest` is its SHA-256."""
     before = stamp(path)
     if digest_of(path) != digest:
-        raise FileProblem("it was changed after loading. Load the folder again and review the file")
+        raise FileProblem(CHANGED)
     with opened(path, kind, waits) as picture:
         if stamp(path) != before:
             raise FileProblem(CHANGING)

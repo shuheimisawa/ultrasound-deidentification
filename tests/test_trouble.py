@@ -490,8 +490,8 @@ def test_one_file_has_one_number_everywhere(tmp_path):
     photo(folder / "Mustermann_d.png", 9)
     assert [finding.file[:6] for finding in session.export().failed] == ["file 4"]
     (folder / "Mustermann_c.png").write_bytes(b"\x89PNG\r\n\x1a\nbroken")
-    with pytest.raises(DataError, match="could not be opened") as error:
-        page.preview(1)
+    with pytest.raises(DataError, match="cannot be displayed: it was changed after loading") as error:
+        page.open(1)
     assert "Mustermann" not in str(error.value)
 
 

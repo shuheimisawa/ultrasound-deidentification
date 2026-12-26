@@ -4,13 +4,14 @@
 document.documentElement.dataset.scripts = "run";
 
 /** Ask the server for something, or send it `json` as named values. */
-export async function ask(address, { json } = {}) {
+/** `signal`: when it says so, the answer is no longer wanted, and never comes. */
+export async function ask(address, { json, signal } = {}) {
   let answer;
   try {
     answer = await fetch(
       address,
       json === undefined
-        ? {}
+        ? { signal }
         : {
             method: "POST",
             body: JSON.stringify(json),
@@ -18,6 +19,7 @@ export async function ask(address, { json } = {}) {
           },
     );
   } catch {
+    if (signal?.aborted) return new Promise(() => {});
     throw new Error("The application does not respond. Check that it is still running.");
   }
   if (!answer.ok) {

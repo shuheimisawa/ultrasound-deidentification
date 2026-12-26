@@ -239,6 +239,16 @@ is shown:
 Both ways gave the same findings. In 4.27 million cells of real images, no score of the card fell on another side of a
 threshold than that of the processor, and the largest difference was 0.00002.
 
+**Opening a file from the list.** From the click until its first frame is on the screen, in Chromium on the same
+computer, once each. The compressed files have 64 to 200 frames with 1024 x 768 pixels:
+
+| File | Time |
+|---|---:|
+| 40 files from scanners, while the text detection is running | 0.04 s (median), 0.1 s (longest) |
+| Uncompressed recordings of 0.8 to 1.6 GB | 0.03 to 0.04 s |
+| JPEG, lossless JPEG | 0.04 to 0.05 s |
+| JPEG 2000, JPEG-LS | 0.14 to 0.17 s |
+
 **The app on a low-performance computer.** App and browser were limited to a third of one core and 2 GB of memory, which
 by its PassMark single-core score corresponds to a laptop with an Intel Celeron N4020. This is an emulation; no such
 device was tested. A script, not in the repository, operated the pages in Chromium with 5 cine loops of 100 frames and

@@ -247,7 +247,7 @@ import time
 from ultrasound_deidentification import text_search
 from ultrasound_deidentification.text_search import Stopped, networks
 
-text_search.NETWORKS = 1
+text_search.NETWORKS = text_search.WITH_CARD = 1
 done = []
 
 def work(part):

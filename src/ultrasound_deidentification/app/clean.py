@@ -9,8 +9,8 @@ import json
 import threading
 import zlib
 from collections import Counter
-from collections.abc import Iterable, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 import cv2
@@ -19,18 +19,20 @@ import numpy as np
 from ultrasound_deidentification._slicer.dicom_header import OPTIONS, PRESETS, STANDARD
 from ultrasound_deidentification._slicer.image_area import CORNERS, SECOND, Corners, area_pixels, resized
 from ultrasound_deidentification.app.last_search import LastSearch
-from ultrasound_deidentification.app.server import PREVIEW, File, Page, changes, picture, reads
+from ultrasound_deidentification.app.server import File, Page, changes, picture, reads
 from ultrasound_deidentification.clean_copies import NO_RATE, withdrawn_copies
 from ultrasound_deidentification.deidentify import APPROVED, SKIPPED, TO_REVIEW, UNEVEN_RATE, Session
-from ultrasound_deidentification.files import DataError, preview
+from ultrasound_deidentification.files import DataError
 from ultrasound_deidentification.item import BRIGHTEST, DARKEST, SHAPES, Item, borders, overview
 from ultrasound_deidentification.names import label
 from ultrasound_deidentification.originals import reason
 from ultrasound_deidentification.output_folders import RENAMED
 from ultrasound_deidentification.pictures import draw_outlines
+from ultrasound_deidentification.reel import Reel, Replaced
 
 SMALL = 420  # pixels: the longer side of a file among all others
 YELLOW = "#ffd84d"  # of the border around what is kept, as `--keep` in app.css
+TRIES = 3  # to open a file that another request closes meanwhile
 SLOWEST, FASTEST = 5, 30  # frames per second in which a video plays, whatever its header says
 
 
@@ -56,7 +58,7 @@ class CleanPage(Page):
         # The session holds the pictures of one file, and an approval is about the area as it was when it was checked
         self._one_at_a_time = session.lock
         self._overviews: dict[tuple[int, str], File] = {}
-        self._one_video_at_a_time = threading.Lock()
+        self._one_video_at_a_time, self._one_tries_again = threading.Lock(), threading.Lock()
 
     def close(self) -> None:
         """Open no more files, and search no more."""
@@ -92,20 +94,19 @@ class CleanPage(Page):
 
     @reads
     def open(self, i: int) -> dict:
-        """A file with its area and the text that was found."""
+        """A file with its area and the text that was found, once its first frame is there. With this answer, the page
+        lets a person approve the file, so it must not come before there is something to see."""
         with self._one_at_a_time:
             self._overviews.clear()
-            self._frames(i)
-            return self._file(i)
+        self._from_reel(i, lambda reel: reel.frame(0), again=True)
+        return self.facts(i)
 
     @reads
     def frame(self, i: int, t: int) -> File:
         """One original picture."""
-        with self._one_at_a_time:
-            frames = self._frames(i)
-        if not 0 <= t < len(frames):
+        if not 0 <= t < self._known(i).n_frames:
             raise LookupError
-        return picture(frames[t])
+        return picture(self._from_reel(i, lambda reel: reel.frame(t)))
 
     @reads
     def brightest(self, i: int) -> File:
@@ -120,9 +121,7 @@ class CleanPage(Page):
     @reads
     def preview(self, i: int) -> File:
         """A small picture for the list."""
-        source = self._known(i).source
-        with _in_our_words():
-            return picture(preview(source), PREVIEW)
+        return File(self._known(i)._in_list, "image/jpeg")
 
     @reads
     def glance(self, i: int) -> File:
@@ -274,6 +273,8 @@ class CleanPage(Page):
                 item = self._known(i)
                 if not isinstance(seen, dict) or not isinstance(seen.get("stays"), list):
                     raise LookupError
+                if self.session.could_not_be_seen(i):
+                    raise DataError("Some frames of this file could not be displayed. Open it again before approval.")
                 # Less text may stay than was seen, as after a search that has ended meanwhile, but not more
                 if seen.get("corners") == _plain(item.corners) and all(
                     list(box) in seen["stays"] for box in item.text_that_stays()
@@ -291,16 +292,28 @@ class CleanPage(Page):
             raise LookupError
         return self.session.items[i]
 
-    def _frames(self, i: int) -> np.ndarray:
+    def _from_reel(self, i: int, ask: Callable[[Reel], np.ndarray], again: bool = False) -> np.ndarray:
+        """What `ask` gets from the frames of a file. Without the lock, because they may still be on their way."""
         self._known(i)
         with _in_our_words():
-            return self.session.frames(i)
+            for attempt in range(TRIES):
+                # Whoever tries again does so alone, or two requests could go on closing each other's file
+                with self._one_tries_again if attempt else nullcontext():
+                    with self._one_at_a_time:
+                        reel = self.session.show(i, again)
+                    try:
+                        return ask(reel)
+                    except Replaced:  # by a request for another file
+                        if attempt == TRIES - 1:
+                            raise
 
     def _overview(self, i: int, view: str) -> File:
         with self._one_at_a_time:
-            if (i, view) not in self._overviews:
-                self._overviews[i, view] = picture(overview(self._frames(i), view))
-            return self._overviews[i, view]
+            if there := self._overviews.get((i, view)):
+                return there
+        file = picture(overview(self._from_reel(i, lambda reel: reel.frames()), view))
+        self._overviews[i, view] = file
+        return file
 
     def _moved(self, i: int, corner: str, x: float, y: float) -> Corners:
         item = self._known(i)

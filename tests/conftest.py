@@ -7,8 +7,11 @@ from pathlib import Path
 import pytest
 
 import synthetic
+from ultrasound_deidentification import graphics
 from ultrasound_deidentification.app.server import Server
 from ultrasound_deidentification.deidentify import load_files
+
+graphics.turn_off()  # the tests do the same on every computer. `test_graphics.py` switches it on again
 
 
 @pytest.fixture(autouse=True)

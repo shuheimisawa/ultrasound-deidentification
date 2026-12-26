@@ -44,6 +44,13 @@ flowchart LR
 Step 2 decodes in three ways (`files.py`). Pillow opens images, and the usual JPEG frames of a DICOM file. OpenCV opens
 videos. pydicom with python-gdcm, a required package, decodes the rarer kinds of DICOM compression. GDCM crashes on some
 damaged images, so `decoder.py` runs it in a separate process: the app continues and lists the file as damaged.
+A recording of more than 8 frames is shared among up to 4 such processes (`PROGRAMS`).
+
+In step 6, `reel.Reel` opens the file on the screen. The page shows the first frame as soon as it is decoded, and the
+others follow. `CleanPage.open` answers only then, because the page allows an approval from this answer on, and
+`CleanPage._approve` refuses a file on the screen of which a frame could not be opened. A frame is passed on early only if it cannot change any more: the brightness of some gray images depends
+on all frames, and those wait for the last one. Meanwhile, the SHA-256 of the file is compared. The list of files
+needs no original: its small pictures were made in step 3 (`Item._in_list`).
 
 With *Text* switched off on the front page, step 5 does not take place: `text_search.py` is not called, `Item.search` is
 `"off"`, and the review shows no text regions. `Found.text` is then saved as `null`, not as an empty list, so a later
@@ -74,7 +81,7 @@ Both are ONNX files in `_models/`, run on the CPU by OpenCV (`cv2.dnn`).
 | File | `ultrasound_area.onnx` | `burned_in_text.onnx` |
 | Called in | `find_area.area_map` | `text_search._enlarged` |
 | Images per file | 1: the brightest value of every pixel over all frames | of every 8 frames: the darkest values, the brightest values, and every 4th frame |
-| Preparation | gray, scaled to a long side of 256, centered in a black square (`find_area._in_square`) | long side enlarged to 1024, both sides rounded to multiples of 32, nearly black parts raised (`text_search._dark_parts_raised`); further passes at half that size, for large letters, if the enlargement exceeds 2, or as long as the short side exceeds 1200 |
+| Preparation | gray, scaled to a long side of 256, centered in a black square (`find_area._in_square`) | long side enlarged to 1024, both sides rounded to multiples of 32, nearly black parts raised (`text_search._as_seen`); further passes at half that size, for large letters, if the enlargement exceeds 2, or as long as the short side exceeds 1200 |
 | Input | float32 `(1, 2, 256, 256)`. Channel 0: √(gray / 255) − 0.4, so −0.4 to 0.6. Channel 1: 1 where the square holds image, otherwise 0. The network computes two further channels itself, with the column and the row of each pixel; the caller does not supply them | float32 `(1, 3, H, W)`, RGB, values 0 to 255 as stored |
 | Output | 256 × 256 probabilities, 0 to 1 | `(1, 1, H / 4, W / 4)` scores, 0 to 1: one per 4 × 4 pixels |
 | Passes | 2: the image and its mirror image; the mean is used, and their overlap says how certain the network is | 1 per image and size |
@@ -125,7 +132,7 @@ same (`test_graphics.py`):
 | The copies are checked | `LastSearch`, one thread | after every save; a later save stops the earlier check |
 
 Five limits keep a small computer usable. Because of them, the memory hardly depends on the number of files: a file is
-closed once its text is known, and only its decision and a preview of about 35 KB stay (`Item._glance`).
+closed once its text is known, and only its decision and two small pictures of about 40 KB stay (`Item._glance`, `Item._in_list`).
 
 | Limit | Where | Value |
 |---|---|---|
@@ -133,7 +140,7 @@ closed once its text is known, and only its decision and a preview of about 35 K
 | Usable memory | `config.MEMORY`, from `config.usable_memory` | the memory of the computer, or less if a container allows less. `ROOM` is at most a quarter of it |
 | Longest recording | `originals.LONGEST`, checked in `originals.opened` | a file whose frames take more than a third of the usable memory is listed as a problem, with its size and the limit, and is not opened: with the copies made during the work, it needs twice its size |
 | Threads inside OpenCV | `cv2.setNumThreads` in `files.py` | 4 with at least 4 usable cores, otherwise none: with less processor time than threads, the work takes longer |
-| Large pictures one at a time | `text_search._score`; `originals.alone_if_big`, used when copies are written and checked | a network input of more than 2.5 million pixels (`LARGE`), after which the thread releases its network; an open file of more than 100 MB (`BIG_PICTURE`). While files are loaded, `_Room` sets the limit instead |
+| Few large pictures at a time | `text_search._score`; `originals.room_if_big`, used when copies are written and checked | a network input of more than 2.5 million pixels (`LARGE`), after which the thread releases its network; open files of more than 100 MB (`BIG_PICTURE`), of which only as many are open as fit into an eighth of the usable memory (`BIG_ONES`), but always one. While files are loaded, `_Room` sets the limit instead |
 
 A file can be approved before its text is known. `Session.searched` then sets the text found to black, and
 `Session._check_approval` withdraws the approval if the search failed or nothing would be left.
@@ -167,7 +174,7 @@ Each rule has one place that enforces it, and a test that fails without it.
 | No original folder name in the output, unless it was selected | `output_folders.new_folders` | `test_output.py::test_folders_stay_inside_folders_and_get_new_names` |
 | Original names go only into an output folder whose name says so | `clean_copies._check_folders`: `MARK` | `test_output.py::test_original_names_go_only_into_a_folder_that_says_so` |
 | No copy of an original that changed after the review | `originals.unchanged`: SHA-256 | `test_cleaning.py::test_a_file_that_changed_after_approval_is_not_written` |
-| Outside the retained region, every pixel of the copy is black | `clean_copies._write`: `frames[:, ~keep] = 0`; `clean_copies._verify` reads the copy again | `test_safety.py::test_every_pixel_outside_the_approved_region_is_black_in_the_copy`, `test_cleaning.py::test_a_copy_with_anything_left_outside_the_area_is_refused`, `test_cleaning.py::test_a_copy_with_text_left_in_a_black_box_is_refused` |
+| Outside the retained region, every pixel of the copy is black | `clean_copies._write`: `_blacken(frames, keep)`; `clean_copies._verify` reads the copy again | `test_safety.py::test_every_pixel_outside_the_approved_region_is_black_in_the_copy`, `test_cleaning.py::test_a_copy_with_anything_left_outside_the_area_is_refused`, `test_cleaning.py::test_a_copy_with_text_left_in_a_black_box_is_refused` |
 | A saved decision counts only for a file with the same content, at the same place or moved from there | `Session._apply_saved_decision`: SHA-256; `Session._decision_before_a_move` | `test_continue.py` |
 | No header field that is not listed | `dicom_header.write_clean_dicom` starts from an empty `Dataset` | `test_dicom_privacy.py::test_no_field_of_the_whole_standard_gets_through` |
 | A selected field adds only itself, and the front page states correctly what happens to each field | `dicom_header.OPTIONS`; `privacy_check.what_happens` | `test_dicom_privacy.py::test_each_choice_keeps_its_own_fields_and_no_other`, `test_dicom_privacy.py::test_what_the_page_says_about_a_field_is_what_happens_to_it` |
@@ -228,7 +235,7 @@ determines what is approved.
 | Part | Start here | Further modules |
 |---|---|---|
 | Shared | `config.py`: shared types, and the number of usable cores | `files.py` reads images and videos, `decoder.py` decodes rare DICOM formats in a separate process, `tables.py` reads and writes tables, `pictures.py` draws contours, `geometry.py` sector and its table `fans.csv` |
-| De-identification | `deidentify.py`: use from Python; `session.py`: files and decisions | `item.py` one file, `originals.py` lists and opens the originals, `search.py` saved results of the detection, `find_area.py` and `fit_area.py` retained region, `text_search.py` burned-in text, `graphics.py` runs both networks on a graphics card, `clean_copies.py` writes the copies, `_slicer/dicom_header.py` new header, `who_is_who.py` new names and private table, `output_folders.py` the folders of the output and their new names, `names.py` file names without identifiers |
+| De-identification | `deidentify.py`: use from Python; `session.py`: files and decisions | `item.py` one file, `reel.py` the frames of the file on the screen, `originals.py` lists and opens the originals, `search.py` saved results of the detection, `find_area.py` and `fit_area.py` retained region, `text_search.py` burned-in text, `graphics.py` runs both networks on a graphics card, `clean_copies.py` writes the copies, `_slicer/dicom_header.py` new header, `who_is_who.py` new names and private table, `output_folders.py` the folders of the output and their new names, `names.py` file names without identifiers |
 | Residual-identifier check | `privacy_check.py`: the check, and the field report | `hidden_parts.py` parts of a file that no viewer displays |
 | App | `app/server.py`: web server, `app/start.py`: front page | `app/clean.py` the page for the review. Parts: `app/folders.py`, `app/folder_window.py`, `app/gallery.py`, `app/header_fields.py`, `app/last_search.py` |
 | Pages | `app/static/start.js`, `app/static/clean.js` | no external libraries and no build step. `app/static/fields.js` metadata and `app/static/output.js` images and folders on the front page, `app/static/viewer.js` one file on the screen, `app/static/several.js` six at once, `app/static/kept.js` draws the retained region, `app/static/common.js` requests to the server, `app/static/unsupported.js` the message of a browser that cannot run the others |

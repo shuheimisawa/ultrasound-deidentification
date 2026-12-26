@@ -214,19 +214,23 @@ def opened(path: Path, kind: str, waits: bool = True, came: Came | None = None) 
     """
     header = header_of(path) if kind == "DICOM" else None
     if (size := size_when_open(path, kind)) > LONGEST:
-        raise FileProblem(
-            f"it is too long for the memory of this computer: its images take {size / 1e9:.1f} GB when open, and the "
-            f"limit here is {LONGEST / 1e9:.1f} GB. Export it as several shorter recordings"
-        )
+        raise _too_long(f"{size / 1e9:.1f} GB when open, and the limit here is {LONGEST / 1e9:.1f} GB")
+
+    def still_fits(frames: np.ndarray) -> None:  # not every video says how long it is, and some are longer
+        if frames.nbytes > LONGEST:
+            raise _too_long(f"more than {LONGEST / 1e9:.1f} GB when open, which is the limit here")
+        if came:
+            came(frames)
+
     with room_if_big(size if waits else 0):
         if kind == "DICOM":
-            pixels = read_dicom(path, colour=True, came=came)
+            pixels = read_dicom(path, colour=True, came=still_fits)
         else:
             if kind == "photo" and file_type(path) in (".tif", ".tiff", ".png"):
                 with Image.open(path) as file:
                     if getattr(file, "n_frames", 1) > 1:
                         raise FileProblem("it contains several images. Save each image as a separate file")
-            pixels = read_pixels(path, colour=True, came=came)
+            pixels = read_pixels(path, colour=True, came=still_fits)
         known = pixels.fps_known or len(pixels.frames) == 1
         picture = Picture(as_shown(pixels), pixels.fps, known, header, pixels.warning)
         del pixels
@@ -234,6 +238,13 @@ def opened(path: Path, kind: str, waits: bool = True, came: Came | None = None) 
             yield picture
         finally:
             picture.frames = None  # frees the memory before the next big one is opened, if the caller keeps no frames
+
+
+def _too_long(size: str) -> FileProblem:
+    return FileProblem(
+        f"it is too long for the memory of this computer: its images take {size}. Export it as several shorter "
+        "recordings"
+    )
 
 
 @contextlib.contextmanager
@@ -275,8 +286,10 @@ def size_when_open(path: Path, kind: str) -> float:
     if kind == "DICOM":
         header = header_of(path)
         depth = 1 if header.BitsAllocated <= 8 else 4
+        # Each pixel of a picture with a palette is one number in the file, and gets three when it is opened
+        samples = 3 if header.get("PhotometricInterpretation") == "PALETTE COLOR" else header.SamplesPerPixel
         # int: of a damaged file, a field can hold a list, and that times the other numbers would fill the memory
-        sizes = (header.Rows, header.Columns, header.SamplesPerPixel, header.get("NumberOfFrames") or 1)
+        sizes = (header.Rows, header.Columns, samples, header.get("NumberOfFrames") or 1)
         return math.prod(max(0, int(size)) for size in sizes) * depth
     if kind != "video":
         return 0

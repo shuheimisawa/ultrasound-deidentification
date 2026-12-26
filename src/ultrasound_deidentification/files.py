@@ -181,7 +181,7 @@ def _in_our_words(path: Path) -> Iterator[None]:
     # Damaged pictures fail in many ways, and people need one message that says what to do
     try:
         yield
-    except (DataError, PermissionError, FileNotFoundError):
+    except (DataError, PermissionError, FileNotFoundError, MemoryError):
         raise
     except Exception as error:
         raise DataError(f"{path.name} could not be opened as an image. The file may be damaged.") from error
@@ -331,7 +331,7 @@ def read_dicom(path: Path, colour: bool = False, only: int | None = None, came: 
         if shown_as == "PALETTE COLOR" and is_deep is None:
             array, is_colour = apply_color_lut(array, file)[..., :3], True
             array = (array >> 8 if array.max() > 255 else array).astype(np.uint8)
-    except UnreadableDicom:
+    except (DataError, MemoryError):  # `came` can refuse a file, too
         raise
     except Exception as error:
         raise UnreadableDicom(path, _why_unreadable(path, error)) from error

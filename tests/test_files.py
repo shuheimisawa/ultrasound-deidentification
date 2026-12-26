@@ -53,7 +53,7 @@ from ultrasound_deidentification.files import (
     read_dicom,
     read_pixels,
 )
-from ultrasound_deidentification.originals import kind_of
+from ultrasound_deidentification.originals import kind_of, opened, size_when_open
 from ultrasound_deidentification.tables import whole_or_nothing
 
 
@@ -503,6 +503,15 @@ def test_the_palette_and_not_the_picture_says_how_bright_its_colours_are(deep, f
         assert np.array_equal(read_dicom(path, colour=True, only=number).frames[0], opened[number])
     path = _palette_scan(tmp_path / "scan.dcm", dark, stored, first, segmented)
     assert np.array_equal(read_dicom(path, colour=True).frames, expected[dark.astype(int) - first])
+
+
+def test_the_colours_of_a_palette_count_for_the_memory(tmp_path):
+    """Each pixel is one number in the file, and three when it is open."""
+    path = _palette_scan(
+        tmp_path / "scan.dcm", np.full((2, 24, 32), 9, np.uint8), np.column_stack([np.arange(256)] * 3)
+    )
+    with opened(path, "DICOM") as picture:
+        assert size_when_open(path, "DICOM") == picture.frames.nbytes == 2 * 24 * 32 * 3
 
 
 @pytest.mark.parametrize("wrong", ["descriptor", "one number", "colours"])

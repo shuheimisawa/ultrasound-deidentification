@@ -19,10 +19,10 @@ import pydicom
 import pytest
 from PIL import Image
 from pydicom.encaps import encapsulate, generate_frames
-from pydicom.uid import ImplicitVRLittleEndian, JPEGBaseline8Bit, RLELossless
+from pydicom.uid import MPEG4HP41, ImplicitVRLittleEndian, JPEGBaseline8Bit, RLELossless
 
 from synthetic import write_dicom
-from ultrasound_deidentification import clean_copies, deidentify, originals
+from ultrasound_deidentification import clean_copies, deidentify, files, originals
 from ultrasound_deidentification.app.clean import CleanPage
 from ultrasound_deidentification.app.folders import look_at
 from ultrasound_deidentification.clean_copies import write_video
@@ -242,11 +242,13 @@ def test_a_file_that_needs_more_memory_than_there_is_says_so(monkeypatch, tmp_pa
         raise MemoryError
 
     photo(tmp_path / "scans/a.png")
-    monkeypatch.setattr(originals, "read_pixels", too_large)
+    write_dicom(tmp_path / "scans/b.dcm", np.stack([grain(0)]), "Testcase^Anna", "4711", "19500201", "F")
+    monkeypatch.setattr(files, "_read_photo", too_large)
+    monkeypatch.setattr(files, "_gather", too_large)  # the frames of a DICOM file
     session = load_files(tmp_path / "scans")
     assert [problem.what for problem in session.problems] == [
         "this computer has too little free memory for it. Close other programs, and load the folder again"
-    ]
+    ] * 2
 
 
 def test_a_recording_that_would_fill_the_memory_is_refused_before_it_is_read(monkeypatch, tmp_path):
@@ -263,6 +265,47 @@ def test_a_recording_that_would_fill_the_memory_is_refused_before_it_is_read(mon
     assert [item.source.name for item in session.items] == ["short.dcm"]
     (problem,) = session.problems
     assert problem.what.startswith("it is too long for the memory of this computer")
+
+
+def test_a_video_without_its_length_cannot_fill_the_memory(monkeypatch, tmp_path):
+    """Browsers record videos that do not say how long they are. The limit did not hold for them."""
+    path = tmp_path / "scans/a.webm"
+    path.parent.mkdir()
+    video = cv2.VideoWriter(str(path), cv2.CAP_FFMPEG, cv2.VideoWriter_fourcc(*"VP80"), 25, (160, 120))
+    for seed in range(20):
+        video.write(cv2.cvtColor(grain(seed), cv2.COLOR_GRAY2BGR))
+    video.release()
+    content = path.read_bytes()
+    assert content.count(b"\x44\x89\x88") == 1  # the field with the length. 0xEC is the one for "nothing"
+    path.write_bytes(content.replace(b"\x44\x89\x88", b"\xec\x89\x88"))
+    assert originals.size_when_open(path, "video") == 0
+    (item,) = load_files(path.parent).items
+    assert item.n_frames == 20
+    monkeypatch.setattr(originals, "LONGEST", 10 * 120 * 160 * 3)
+    (problem,) = load_files(path.parent).problems
+    assert problem.what.startswith("it is too long for the memory of this computer: its images take more than")
+
+
+def test_a_video_in_a_dicom_file_that_is_longer_than_it_says_cannot_fill_the_memory(monkeypatch, tmp_path):
+    video = tmp_path / "a.mp4"
+    write = cv2.VideoWriter(str(video), cv2.CAP_FFMPEG, cv2.VideoWriter_fourcc(*"mp4v"), 25, (160, 120))
+    for seed in range(20):
+        write.write(cv2.cvtColor(grain(seed), cv2.COLOR_GRAY2BGR))
+    write.release()
+    path = tmp_path / "scans/a.dcm"
+    path.parent.mkdir()
+    write_dicom(path, np.stack([grain(0)]), "Testcase^Anna", "4711", "19500201", "F")
+    file = pydicom.dcmread(path)
+    file.file_meta.TransferSyntaxUID = MPEG4HP41
+    file.SamplesPerPixel, file.PhotometricInterpretation, file.PlanarConfiguration = 3, "YBR_PARTIAL_420", 0
+    file.PixelData = encapsulate([video.read_bytes()])
+    file["PixelData"].is_undefined_length = True
+    file.save_as(path)
+    (item,) = load_files(path.parent).items
+    assert item.n_frames == 20
+    monkeypatch.setattr(originals, "LONGEST", 10 * 120 * 160 * 3)
+    (problem,) = load_files(path.parent).problems
+    assert problem.what.startswith("it is too long for the memory of this computer: its images take more than")
 
 
 def test_a_list_in_the_field_of_a_number_does_not_fill_the_memory(tmp_path):

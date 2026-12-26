@@ -47,11 +47,11 @@ GDCM crashes on some damaged images, so `decoder.py` runs it in a separate proce
 as damaged. A recording of more than 8 frames is shared among up to 4 such processes (`PROGRAMS`).
 
 In step 6, `reel.Reel` opens the file on the screen. The page shows the first frame as soon as it is decoded, and the
-others follow. `CleanPage.open` answers only then, because the page allows an approval from this answer on, and
-`CleanPage._approve` refuses a file of which a frame could not be opened when it was on the screen last (`Session.could_not_be_seen`). A frame is passed on early only
-if it cannot change any more: the brightness of some gray images depends on all frames, and those wait for the last one.
-Meanwhile, the SHA-256 of the file is compared. The list of files needs no original: its small pictures were made in
-step 3 (`Item._in_list`).
+others follow. `CleanPage.open` answers only when the first frame is there, because the page allows an approval from
+this answer on, and `CleanPage._approve` refuses a file of which a frame could not be opened when it was on the screen
+last (`Session.could_not_be_seen`). A frame is passed on early only if it cannot change any more: the brightness of some
+gray images depends on all frames, and those wait for the last one. Meanwhile, the SHA-256 of the file is compared. The
+list of files needs no original: its small pictures were made in step 3 (`Item._in_list`).
 
 With *Text* switched off on the front page, step 5 does not take place: `text_search.py` is not called, `Item.search` is
 `"off"`, and the review shows no text regions. `Found.text` is then saved as `null`, not as an empty list, so a later

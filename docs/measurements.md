@@ -230,7 +230,8 @@ Of the three missed red identifiers, two were 10 pixels high and nearly illegibl
 file and to detect the region and the text, and 7 ms to write and check the de-identified file.
 
 **With a graphics card.** 40 cine loops and images from scanners, chosen at random, with 2,168 frames in total, on the
-computer above. The two runs with the card differed by less than 10%; the first of them is shown:
+computer above, timed by a script that is not in the repository. The two runs with the card differed by less than 10%;
+the first of them is shown:
 
 | Step | Processor only | With the graphics card |
 |---|---:|---:|
@@ -239,8 +240,9 @@ computer above. The two runs with the card differed by less than 10%; the first 
 | Check the copies | 28.1 s | 3.9 s |
 | Highest memory of the program | 2.3 GB | 3.0 GB |
 
-Both ways gave the same findings. In 4.27 million cells of real images, no score of the card fell on another side of a
-threshold than that of the processor, and the largest difference was 0.00002.
+Both ways gave the same findings: the same text in all 40 files, pixel for pixel, and regions whose corners differed by
+at most 0.001 pixels. In 4.27 million cells of real images, no score of the card fell on another side of a threshold
+than that of the processor, and the largest difference was 0.00002.
 
 **Opening a file from the list.** From the click until its first frame is on the screen, in Chromium on the same
 computer, once each. The compressed files have 64 to 200 frames with 1024 x 768 pixels:

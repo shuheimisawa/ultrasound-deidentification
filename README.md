@@ -64,9 +64,9 @@ their names are often those of patients. The Setup page offers the original name
 
 | Written | Content |
 |---|---|
-| A copy of each approved file | DICOM remains DICOM; single images become PNG; videos become AVI. All at the original resolution and with 8 bits per channel, with names such as `patient482913_1f0c9a7e.dcm` |
+| A copy of each approved file | DICOM remains DICOM; single images become PNG; videos become AVI. All at the original resolution (an AVI gets one black row or column if a side is odd) and with 8 bits per channel, with names such as `patient482913_1f0c9a7e.dcm` |
 | `patients.csv` | Which copies belong to the same patient, by random patient names |
-| `fans.csv` | For each copy with a sector or curvilinear region: apex, angles and radii in pixels |
+| `fans.csv` | For each copy with a sector or curvilinear region: apex and radii in pixels, angles in degrees |
 | `fields_report.csv` | What the new files contain, field by field |
 | `PRIVATE_do_not_share/`, inside the folder with the originals | The tables that link copies and folders to originals, and the decisions of the review. It keeps the new names the same in a later run. Never share it |
 
@@ -114,8 +114,8 @@ print(summary, summary.fields)
   [De-identification](docs/safety.md) lists what is retained, and what can be missed.
 - Whether data count as anonymous is determined by local regulations and the institution, not by software.
 - 2D images and cine loops only, no 3D volumes.
-- Region detection covers a sector, a curvilinear region and a rectangle, also upside down or twice side by side. Other
-  shapes are set manually.
+- Region detection covers a sector, a curvilinear region and a rectangle, also upside down or twice side by side. The
+  page offers no other shape: such a file keeps the nearest of these, or the whole image.
 
 ## Contributing
 

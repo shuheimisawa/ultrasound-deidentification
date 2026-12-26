@@ -664,6 +664,21 @@ def test_the_last_search_ends_with_the_app(saved):
     assert not search.state()["over"]
 
 
+def test_no_last_search_begins_if_the_app_ends_during_the_saving(cleaning, monkeypatch):
+    page, session = cleaning
+    page, is_saving, go_on, really = page.server.page, threading.Event(), threading.Event(), session.export
+    monkeypatch.setattr(session, "export", lambda *a, **k: is_saving.set() or go_on.wait(60) and really(*a, **k))
+    session.approve(0)
+    saves, ends = threading.Thread(target=page.save), threading.Thread(target=page.close)
+    saves.start()
+    assert is_saving.wait(60)
+    ends.start()
+    ends.join(0.2)
+    go_on.set()
+    ends.join(60)
+    assert page.last_search._stopped
+
+
 def test_saving_again_begins_a_new_last_search(saved):
     page, go_on = saved
     first = page.server.page.last_search

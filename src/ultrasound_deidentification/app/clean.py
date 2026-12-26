@@ -62,8 +62,10 @@ class CleanPage(Page):
 
     def close(self) -> None:
         """Open no more files, and search no more."""
-        super().close()
-        self.session.stop()
+        with self._one_at_a_time:  # after a save that still goes on, or the last search that it begins would stay
+            super().close()
+            self.session.stop()
+            self.session.forget_frames()
 
     @reads
     def state(self) -> dict:
@@ -300,6 +302,8 @@ class CleanPage(Page):
                 # Whoever tries again does so alone, or two requests could go on closing each other's file
                 with self._one_tries_again if attempt else nullcontext():
                     with self._one_at_a_time:
+                        if self.session.stopped:  # it would be opened for nobody
+                            raise Replaced("the page was closed")
                         reel = self.session.show(i, again)
                     try:
                         return ask(reel)

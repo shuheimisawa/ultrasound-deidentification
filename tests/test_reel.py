@@ -149,6 +149,30 @@ def test_a_file_that_is_gone_is_not_approved(item):
     assert page.approve(0, page.facts(0)["corners"], [])["status"] == APPROVED
 
 
+def test_nothing_more_is_opened_after_the_end(item, monkeypatch):
+    page, go_on, really, ended = CleanPage(load_files_again(item, monkeypatch)), threading.Event(), REALLY, []
+
+    def slowly(*asked):
+        try:
+            for frame in really(*asked):
+                yield frame
+                assert go_on.wait(60)
+        finally:
+            ended.append(1)
+
+    monkeypatch.setattr(files, "_dicom_frames", slowly)
+    page.open(0)
+    waiting = threading.Thread(target=lambda: pytest.raises(DataError, page.frame, 0, 20))
+    waiting.start()
+    waiting.join(0.2)
+    reel = page.session._shown[1]
+    page.close()
+    go_on.set()
+    waiting.join(60)
+    assert not waiting.is_alive() and reel._is_closed and page.session._shown is None  # nor opened again
+    assert len(ended) <= 1
+
+
 def test_a_late_request_for_the_file_before_does_no_harm(tmp_path, monkeypatch):
     for name in "ab":
         scan(tmp_path / f"scans/{name}.dcm", synthetic.heart(24).frames)

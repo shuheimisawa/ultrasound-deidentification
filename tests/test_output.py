@@ -133,6 +133,7 @@ def test_original_names_are_usable_on_every_system_and_in_a_table(tmp_path):
         "ends. /in a dot..png": "ends/in a dot.png",
         'a<b>c:d"e|f/g?h*i\\j\nk.png': "a_b_c_d_e_f/g_h_i_j_k.png",
         "==/x.png": "_/x.png",
+        "-.not_hidden/ .nor this.png": "not_hidden/nor this.png",
         "Bjo\u0308rn 1.2.png": "Bjo\u0308rn 1.2.png",
     }
     for seed, name in enumerate(names):
@@ -161,6 +162,17 @@ def test_two_names_that_a_system_takes_for_one_never_meet(where, one, other, tmp
     names = [path.name for path in pictures(done.out_dir)]
     assert len(names) == 2 and all(name.startswith("unknown") for name in names)
     assert "2 files received a new name" in str(done)
+
+
+def test_a_copy_never_gets_the_name_of_a_folder_beside_it(tmp_path):
+    folder = tmp_path / "scans"
+    for seed, name in enumerate(("a.png/frame.png", "a.jpg", "B.DCM/frame.png", "b")):
+        (dicom if name == "b" else photo)(folder / name, seed)
+    cv2.imwrite(str(folder / "a.jpg"), cv2.imread(str(folder / "a.jpg")))  # as its name says
+    done = approved(folder).export(folders=ORIGINAL)
+    names = [path.as_posix() for path in pictures(done.out_dir)]
+    assert done.exported == 4 and {"a.png/frame.png", "B.DCM/frame.png"} <= {*names}
+    assert sum(name.startswith(("unknown", "patient")) for name in names) == 2 and "2 files received" in str(done)
 
 
 @pytest.mark.skipif(os.name == "nt", reason="the path would be too long there")

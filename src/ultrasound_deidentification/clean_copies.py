@@ -22,7 +22,7 @@ from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from itertools import count
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import IO, TYPE_CHECKING
 
 import cv2
@@ -575,14 +575,22 @@ def _choose_names(
         session.shifts.setdefault(patient, new_shift())
         item.name = f"{new_name[patient]}_{item.name.split('_')[1]}"
     originals = _original_names(session) if folders == ORIGINAL else {}
+    # Beside the folder a.png, the copy of a.jpg cannot be called a.png
+    inside = {PurePosixPath(folder) for folder, _ in originals.values()}
+    taken_by_folders = {as_on_disk(str(each)) for folder in inside for each in (folder, *folder.parents)}
     given = set()  # of two equal files, each takes any of the endings that both had
     for item in approved:
         if known := endings[item._digest]:
             item.name = f"{item.patient}_{known.pop(0)}"
         place = new_folder.get(folder_of(item.source.relative_to(session.folder)), "")
         item.folder, item.kept_name = originals.get(item.source, (place, ""))
-        while item.new_file in given or item.new_file not in replaceable and (out_dir / item.new_file).exists():
-            # A file of this name exists that this program did not write
+        while (
+            item.new_file in given
+            or as_on_disk(item.new_file) in taken_by_folders
+            or item.new_file not in replaceable
+            and (out_dir / item.new_file).exists()
+        ):
+            # Or a file of this name exists that this program did not write
             item.kept_name, item.name = "", f"{item.patient}_{new_ending()}"
         given.add(item.new_file)
 

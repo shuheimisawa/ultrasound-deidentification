@@ -128,7 +128,7 @@ def claim_copies(rows: list[dict], out_dir: Path, folder: Path) -> str:
     here = as_recorded(out_dir, folder)
     names = {row["clean_folder"] for row in rows}
     places = {name: recorded_place(name, folder) for name in names}
-    same = {name for name, place in places.items() if place and written_path(place) == written_path(out_dir)}
+    same = {name for name, place in places.items() if place and _is_same_folder(place, out_dir)}
     for row in rows:
         if row["clean_folder"] in same:
             row["clean_folder"] = here
@@ -148,6 +148,15 @@ def claim_copies(rows: list[dict], out_dir: Path, folder: Path) -> str:
             rows.append(row := dict(row))
         row["clean_folder"], row["state"] = here, WRITTEN
     return here
+
+
+def _is_same_folder(one: Path, other: Path) -> bool:
+    # Not by the spelling alone: for macOS and Windows, Clean and clean are one folder
+    if written_path(one) == written_path(other):
+        return True
+    with contextlib.suppress(OSError, ValueError):  # one of them is not there, or is no path of this system
+        return os.path.samefile(one, other)
+    return False
 
 
 def copies_in(here: str, rows: list[dict]) -> list[dict]:

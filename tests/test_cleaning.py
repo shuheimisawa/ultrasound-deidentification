@@ -65,6 +65,8 @@ from ultrasound_deidentification.who_is_who import (
     REMOVED,
     UID_KEY_FILE,
     WRITTEN,
+    claim_copies,
+    copies_in,
     patient_table,
     read_keys,
     table_notes,
@@ -925,6 +927,17 @@ def test_an_approval_that_is_not_valid_is_never_exported(tmp_path):
     assert done.exported == done.not_reviewed == 1 and session.items[0].status == TO_REVIEW
     assert "the approval of 1 file was withdrawn" in str(done)
     assert copies[0] not in files_in(out_dir) and copies[1] in files_in(out_dir)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="links need special rights there")
+def test_an_output_folder_is_known_however_its_path_is_written(tmp_path):
+    """For macOS, Out and out are one folder. As another one, its earlier copies stayed beside the new ones."""
+    (tmp_path / "out").mkdir()
+    (tmp_path / "far").mkdir()
+    (tmp_path / "far" / "OUT").symlink_to(tmp_path / "out", target_is_directory=True)
+    rows = [{"clean_folder": str(tmp_path / "out"), "new_file": "patient000001_0a1b2c3d.png", "state": WRITTEN}]
+    here = claim_copies(rows, tmp_path / "far" / "OUT", tmp_path / "in" / "scans")
+    assert here == str(tmp_path / "far" / "OUT") and copies_in(here, rows) == rows
 
 
 def test_output_folders_of_the_same_name_are_kept_apart(tmp_path):

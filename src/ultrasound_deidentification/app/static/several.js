@@ -74,9 +74,11 @@ export class Several {
       }
     await Promise.all(
       numbers.map(async n => {
-        const { file, picture } = await this.load(n),
+        const loading = this.load(n),
+          { file, picture } = await loading,
           tile = this.tiles.get(n);
-        if (!tile) return; // others are on the screen by now
+        // Others are on the screen by now, or were meanwhile: then this picture is closed, and there is a newer one
+        if (!tile || this.ready.get(n) !== loading) return;
         if (!tile.picture) Object.assign(tile, { file, picture, area: asPath(file.area), since: performance.now() });
         this.tell(n); // first, because a note leaves less room for the picture
         this.draw(n);
@@ -261,15 +263,17 @@ export class Several {
     );
   }
 
+  /** Whether a file was on the screen for so many milliseconds. */
+  wasSeen(n, after) {
+    return performance.now() - this.tiles.get(n)?.since >= after;
+  }
+
   /** The files on the screen that can be approved, each `asShown`. `after`: milliseconds that they were to be seen. */
   approvable(after = 0) {
     return Object.fromEntries(
       this.numbers
         .map(n => [n, this.tiles.get(n)])
-        .filter(
-          ([, { file, since }]) =>
-            file && file.status === "to review" && isReady(file) && performance.now() - since >= after,
-        )
+        .filter(([n, { file }]) => file && file.status === "to review" && isReady(file) && this.wasSeen(n, after))
         .map(([n, { file }]) => [n, asShown(file)]),
     );
   }

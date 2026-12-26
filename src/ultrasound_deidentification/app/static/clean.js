@@ -56,20 +56,21 @@ const viewer = new Viewer(get("stage"), {
   paint,
   shown: showFrame,
   played: playing => setIcon(get("play"), playing ? "pause" : "play"),
+  failed: error => tell(error.message, { problem: true }),
 });
 const several = new Several({ open: n => attempt(() => open(n)), skip: n => attempt(() => skipOne(n)) });
 const overview = new Overview(files, n => attempt(() => open(n)));
 const timeline = new Timeline(get("timeline"), get("tip"), {
   go: t => {
     viewer.pause();
-    show("single", t);
+    attempt(() => show("single", t));
   },
 });
 
 // ---- the picture
 
 const SECOND = "second_image"; // the way from the first one of two images to the second one
-let held = ""; // the corner that is being dragged
+let held = ""; // the corner that is being dragged. "" again when another file is opened: the mouse then holds nothing
 
 /** A fan that starts at one point has both upper corners there, and a person sees and moves them as one. */
 const isPointed = ({ upper_left: left, upper_right: right }) => left[0] === right[0] && left[1] === right[1];
@@ -90,7 +91,7 @@ function placeOf(corner, { upper_right: [right, top], ...corners } = file.corner
 
 const handles = [...Object.keys(NAMES), SECOND].map(corner => {
   const handle = make("button", { type: "button", className: "corner" });
-  let from = null; // from the mouse to the middle of the corner, so that it does not jump when it is taken
+  let from; // from the mouse to the middle of the corner, so that it does not jump when it is taken
   handle.onpointerdown = event => {
     if (event.button !== 0 || !file?.corners) return;
     event.stopPropagation();
@@ -100,17 +101,15 @@ const handles = [...Object.keys(NAMES), SECOND].map(corner => {
     held = corner;
   };
   handle.onpointermove = event => {
-    if (!from || !file) return;
+    if (held !== corner) return;
     const [x, y] = viewer.place(event);
     look(corner, x + from[0], y + from[1]);
   };
   handle.onpointerup = handle.onpointercancel = event => {
-    if (!from) return;
-    const [x, y] = viewer.place(event),
-      to = [x + from[0], y + from[1]];
-    from = null;
+    if (held !== corner) return;
+    const [x, y] = viewer.place(event);
     held = "";
-    if (file) move(corner, ...to);
+    move(corner, x + from[0], y + from[1]);
   };
   handle.onkeydown = event => {
     if (!file) return;
@@ -158,6 +157,11 @@ function paint(context, scale) {
   }
 }
 
+function clearStage() {
+  viewer.clear();
+  for (const handle of handles) handle.hidden = true;
+}
+
 function markView(which) {
   view = which;
   for (const button of get("views").children) button.setAttribute("aria-pressed", button.dataset.view === which);
@@ -165,6 +169,7 @@ function markView(which) {
 
 /** One frame, or the brightest or darkest value of all frames. */
 async function show(which, t = viewer.wanted) {
+  if (!file) return; // it is still being opened
   markView(which);
   await (which === "single" ? viewer.show(t) : viewer.instead(`${which}/${i}`));
 }
@@ -231,8 +236,7 @@ const inTurn = work => (changing = changing.catch(() => {}).then(work));
  */
 function change(what, sent) {
   if (!file) return;
-  const mine = opening,
-    here = i;
+  const here = i;
   steps = null; // later presses belong after this change
   changes++;
   return attempt(() =>
@@ -243,7 +247,9 @@ function change(what, sent) {
       files[here] = answer;
       showRow(here);
       showFar();
-      if (mine === opening) take(answer);
+      if (file && here === i) return take(answer);
+      await several.update(here, answer);
+      showDecision();
     }),
   );
 }
@@ -293,6 +299,8 @@ get("stage").addEventListener(
 );
 get("stage").addEventListener("click", event => {
   const place = textAt(event);
+  // The second click of a double click on a small picture lands here, and nobody has seen what is below it
+  if (performance.now() - shownAt < DOUBLE) return;
   if (place && pressed && Math.hypot(event.clientX - pressed[0], event.clientY - pressed[1]) < 4)
     keepText([place], !place.stays);
 });
@@ -564,7 +572,8 @@ function catchUp() {
   return inTurn(async () => {
     const answer = await askJson(`facts/${here}`);
     if (mine !== opening) return;
-    if (answer.text.some(({ stays }) => stays)) shownAt = performance.now(); // its marks have to be seen first
+    // its marks have to be seen first
+    if (answer.text.some(({ stays }) => stays)) shownAt = Math.max(shownAt, performance.now());
     take(answer);
   });
 }
@@ -588,7 +597,8 @@ function withReviewed(numbers) {
 async function showGroup(numbers, untilNext = false) {
   if (!numbers.length) return;
   eager = untilNext;
-  viewer.pause();
+  clearStage(); // or this picture would be there again for a moment when another file is opened
+  held = "";
   const mine = ++opening,
     last = Math.max(...numbers);
   [file, area] = [null, null];
@@ -656,6 +666,7 @@ function took(answers) {
 }
 
 async function skipOne(n) {
+  if (!several.wasSeen(n, DOUBLE)) return;
   await inTurn(async () => took({ [n]: await askJson(`skip/${n}`, { json: {} }) }));
   if (!together) return;
   if (!group.some(k => isWaiting(files[k])) && next() !== undefined) return goOn();
@@ -694,7 +705,8 @@ async function open(n) {
   const before = i,
     mine = ++opening;
   i = n;
-  [file, area] = [null, null];
+  [file, area, steps, held] = [null, null, null, ""];
+  shownAt = Infinity; // nothing is decided about a file before its picture is there
   seen = new Set();
   get("busy").querySelector("span").textContent = "Opening file";
   const slow = setTimeout(() => {
@@ -724,16 +736,31 @@ async function open(n) {
       box: [Math.min(0, ...xs), Math.min(0, ...ys), Math.max(file.width, ...xs), Math.max(file.height, ...ys)],
     });
     if (mine !== opening) return;
-    take(answer);
+    take(file); // not `answer`: a change from before can have ended meanwhile
     shownAt = performance.now();
     viewer.play();
     document.body.dataset.scan = n;
   } catch (error) {
-    if (mine === opening) throw error; // otherwise, another file is wanted by now
+    if (mine !== opening) return; // another file is wanted by now
+    showNothing();
+    showRow(before);
+    throw error;
   } finally {
     clearTimeout(slow);
     if (mine === opening) get("busy").hidden = true;
   }
+}
+
+/** The file cannot be displayed. The picture of the last one must not stay, and this one can still be skipped. */
+function showNothing() {
+  [file, area, shownAt] = [null, null, 0];
+  clearStage();
+  get("film").hidden = get("views").hidden = true;
+  showRow(i);
+  showPlace();
+  get("state").textContent = isWaiting(files[i]) ? "This file can only be skipped." : "";
+  get("approve").disabled = true;
+  get("skip").disabled = files[i].status === "skipped";
 }
 
 // ---- decisions
@@ -741,7 +768,7 @@ async function open(n) {
 /** What the large button does. */
 async function approve() {
   if (together) return get("approve").disabled ? undefined : approveAll();
-  if (!file || performance.now() - shownAt < DOUBLE) return;
+  if (!file || held || performance.now() - shownAt < DOUBLE) return;
   const mine = opening,
     waited = isWaiting(file);
   await changing.catch(() => {}); // the decision is about what the last change has left
@@ -753,10 +780,10 @@ async function approve() {
 }
 
 async function skip() {
-  if (!file || performance.now() - shownAt < DOUBLE) return;
+  if (!files.length || performance.now() - shownAt < DOUBLE) return;
   const mine = opening;
   await changing.catch(() => {});
-  if (mine === opening && file.status !== "skipped") await decide("skip", {});
+  if (mine === opening && files[i].status !== "skipped") await decide("skip", {});
 }
 
 async function decide(what, sent) {
@@ -766,7 +793,7 @@ async function decide(what, sent) {
   if (mine !== opening) return; // another file is open by now
   if (next() !== undefined) return goOn();
   eager = !complete;
-  showDecision();
+  file ? showDecision() : showNothing();
 }
 
 /** Take back the newest decision and show its files again. */
@@ -872,6 +899,7 @@ for (const name of ["brightness", "contrast"])
   };
 get("faint").onchange = () => document.body.classList.toggle("faint", get("faint").checked);
 get("all-text").onclick = () => {
+  if (!file) return;
   const inside = file.text.filter(({ inside }) => inside);
   keepText(
     inside,
@@ -901,11 +929,13 @@ get("go-back").onclick = () => get("saved-now").close();
 giveKeysTo(() => get(together ? "several" : "stage"));
 
 document.addEventListener("keydown", event => {
+  // A browser presses the button that has the focus again and again while Enter is held down
+  if (event.repeat && event.key === "Enter") event.preventDefault();
   if (
     typing(event) ||
     document.querySelector("dialog[open]") ||
     !get("busy").hidden ||
-    (!file && !together) ||
+    !files.length ||
     event.ctrlKey ||
     event.metaKey ||
     event.altKey
@@ -913,7 +943,7 @@ document.addEventListener("keydown", event => {
     return;
   const goTo = t => {
       viewer.pause();
-      show("single", Math.min(file.frames - 1, Math.max(0, t)));
+      return show("single", Math.min(file.frames - 1, Math.max(0, t)));
     },
     step = by => goTo(viewer.wanted + by);
   const both = {
@@ -927,29 +957,31 @@ document.addEventListener("keydown", event => {
     "?": help,
   };
   const other = () => several.hasVideo() && showMoving(!several.moves);
+  // Without a picture, because it is on its way or cannot be displayed, only what needs none
+  const always = { ...both, escape: () => group && showGroup(group), s: skip };
   const keys = together
     ? { ...both, " ": other, v: other, ...Object.fromEntries(group.map((n, at) => [at + 1, () => open(n)])) }
-    : {
-        ...both,
-        escape: () => group && showGroup(group),
-        " ": play,
-        s: skip,
-        f: () => change("shape", { shape: "Fan" }),
-        p: () => change("shape", { shape: "Pointed fan" }),
-        r: () => change("shape", { shape: "Rectangle" }),
-        w: () => change("shape", { shape: "Whole image" }),
-        u: turnOver,
-        d: double,
-        v: showOther,
-        arrowleft: () => step(-1),
-        arrowright: () => step(1),
-        home: () => goTo(0),
-        end: () => goTo(file.frames - 1),
-        "+": () => viewer.zoom(1.25),
-        "=": () => viewer.zoom(1.25),
-        "-": () => viewer.zoom(0.8),
-        0: () => viewer.fit(),
-      };
+    : !file
+      ? always
+      : {
+          ...always,
+          " ": play,
+          f: () => change("shape", { shape: "Fan" }),
+          p: () => change("shape", { shape: "Pointed fan" }),
+          r: () => change("shape", { shape: "Rectangle" }),
+          w: () => change("shape", { shape: "Whole image" }),
+          u: turnOver,
+          d: double,
+          v: showOther,
+          arrowleft: () => step(-1),
+          arrowright: () => step(1),
+          home: () => goTo(0),
+          end: () => goTo(file.frames - 1),
+          "+": () => viewer.zoom(1.25),
+          "=": () => viewer.zoom(1.25),
+          "-": () => viewer.zoom(0.8),
+          0: () => viewer.fit(),
+        };
   const letter = event.key.toLowerCase();
   // Enter and Space also press the button that has the focus
   if (!keys[letter] || (["enter", " "].includes(letter) && event.target.closest("button:not(.corner), input, select")))

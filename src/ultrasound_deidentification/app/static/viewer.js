@@ -21,10 +21,11 @@ export async function fetchVideo(address) {
 export class Viewer {
   /**
    * paint(context, scale): draw on top of the picture, in its pixels; `scale` is the zoom.
-   * shown(t): frame t was painted, not only asked for. played(playing): it started or stopped.
+   * shown(t): frame t was painted, not only asked for. played(playing): it started or stopped. failed(error): a frame
+   * that nobody waits for, as while it plays, could not be opened.
    */
-  constructor(stage, { paint, shown, played }) {
-    Object.assign(this, { stage, paint, onShown: shown, onPlayed: played });
+  constructor(stage, { paint, shown, played, failed }) {
+    Object.assign(this, { stage, paint, onShown: shown, onPlayed: played, onFailed: failed });
     this.picture = stage.appendChild(document.createElement("canvas"));
     this.overlay = stage.appendChild(document.createElement("canvas"));
     this.view = { scale: 1, x: 0, y: 0 }; // place on the screen = place in the picture * scale + (x, y)
@@ -70,6 +71,14 @@ export class Viewer {
   leave() {
     this.pause();
     this.leaving?.abort();
+  }
+
+  /** Show nothing, and free the memory. */
+  clear() {
+    this.leave();
+    for (const bitmap of this.store?.values() ?? []) bitmap.close();
+    Object.assign(this, { count: 0, t: -1, onScreen: -1, bitmap: null, store: new Map() });
+    this.drawNow();
   }
 
   /** Go to a frame. */
@@ -144,7 +153,7 @@ export class Viewer {
         next = (this.t + 1) % this.count;
       for (let k = 0; k < Math.min(AHEAD, this.count); k++) {
         const t = (next + k) % this.count;
-        if (!this.store.has(t)) this.load(t).catch(() => this.pause());
+        if (!this.store.has(t)) this.load(t).catch(error => this.stop(error));
       }
       // Never leaves a frame out, even if it then plays more slowly: a name may be on one single frame
       if (now - last >= pause - 4 && this.store.has(next)) {
@@ -160,6 +169,13 @@ export class Viewer {
     if (!this.playing) return;
     this.playing = false;
     this.onPlayed(false);
+  }
+
+  /** The next frame cannot be opened: say so, or the video would only seem to stand still. */
+  stop(error) {
+    if (!this.playing) return; // it was said already
+    this.pause();
+    this.onFailed(error);
   }
 
   toggle() {
@@ -287,7 +303,7 @@ export class Viewer {
           if (steps) {
             this.turned -= 40 * steps;
             this.pause();
-            this.show(this.wanted + Math.sign(steps));
+            this.show(this.wanted + Math.sign(steps)).catch(this.onFailed);
           }
         }
       },

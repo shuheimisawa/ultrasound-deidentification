@@ -1,0 +1,299 @@
+"""The pages with a person who does not wait: clicks and keys that come while something is still under way."""
+
+import functools
+import shutil
+
+import numpy as np
+import pytest
+
+from in_browser import expect, on_file, one_by_one, slower, until
+from ultrasound_deidentification.app.clean import CleanPage
+from ultrasound_deidentification.deidentify import APPROVED, RECTANGLE, SKIPPED, TO_REVIEW, WHOLE, load_files
+from ultrasound_deidentification.files import DataError
+
+
+@pytest.fixture
+def folder(raw_scans, tmp_path):
+    return shutil.copytree(raw_scans, tmp_path / "scans")
+
+
+@pytest.fixture
+def many(raw_scans, tmp_path):
+    """Twelve files with the same still image."""
+    (tmp_path / "many").mkdir()
+    for n in range(12):
+        shutil.copy(next(raw_scans.rglob("*.png")), tmp_path / "many" / f"{n:02}.png")
+    return tmp_path / "many"
+
+
+def statuses(session):
+    return [item.status for item in session.items]
+
+
+def still(session):
+    return next(i for i, item in enumerate(session.items) if item.n_frames == 1)
+
+
+def test_a_file_is_not_approved_before_its_picture_is_there(visit, folder, monkeypatch):
+    session = load_files(folder)
+    page = one_by_one(visit, session)
+    on_file(page, 0)
+    slower(monkeypatch, CleanPage, "frame", 1.5)
+    page.locator("#scans button").nth(1).click()
+    expect(page.locator("#scan-name")).to_contain_text("2 of 4")
+    for name in ("#approve", "#approve", "#skip"):
+        page.locator(name).click()
+    page.wait_for_selector("body[data-scan='1']")
+    page.wait_for_timeout(500)
+    assert statuses(session) == [TO_REVIEW] * 4
+
+
+def test_nothing_goes_wrong_in_buttons_that_are_pressed_while_a_file_opens(visit, folder, monkeypatch):
+    session = load_files(folder)
+    page = one_by_one(visit, session)
+    on_file(page, 0)
+    slower(monkeypatch, CleanPage, "open", 0.8)
+    page.locator("#scans button").nth(1).click()
+    page.evaluate("""() => {
+      for (const button of document.querySelectorAll("#all-text, #views button, #shapes button, #layout button, #play"))
+        button.click();
+    }""")
+    page.wait_for_selector("body[data-scan='1']")
+    page.wait_for_timeout(500)
+    expect(page.locator("#message")).not_to_have_class("visible")
+
+
+def test_a_corner_in_the_hand_belongs_to_its_file(visit, folder):
+    session = load_files(folder)
+    page = one_by_one(visit, session)
+    on_file(page, 0)
+    others = [item.corners for item in session.items[1:]]
+    box = page.get_by_label("Lower right corner").bounding_box()
+    page.mouse.move(box["x"] + 11, box["y"] + 11)
+    page.mouse.down()
+    page.mouse.move(box["x"] - 10, box["y"] - 10)
+    page.keyboard.press("PageDown")
+    on_file(page, 1)
+    page.mouse.move(box["x"] - 40, box["y"] - 40)
+    page.mouse.up()
+    page.wait_for_timeout(500)
+    assert [item.corners for item in session.items[1:]] == others
+
+
+def test_a_shape_that_is_chosen_with_a_corner_in_the_hand(visit, folder):
+    visit.expected = "404"  # the page can still ask about the corner when the server has none any more
+    session = load_files(folder)
+    page = one_by_one(visit, session)
+    on_file(page, 0)
+    box = page.get_by_label("Lower right corner").bounding_box()
+    page.mouse.move(box["x"] + 11, box["y"] + 11)
+    page.mouse.down()
+    page.mouse.move(box["x"] - 10, box["y"] - 10)
+    page.keyboard.press("Enter")  # not yet: nobody knows where the corner will be
+    page.keyboard.press("w")
+    until(page, lambda: session.items[0].area_shape == WHOLE)
+    page.mouse.move(box["x"] - 40, box["y"] - 40)
+    page.mouse.up()
+    page.wait_for_timeout(300)
+    assert session.items[0].status == TO_REVIEW
+    page.keyboard.press("Enter")
+    until(page, lambda: session.items[0].status == APPROVED)
+    assert session.items[0].area_shape == WHOLE
+
+
+def test_arrow_keys_for_the_next_file_do_not_move_a_corner_of_the_last_one(visit, folder, monkeypatch):
+    session = load_files(folder)
+    for i in (0, 1):
+        session.set_shape(i, RECTANGLE)
+    page = one_by_one(visit, session)
+    on_file(page, 0)
+    slower(monkeypatch, CleanPage, "move", 1)
+    before = [item.corners["lower_right"][0] for item in session.items[:2]]
+    page.get_by_label("Lower right corner").focus()
+    page.keyboard.press("ArrowLeft")
+    page.wait_for_timeout(300)
+    page.keyboard.press("ArrowLeft")
+    page.keyboard.press("PageDown")
+    page.wait_for_selector("body[data-scan='1']")
+    page.keyboard.press("ArrowLeft")
+    page.wait_for_timeout(3500)
+    after = [item.corners["lower_right"][0] for item in session.items[:2]]
+    assert np.allclose(np.subtract(before, after), (2, 1))
+
+
+def test_a_double_click_opens_a_file_and_keeps_no_text_in_it(visit, folder):
+    session = load_files(folder)
+    page = visit(CleanPage(session))
+    page.wait_for_selector("body[data-group='0 1 2 3']")
+    i = still(session)
+    item, picture = session.items[i], page.locator(".tile .picture").nth(i)
+    box, (height, width) = picture.bounding_box(), item.shape
+    item.text[0, 0, width, height] = [0]
+    item.text_inside = lambda: [(0, 0, width, height)]
+    page.mouse.dblclick(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2, delay=60)
+    on_file(page, i)
+    page.wait_for_timeout(500)
+    assert not item.text_that_stays()
+
+
+def test_a_double_click_skips_one_file(visit, many):
+    session = load_files(many)
+    page = visit(CleanPage(session))
+    page.wait_for_selector("body[data-group='0 1 2 3 4 5']")
+    page.wait_for_timeout(300)  # a click counts once a person can have seen the files
+    skip = page.get_by_role("button", name="Skip", exact=True)
+    for left in range(5, 0, -1):
+        skip.first.click()
+        expect(page.locator(".tile[data-status='to review']")).to_have_count(left)
+    page.locator(".tile").nth(5).get_by_role("button", name="Skip").dblclick(delay=60)
+    page.wait_for_selector("body[data-group='6 7 8 9 10 11']")
+    page.wait_for_timeout(500)
+    assert statuses(session) == [SKIPPED] * 6 + [TO_REVIEW] * 6
+
+
+def test_files_that_are_left_and_shown_again_at_once(visit, many, monkeypatch):
+    session = load_files(many)
+    page = visit(CleanPage(session))
+    page.wait_for_selector("body[data-group='0 1 2 3 4 5']")
+    slower(monkeypatch, CleanPage, "glance", 0.6)
+    page.reload()
+    for key in ("PageDown", "PageUp"):
+        page.wait_for_timeout(100)
+        page.keyboard.press(key)
+    page.wait_for_selector("body[data-group='0 1 2 3 4 5']")
+    page.wait_for_timeout(1500)
+    page.set_viewport_size({"width": 1200, "height": 800})
+    page.wait_for_timeout(300)
+    page.keyboard.press("Enter")
+    until(page, lambda: statuses(session)[:6] == [APPROVED] * 6)
+
+
+def test_a_change_that_ends_among_several_files_is_shown_there(visit, folder, monkeypatch):
+    session = load_files(folder)
+    page = visit(CleanPage(session))
+    page.wait_for_selector("body[data-group='0 1 2 3']")
+    slower(monkeypatch, CleanPage, "shape", 0.7)
+    page.keyboard.press("1")
+    on_file(page, 0)
+    page.keyboard.press("w")
+    page.keyboard.press("Escape")
+    page.wait_for_selector("body.several")
+    page.wait_for_timeout(1500)
+    page.keyboard.press("Enter")
+    until(page, lambda: statuses(session) == [APPROVED] * 4)
+
+
+def test_enter_that_is_held_down_on_the_button_decides_about_one_file(visit, folder):
+    session = load_files(folder)
+    page = one_by_one(visit, session)
+    on_file(page, 0)
+    page.locator("#approve").focus()
+    for _ in range(40):
+        page.keyboard.down("Enter")
+        page.wait_for_timeout(40)
+    page.keyboard.up("Enter")
+    assert statuses(session) == [APPROVED] + [TO_REVIEW] * 3
+
+
+def test_enter_that_is_held_down_does_not_save(visit, folder):
+    session = load_files(folder)
+    session.approve(*range(4))
+    page = visit(CleanPage(session))
+    page.wait_for_selector("body[data-group='0 1 2 3']")
+    page.wait_for_timeout(500)
+    for _ in range(30):
+        page.keyboard.down("Enter")
+        page.wait_for_timeout(40)
+    page.keyboard.up("Enter")
+    expect(page.locator("#saving-what")).to_contain_text("4 approved files")
+    page.wait_for_timeout(1000)
+    assert not (folder.parent / "clean_files").exists()
+
+
+def test_two_clicks_on_save_ask_once(visit, folder):
+    session = load_files(folder)
+    page = visit(CleanPage(session))
+    page.wait_for_selector("body[data-group='0 1 2 3']")
+    page.locator("#save").dblclick()
+    expect(page.locator("#saving-what")).to_contain_text("0 approved files")
+    page.wait_for_timeout(500)
+    expect(page.locator("#message")).not_to_have_class("visible")
+
+
+def test_the_last_picture_is_gone_when_another_file_is_opened(visit, folder, monkeypatch):
+    session = load_files(folder)
+    page = one_by_one(visit, session)
+    on_file(page, 0)
+    page.keyboard.press("g")
+    page.wait_for_selector("body[data-group].several")
+    slower(monkeypatch, CleanPage, "open", 1)
+    page.keyboard.press("2")
+    page.wait_for_timeout(500)
+    assert page.locator("#stage canvas").first.evaluate("""canvas => {
+      const copy = new OffscreenCanvas(canvas.width, canvas.height).getContext("2d");
+      copy.drawImage(canvas, 0, 0);
+      return copy.getImageData(0, 0, canvas.width, canvas.height).data.every(value => value === 0);
+    }""")
+    expect(page.locator(".corner:visible")).to_have_count(0)
+    on_file(page, 1)
+
+
+def test_an_original_that_has_gone_can_be_skipped(visit, many):
+    visit.expected = "400"
+    session = load_files(many)
+    page = one_by_one(visit, session)
+    on_file(page, 0)
+    session.items[1].source.unlink()
+    page.keyboard.press("PageDown")
+    expect(page.locator("#message")).to_contain_text("cannot be displayed")
+    expect(page.locator("#scan-name")).to_contain_text("2 of 12")
+    expect(page.locator("#approve")).to_be_disabled()
+    page.locator("#skip").click()
+    until(page, lambda: session.items[1].status == SKIPPED)
+    on_file(page, 2)
+    page.locator("#scans button").nth(1).click()
+    expect(page.locator("#skip")).to_be_disabled()
+    page.keyboard.press("PageDown")  # the keys go on to work
+    on_file(page, 2)
+
+
+def test_a_change_that_ends_when_its_file_is_open_again(visit, folder, monkeypatch):
+    session = load_files(folder)
+    session.set_shape(0, RECTANGLE)
+    page = one_by_one(visit, session)
+    on_file(page, 0)
+    slower(monkeypatch, CleanPage, "move", 0.8)
+    page.get_by_label("Lower right corner").focus()
+    page.keyboard.press("ArrowLeft")
+    page.wait_for_timeout(200)
+    page.keyboard.press("ArrowLeft")  # waits for the one before
+    page.keyboard.press("PageDown")
+    page.wait_for_selector("body[data-scan='1']")
+    page.keyboard.press("PageUp")
+    page.wait_for_selector("body[data-scan='0']")
+    page.wait_for_timeout(2000)
+    page.locator("#approve").click()
+    until(page, lambda: session.items[0].status == APPROVED)
+
+
+def test_a_frame_that_cannot_be_opened_is_told(visit, folder, monkeypatch):
+    visit.expected = "400"
+    session = load_files(folder)
+    really = CleanPage.frame
+
+    @functools.wraps(really)
+    def damaged(self, i, t):
+        if t > 20:
+            raise DataError("This frame is damaged.")
+        return really(self, i, t)
+
+    monkeypatch.setattr(CleanPage, "frame", damaged)
+    page = one_by_one(visit, session)
+    video = next(i for i, item in enumerate(session.items) if item.n_frames > 1)
+    page.locator("#scans button").nth(video).click()
+    message = page.locator("#message")
+    expect(message).to_contain_text("This frame is damaged.")
+    message.get_by_role("button", name="Close").click()
+    expect(message).not_to_have_class("visible")
+    page.keyboard.press("End")
+    expect(message).to_contain_text("This frame is damaged.")

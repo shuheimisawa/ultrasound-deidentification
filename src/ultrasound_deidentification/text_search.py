@@ -287,7 +287,7 @@ def _score(picture: np.ndarray, width: int, height: int) -> np.ndarray:
 
 def _answer(seen: np.ndarray) -> np.ndarray:
     """The scores of the network for what `_as_seen` gives."""
-    if (score := graphics.run(MODEL, seen) if is_usable() else None) is None:
+    if (score := graphics.run(MODEL, seen, lambda: _with_text(seen)) if is_usable() else None) is None:
         network = _network()
         network.setInput(seen)
         score = network.forward()
@@ -322,6 +322,12 @@ def _as_seen(picture: np.ndarray) -> np.ndarray:
     if len(planes) == 1:
         _own.input[0, 1:] = _own.input[0, 0]
     return _own.input
+
+
+def _with_text(seen: np.ndarray) -> np.ndarray:
+    """A copy of what `_as_seen` gives, with text in it: the example for `graphics.prepare`."""
+    drawn = np.zeros(seen.shape[2:], np.uint8)
+    return np.maximum(seen, cv2.putText(drawn, "NAME 01", (8, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.8, 255, 2))
 
 
 def is_usable() -> bool:

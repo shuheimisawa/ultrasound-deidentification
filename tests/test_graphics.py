@@ -77,11 +77,30 @@ def test_both_networks_use_the_card(card):
     assert loaded(find_area.MODEL) and not graphics.is_ready(text_search.MODEL)  # nobody has asked for text yet
 
 
+def test_the_networks_find_something_in_their_examples():
+    black = [np.zeros((1, 3, *size), np.float32) for size in ((672, 1024), (1024, 32))]
+    for module, example in (
+        (find_area, find_area._example()),
+        *((text_search, text_search._with_text(seen)) for seen in black),
+    ):
+        network = module._network()
+        network.setInput(example)
+        assert network.forward().max() > 0.9
+
+
 @pytest.mark.parametrize("wrong", [lambda found: found + 0.01, lambda found: found * np.nan])
 def test_a_card_with_other_results_is_not_used(wrong, card, monkeypatch):
     monkeypatch.setattr(Network, "changed", staticmethod(wrong))
     text_search.text_boxes(picture())
     assert not loaded(text_search.MODEL) and not graphics.may_be_used()
+
+
+def test_a_card_is_not_trusted_after_a_picture_without_text(card, monkeypatch):
+    # The scores of a black picture are nearly 0, and so are those of a card that is broken
+    monkeypatch.setattr(Network, "changed", staticmethod(lambda found: found * 0))
+    assert text_search.text_boxes(np.zeros((200, 300), np.uint8)) == []
+    assert not loaded(text_search.MODEL)
+    assert text_search.text_boxes(picture())
 
 
 def _full(_):

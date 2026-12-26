@@ -336,7 +336,7 @@ def area_map(picture: np.ndarray) -> tuple[np.ndarray, float]:
 
 
 def _seen_by_network(square: np.ndarray) -> np.ndarray:
-    if (level := graphics.run(MODEL, square)) is None:
+    if (level := graphics.run(MODEL, square, _example)) is None:
         network = _network()
         network.setInput(square)
         level = network.forward()
@@ -347,9 +347,14 @@ def warm_up() -> None:
     """Begin to use the graphics card before the first file is there, because loading its libraries takes a second. The
     network for text follows with the first picture that is searched, if one is."""
     if graphics.may_be_used() and is_usable():
-        rows, columns = np.mgrid[:SIDE, :SIDE]
-        picture = np.where(np.hypot(rows, columns - SIDE / 2) < 0.8 * SIDE, 40 + (rows * columns) % 120, 0)
-        graphics.prepare(MODEL, _in_square(picture.astype(np.uint8))[0])
+        graphics.prepare(MODEL, _example)
+
+
+def _example() -> np.ndarray:
+    """What the network sees of a drawn fan, for `graphics.prepare`."""
+    rows, columns = np.mgrid[:SIDE, :SIDE]
+    picture = np.where(np.hypot(rows, columns - SIDE / 2) < 0.8 * SIDE, 40 + (rows * columns) % 120, 0)
+    return _in_square(picture.astype(np.uint8))[0]
 
 
 def is_usable() -> bool:

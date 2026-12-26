@@ -5,7 +5,8 @@ switch it on: the first picture for a network loads it in the background, and un
 the card fails, `run` answers None and the caller uses the processor as before.
 
 The card must not find less text than the processor. Before it is used for a network, it therefore has to give the same
-scores for a real picture, see SAME.
+scores, see SAME, for an example in which there is something to find: in a black picture, a broken card finds as little
+as the processor.
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ from __future__ import annotations
 import shutil
 import sys
 import threading
+from collections.abc import Callable
 from importlib.util import find_spec
 from pathlib import Path
 
@@ -32,15 +34,15 @@ _begun: dict[Path, threading.Thread] = {}
 _is_off = False
 
 
-def run(model: Path, picture: np.ndarray) -> np.ndarray | None:
+def run(model: Path, picture: np.ndarray, example: Callable[[], np.ndarray]) -> np.ndarray | None:
     """What the network says about a picture, float32 (1, C, H, W). None if the card cannot be used, or not yet.
 
-    Several threads can call it at once.
+    `example`: see `prepare`. Several threads can call it at once.
     """
     if _is_off:
         return None
     if (network := _ready.get(model)) is None:
-        prepare(model, picture)
+        prepare(model, example)
         return None
     try:
         found = network.run(None, {network.get_inputs()[0].name: picture})[0]
@@ -52,14 +54,15 @@ def run(model: Path, picture: np.ndarray) -> np.ndarray | None:
     return None
 
 
-def prepare(model: Path, picture: np.ndarray) -> None:
-    """Load a network onto the card, in the background, and compare its answer for this picture."""
+def prepare(model: Path, example: Callable[[], np.ndarray]) -> None:
+    """Load a network onto the card, in the background, and compare its answer for the picture that `example()` gives,
+    in which the network finds something. It is called only once."""
     with _lock:
         if _is_off or model in _begun:
             return
         # Not as a daemon: a program that ends while the libraries of the card are loading would crash
         _begun[model] = threading.Thread(
-            target=_load, args=(model, picture.copy()), name="ultrasound_deidentification graphics card"
+            target=_load, args=(model, example()), name="ultrasound_deidentification graphics card"
         )
         _begun[model].start()
 

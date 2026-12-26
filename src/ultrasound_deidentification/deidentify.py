@@ -34,7 +34,7 @@ from ultrasound_deidentification._slicer.dicom_header import is_rendered, place_
 from ultrasound_deidentification._slicer.image_area import Corners, area_pixels
 from ultrasound_deidentification.clean_copies import NO_RATE, Summary
 from ultrasound_deidentification.config import MEMORY
-from ultrasound_deidentification.files import DataError, header_words, runs_unevenly
+from ultrasound_deidentification.files import DataError, give_back_memory, header_words, runs_unevenly
 from ultrasound_deidentification.item import (
     APPROVED,
     BRIGHTEST,
@@ -232,6 +232,7 @@ class _Opening:
     ):
         if not remove_outside and not remove_text:
             raise DataError(NOTHING_REMOVED)
+        give_back_memory()  # of the folder before
         self.root = Path(folder).resolve()
         self.classes = {folded(name): name for name in keep_folders}
         self.keeps = {"keeps_outside": not remove_outside, "keeps_text": not remove_text}

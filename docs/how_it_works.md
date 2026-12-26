@@ -48,7 +48,7 @@ as damaged. A recording of more than 8 frames is shared among up to 4 such proce
 
 In step 6, `reel.Reel` opens the file on the screen. The page shows the first frame as soon as it is decoded, and the
 others follow. `CleanPage.open` answers only then, because the page allows an approval from this answer on, and
-`CleanPage._approve` refuses a file on the screen of which a frame could not be opened. A frame is passed on early only
+`CleanPage._approve` refuses a file of which a frame could not be opened when it was on the screen last (`Session.could_not_be_seen`). A frame is passed on early only
 if it cannot change any more: the brightness of some gray images depends on all frames, and those wait for the last one.
 Meanwhile, the SHA-256 of the file is compared. The list of files needs no original: its small pictures were made in
 step 3 (`Item._in_list`).
@@ -112,7 +112,8 @@ Otherwise it returns `None`, and OpenCV runs them on the processor, as on every 
 same. Loading happens in the background, and the processor works until it is finished. Three rules keep the result the
 same (`test_graphics.py`):
 
-- The card is used for a network only after it gave the same scores as the processor for one picture, to within 0.001.
+- The card is used for a network only after it gave the same scores as the processor, to within 0.001, for a drawn
+  example in which there is something to find.
 - After any error, or a score that is no number, the processor does that picture and all later ones.
 - With *Text* switched off, the text network is not loaded onto the card either.
 
@@ -142,11 +143,11 @@ closed once its text is known, and only its decision and two small pictures of a
 
 | Limit | Where | Value |
 |---|---|---|
-| Usable cores | `config.CORES`, from `config.usable_cores` | the cores of the computer, or fewer if a container allows fewer or only a share of their time. `NETWORKS`, `WITH_CARD`, `WORKERS`, `files.AT_ONCE` and `files.PROGRAMS` are derived from it |
+| Usable cores | `config.CORES`, from `config.usable_cores` | the cores of the computer, or fewer if a container allows fewer or only a share of their time, and at most one for each 512 MB of usable memory. `NETWORKS`, `WITH_CARD`, `WORKERS`, `files.AT_ONCE` and `files.PROGRAMS` are derived from it |
 | Usable memory | `config.MEMORY`, from `config.usable_memory` | the memory of the computer, or less if a container allows less. `ROOM` is at most a quarter of it |
-| Longest recording | `originals.LONGEST`, checked in `originals.opened` | a file whose frames take more than a third of the usable memory is listed as a problem, with its size and the limit, and is not opened: with the copies made during the work, it needs twice its size |
+| Longest recording | `originals.LONGEST`, checked in `originals.opened` | a file whose frames take more than a third of the usable memory is listed as a problem, with its size and the limit, and is not opened. For a video whose length is not known beforehand, the limit is checked while its frames arrive. With the copies made during the work, it needs twice its size |
 | Threads inside OpenCV | `cv2.setNumThreads` in `files.py` | 4 with at least 4 usable cores, otherwise none: with less processor time than threads, the work takes longer |
-| Few large pictures at a time | `text_search._score`; `originals.room_if_big`, used when copies are written and checked | a network input of more than 2.5 million pixels (`LARGE`), after which the thread releases its network; open files of more than 100 MB (`BIG_PICTURE`), of which only as many are open as fit into an eighth of the usable memory (`BIG_ONES`), but always one. While files are loaded, `_Room` sets the limit instead |
+| Few large pictures at a time | `text_search._score`; `originals.room_if_big`, used when copies are written and checked | a network input of more than 2.5 million pixels (`LARGE`), after which the thread releases its network and a graphics card its memory, and which is searched in overlapping tiles above 4096 × 4096 pixels (`TILE`); open files of more than 100 MB (`BIG_PICTURE`), of which only as many are open as fit into an eighth of the usable memory (`BIG_ONES`), but always one. While files are loaded, `_Room` sets the limit instead |
 
 A file can be approved before its text is known. `Session.searched` then sets the text found to black, and
 `Session._check_approval` withdraws the approval if the search failed or nothing would be left.
@@ -172,6 +173,7 @@ Each rule has one place that enforces it, and a test that fails without it.
 | Nothing is approved without a region, with a failed text search, or with an empty region | `session._why_not_approvable`, used by `Session.approve` and `Session._check_approval`, which `clean_copies._check_approvals` calls again before every export | `test_cleaning.py::test_nothing_is_approved_without_an_area`, `test_background.py::test_a_file_that_could_not_be_searched_is_never_approved`, `test_background.py::test_an_approval_ends_if_nothing_would_be_left`, `test_cleaning.py::test_an_approval_that_is_not_valid_is_never_exported` |
 | Every change after an approval withdraws it | `Session._change` | `test_cleaning.py::test_every_change_withdraws_the_approval` |
 | An approval covers what the person saw, never more | `CleanPage._approve` compares corners and retained text with the page; `Item.shows_more` | `test_app.py::test_approving_and_taking_it_back`, `test_app.py::test_several_files_at_once`, `test_approvals.py` |
+| A file that could not be displayed as a whole is not approved | `CleanPage._approve`: `Session.could_not_be_seen` | `test_reel.py::test_a_file_that_is_gone_is_not_approved`, `test_reel.py::test_a_failure_is_still_known_after_another_file_was_opened` |
 | No copy while files are still being opened | `Session.export`: `is_complete` | `test_background.py::test_what_is_found_after_the_approval_becomes_black` |
 | With *Text* switched off, the text network never runs, neither in the review nor in the check of the copies, and both say so | `deidentify._open`, `CleanPage.save`; `item.TEXT_STAYS`, `privacy_check.NOT_SEARCHED` | `test_output.py::test_text_that_stays_is_not_searched_for`, `test_output.py::test_the_check_of_the_copies_does_not_search_for_text_that_stays` |
 | A file that nobody searched for text never passes for one without text | `Found.text` is `None`, and `deidentify._open` then searches | `test_output.py::test_a_file_that_was_not_searched_does_not_pass_for_one_without_text` |
@@ -185,7 +187,7 @@ Each rule has one place that enforces it, and a test that fails without it.
 | No header field that is not listed | `dicom_header.write_clean_dicom` starts from an empty `Dataset` | `test_dicom_privacy.py::test_no_field_of_the_whole_standard_gets_through` |
 | A selected field adds only itself, and the front page states correctly what happens to each field | `dicom_header.OPTIONS`; `privacy_check.what_happens` | `test_dicom_privacy.py::test_each_choice_keeps_its_own_fields_and_no_other`, `test_dicom_privacy.py::test_what_the_page_says_about_a_field_is_what_happens_to_it` |
 | No original is changed, and nothing is written beside it except the private folder | originals are opened for reading; `clean_copies._check_folders` separates the folders | `test_safety.py::test_no_original_is_changed_by_opening_approving_and_writing`, `test_cleaning.py::test_folders_that_would_mix_private_and_clean` |
-| No copy is lost if writing fails | temporary folder, then `os.replace`; earlier copies stay until then | `test_trouble.py::test_a_full_disk_costs_no_clean_file` |
+| No copy is lost if writing fails | temporary folder, then all new copies get their names or none does; earlier copies are set aside and come back (`clean_copies._set_aside`, `_give_names`) | `test_trouble.py::test_a_full_disk_costs_no_clean_file`, `test_output.py::test_trouble_after_the_new_copies_are_written_costs_no_earlier_one` |
 | No identifier in a message | `originals.reason`, `names.label`, `server.where_it_happened`, `clean._in_our_words` | `test_cleaning.py::test_damaged_files_stop_nothing_and_name_nobody`, `test_app.py::test_unexpected_errors_reveal_nothing`, `test_app.py::test_no_warning_of_a_library_quotes_a_header` |
 | Only this computer, and only the page with the key, reaches the app | `app/server.py`: 127.0.0.1, key and host name checked for every request | `test_app.py::test_only_the_right_key_and_name_open_the_app`, `test_app.py::test_nothing_is_read_from_somebody_without_the_key` |
 

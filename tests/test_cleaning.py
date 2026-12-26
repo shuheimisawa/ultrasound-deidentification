@@ -814,6 +814,7 @@ def test_two_exports_into_one_output_folder_are_refused(tmp_path):
 
     assert one.export(out_dir, progress=meanwhile).exported == 1 and tried == [True]
     (out_dir / OUTPUT_LOCK).touch()  # as after a crash
+    (out_dir / "patients.csv.1a2b3c4d.tmp").touch()
     done = two.export(out_dir)
     assert done.exported == 1 and "other file" not in str(done)
     listed = {row["file"] for row in read_rows(out_dir / "patients.csv")[1]}

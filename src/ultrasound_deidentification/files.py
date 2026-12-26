@@ -65,6 +65,13 @@ with contextlib.suppress(OSError, AttributeError):  # other systems have another
     ctypes.CDLL("libc.so.6").mallopt(-3, 4 << 20)  # -3: M_MMAP_THRESHOLD
 
 
+def give_back_memory() -> None:
+    """Return to the system what earlier work has freed. After a few folders in one session, the C library of Linux
+    held up to 400 MB more than was in use, in small blocks."""
+    with contextlib.suppress(OSError, AttributeError):  # other systems have another library
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+
+
 class DataError(ValueError):
     """The data cannot be used as it is. The message tells the user what to change."""
 

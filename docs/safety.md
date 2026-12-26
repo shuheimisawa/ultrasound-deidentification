@@ -23,10 +23,11 @@ and files.
 |---|---|
 | The area around the scan stays | The proposed region is the full image. Detected text is still removed; text that is not detected remains visible. |
 | Text stays | The text detection does not run, neither while files are opened and reviewed nor in the check after saving. All text in the retained region stays, also text that is almost as dark as its surroundings: a brighter copy would reveal it. No text is marked, a single text cannot be removed, and every file shows a warning. The residual-identifier check after saving searches names, headers and hidden parts, and says that it did not search the images. `ultrasound-deidentification check FOLDER` always searches them. |
-| Original names of folders and files | The name of the output folder has to contain `MAY_CONTAIN_PHI`; otherwise nothing is written. Its copies are never mixed with those of other settings. The residual-identifier check still reports the names. |
+| Original names of folders and files | The name of the output folder has to contain `MAY_CONTAIN_PHI`; otherwise nothing is written. Its copies are never mixed with those of other settings. The residual-identifier check still reports the names. Characters that Windows or a table cannot hold are replaced, very long names are shortened, and files whose names would then count as one get random names. |
 
-The summary after saving states each of these settings. With one of the first two, a DICOM copy does not state that its
-image is free of identifiers (`BurnedInAnnotation`, code 113101). A review decision counts only for the settings under
+The summary after saving states each of these settings. If text stays, or the area around the scan and no region
+was chosen for the file, its DICOM copy does not state that the image is free of identifiers (`BurnedInAnnotation`,
+code 113101). A review decision counts only for the settings under
 which it was made: after a change, the files have to be approved again.
 
 Before a copy is written, the original is compared with the approved file; if it has changed, no copy is created.
@@ -167,7 +168,11 @@ were taken for text. Text may be retained if it is essential to the image and co
 - **An interrupted export leaves a folder behind.** If the computer is switched off while copies are written, a folder
   whose name begins with `.ultrasound_deidentification_unfinished` can remain in the output folder. Linux and macOS hide
   it. Its last copies may not be verified yet. An empty file with this beginning and the ending `.lock` can remain as
-  well. The next export to the same output folder deletes both; do not share that folder before.
+  well, and a table that was being written, such as `patients.csv.1a2b3c4d.tmp`. The next export to the same output
+  folder deletes them; do not share that folder before.
+- **A wrong image size in the header can go unnoticed.** If a DICOM file is uncompressed or compressed with RLE and its
+  header states another width than the image has, the rows are displayed shifted, and text in them is unreadable but
+  present. Skip such files. For the JPEG family, the program compares both sizes and rejects the file.
 - **Small characters require a large display.** With six files on the screen, an incorrect border is recognizable, but
   not an identifier in small characters. In case of doubt, open the file alone. The overview of all files serves to find
   incorrect regions; nothing can be approved there.

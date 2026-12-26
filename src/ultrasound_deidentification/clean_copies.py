@@ -287,6 +287,10 @@ def _replace_copies(
     write_patients(out_dir, copies_in(here, rows), others)
     for old in out_dir.glob(f"{UNFINISHED}_*"):  # from a run that was cut short
         shutil.rmtree(old, ignore_errors=True)
+    for table in (PATIENTS_FILE, FANS_FILE, REPORT_FILE):
+        for old in out_dir.glob(f"{table}.{'[0-9a-f]' * 8}.tmp"):  # the same, see `whole_or_nothing`
+            with contextlib.suppress(OSError):
+                old.unlink()
     staging = out_dir / f"{UNFINISHED}_{secrets.token_hex(4)}"
     try:
         written, failed, unclear, refused, removed = _write_all(

@@ -57,9 +57,10 @@ def usable_memory(root: Path = Path("/")) -> int:
 
 
 # Every limit on what runs at the same time goes by the first number, and every limit on what is open at the same time
-# by the second. So a container with one core's worth of time and 2 GB is treated like a computer that has no more
-CORES = usable_cores()
+# by the second. So a container with one core's worth of time and 2 GB is treated like a computer that has no more. What
+# runs at the same time needs memory, too: with 24 cores and 2 GB, the system ended the program at the first files
 MEMORY = usable_memory()
+CORES = min(usable_cores(), MEMORY / (512 << 20))
 
 
 @dataclass(frozen=True)

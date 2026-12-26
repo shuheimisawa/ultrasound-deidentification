@@ -167,14 +167,15 @@ class StartPage(FolderPage):
             session.folder_numbers = self._numbers[1]
         with session.lock:  # it may be complete already, with notes of its own
             session.notes += [warning] if warning else []
+        self._opening.add(session)
         try:
             session.remember_decisions(anew is True)
+            is_there = session.wait_for_a_file()
         except DataError:
             session.stop()
             raise
-        self._opening.add(session)
-        is_there = session.wait_for_a_file()
-        self._opening.remove(session)
+        finally:
+            self._opening.remove(session)
         if not is_there:
             problems = "\n".join(map(str, session.problems[:5]))
             raise DataError(

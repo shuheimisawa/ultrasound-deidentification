@@ -829,10 +829,11 @@ def _blacken(frames: np.ndarray, keep: np.ndarray) -> None:
 def _verify(path: Path, shape: tuple[int, ...], keep: np.ndarray) -> None:
     """Read a copy again, and refuse it if frames are missing or anything is left outside the approved region."""
     with room_if_big(math.prod(shape)):
-        frames = read_pixels(path).frames
+        is_exact = path.suffix == ".png"  # keeps every pixel as it is, so also one that is too blue to count as grey
+        frames = read_pixels(path, colour=is_exact).frames
         if len(frames) != shape[0] or any(not 0 <= new - old <= 1 for new, old in zip(frames.shape[1:], shape[1:3])):
             raise FileProblem("it was not written completely")
-        if path.suffix == ".png":  # keeps every pixel as it is
+        if is_exact:
             black = [(~keep, 0)]
         else:
             black = [

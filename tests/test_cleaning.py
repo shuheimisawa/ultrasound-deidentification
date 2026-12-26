@@ -476,17 +476,19 @@ def test_a_copy_with_anything_left_outside_the_area_is_refused(tmp_path):
     keep = np.zeros((240, 320), bool)
     keep[100:150, 100:200] = True
     good = np.repeat(np.where(keep, 200, 0).astype(np.uint8)[None, ..., None], 3, -1)
-    left, blot = good.copy(), good.copy()
+    left, blue, blot = good.copy(), good.copy(), good.copy()
     left[0, 99, 100] = 1  # a PNG file holds every pixel as it was, so the darkest grey right beside the area counts
+    blue[0, 99, 100] = 0, 0, 4  # rounded to a grey level, this is black
     cv2.circle(blot[0], (240, 120), 6, (90, 90, 90), -1)
     for name, frames, passes in (
         ("good.png", good, True),
         ("left.png", left, False),
+        ("blue.png", blue, False),
         ("good.avi", np.concatenate([good, good]), True),
         ("left.avi", np.concatenate([good, blot]), False),
     ):
         path = tmp_path / name
-        write_video(path, frames, 20) if path.suffix == ".avi" else cv2.imwrite(str(path), frames[0])
+        write_video(path, frames, 20) if path.suffix == ".avi" else cv2.imwrite(str(path), frames[0][..., ::-1])
         with contextlib.nullcontext() if passes else pytest.raises(FileProblem, match="not completely black"):
             _verify(path, frames.shape, keep)
 

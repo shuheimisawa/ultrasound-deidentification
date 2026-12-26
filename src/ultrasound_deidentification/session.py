@@ -107,6 +107,7 @@ class Session:
         self.folder_numbers: dict[str, int] = {}  # of folders that were numbered before the first export
         self.shifts: dict[str, int] = {}  # original patient -> days by which kept dates move
         self._shown: tuple[int, Reel] | None = None
+        self._unseen: set[int] = set()  # numbers of the files that could not be opened as a whole the last time
         self._decisions: Path | None = None
         self._written: tuple[int, ...] | None = None  # what the file of decisions was like when this session wrote it
         self._entries: dict[Path, tuple[tuple, str]] = {}  # see `_entry`
@@ -419,7 +420,9 @@ class Session:
         self.now = self.items[i].number
         if self._shown is None or self._shown[0] != i or again and self._shown[1].has_failed:
             self.forget_frames()  # before the next one is opened, to save memory
+            self._unseen.add(i)  # unless the next line goes well
             self._shown = i, Reel(self.items[i])
+            self._unseen.discard(i)
         return self._shown[1]
 
     def small_video(self, i: int, fps: float) -> tuple[list[bytes], float]:
@@ -427,12 +430,14 @@ class Session:
         return small_video(_frames_of(self.items[i]), fps)
 
     def could_not_be_seen(self, i: int) -> bool:
-        """Whether the file is on the screen, but not all of its frames could be opened."""
-        return self._shown is not None and self._shown[0] == i and self._shown[1].has_failed
+        """Whether not all frames of the file could be opened when it was on the screen last."""
+        return i in self._unseen or self._shown is not None and self._shown[0] == i and self._shown[1].has_failed
 
     def forget_frames(self) -> None:
         """Free the pictures held in memory."""
         if self._shown:
+            if self._shown[1].has_failed:
+                self._unseen.add(self._shown[0])
             self._shown[1].close()
         self._shown = None
 

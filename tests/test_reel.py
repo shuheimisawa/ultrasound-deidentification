@@ -118,6 +118,37 @@ def test_a_file_that_cannot_be_seen_as_a_whole_is_not_approved(good, item, monke
     assert page.approve(0, **seen)["status"] == APPROVED
 
 
+def test_a_failure_is_still_known_after_another_file_was_opened(tmp_path, monkeypatch):
+    for name in "ab":
+        scan(tmp_path / f"scans/{name}.dcm", synthetic.heart(24).frames)
+    page, really = CleanPage(load_files(tmp_path / "scans")), files._dicom_frames
+
+    def breaks_off(path, *asked):
+        yield from islice(really(path, *asked), 5 if path.name == "a.dcm" else None)
+        if path.name == "a.dcm":
+            raise MemoryError
+
+    monkeypatch.setattr(files, "_dicom_frames", breaks_off)
+    with pytest.raises(DataError, match="cannot be displayed"):
+        page.open(0)
+        page.frame(0, 20)
+    page.frame(1, 0)
+    with pytest.raises(DataError, match="could not be displayed"):
+        page.approve(0, page.facts(0)["corners"], [])
+
+
+def test_a_file_that_is_gone_is_not_approved(item):
+    page = CleanPage(load_files(item.source.parent))
+    item.source.rename(item.source.with_name("away"))
+    with pytest.raises(DataError, match="no longer exists"):
+        page.open(0)
+    with pytest.raises(DataError, match="could not be displayed"):
+        page.approve(0, page.facts(0)["corners"], [])
+    item.source.with_name("away").rename(item.source)
+    page.open(0)
+    assert page.approve(0, page.facts(0)["corners"], [])["status"] == APPROVED
+
+
 def test_a_late_request_for_the_file_before_does_no_harm(tmp_path, monkeypatch):
     for name in "ab":
         scan(tmp_path / f"scans/{name}.dcm", synthetic.heart(24).frames)

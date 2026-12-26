@@ -827,7 +827,8 @@ def _shown(ds: Dataset, keyword: str, element: DataElement) -> str | None:
     elif keyword == "PatientAge":
         passes = checked_age(value) == value
     else:
-        passes = keyword in SCANNER_FIELDS and not may_name_someone(value)
+        # Excel would run a text such as =1+1 in the report as a formula
+        passes = keyword in SCANNER_FIELDS and not may_name_someone(value) and not re.match("[=+-].", value)
     return value if passes else None
 
 

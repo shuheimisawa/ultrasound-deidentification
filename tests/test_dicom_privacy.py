@@ -58,6 +58,7 @@ from ultrasound_deidentification.privacy_check import (
     find_patient_details,
     what_happens,
 )
+from ultrasound_deidentification.tables import read_rows
 from ultrasound_deidentification.who_is_who import REPORT_FILE
 
 ALL = np.ones((32, 32), bool)
@@ -722,6 +723,21 @@ def test_the_report_shows_no_date_in_the_field_of_a_number(tmp_path: Path) -> No
     clean.FrameTime, clean.PixelSpacing = "19300514", ["19300514", "19300514"]
     clean.save_as(clean.filename)
     assert "19300514" not in field_report(tmp_path) + (tmp_path / REPORT_FILE).read_text(encoding="utf-8-sig")
+
+
+@pytest.mark.parametrize(
+    "maker, is_formula", [("=1+HYPERLINK(A1)", True), ("+1+1", True), ("-1+1", True), ("-", False)]
+)
+def test_the_report_holds_no_formula(maker: str, is_formula: bool, tmp_path: Path) -> None:
+    src = _make_phi_source()
+    src.Manufacturer = maker
+    write_clean_dicom(
+        tmp_path / "patient000001_0a0a0a0a.dcm", np.full((1, 32, 32), 120, np.uint8), src, ALL, None, EVERY
+    )
+    field_report(tmp_path)
+    cells = [cell for row in read_rows(tmp_path / REPORT_FILE)[1] for cell in row.values()]
+    assert (maker in cells) is not is_formula
+    assert bool(find_patient_details(tmp_path, search_text=False)) is is_formula
 
 
 def test_a_long_damaged_field_does_not_stop_the_check() -> None:

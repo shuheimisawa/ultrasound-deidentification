@@ -1759,7 +1759,7 @@ requires-dist = [
     { name = "onnxruntime-gpu", extras = ["cuda", "cudnn"], marker = "python_full_version >= '3.11' and platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'gpu'", specifier = ">=1.32" },
     { name = "opencv-python-headless", marker = "sys_platform != 'darwin'", specifier = ">=4.11" },
     { name = "opencv-python-headless", marker = "sys_platform == 'darwin'", specifier = ">=4.11,<5.1" },
-    { name = "pillow", specifier = ">=10.1" },
+    { name = "pillow", specifier = ">=10.2" },
     { name = "pydicom", specifier = ">=3.0" },
     { name = "python-gdcm", specifier = ">=3.0.25" },
 ]

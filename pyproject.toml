@@ -27,7 +27,7 @@ dependencies = [
     # OpenCV 5.1 has packages for macOS 15 and later only. On macOS 13 (Apple silicon) and 14, it would be built from
     # its source
     "opencv-python-headless>=4.11,<5.1 ; sys_platform == 'darwin'",
-    "pillow>=10.1",
+    "pillow>=10.2",
     "pydicom>=3.0",
     "python-gdcm>=3.0.25",  # for a damaged picture, earlier versions give whatever is in the memory
 ]

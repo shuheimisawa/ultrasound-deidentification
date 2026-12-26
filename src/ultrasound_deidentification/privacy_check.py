@@ -140,7 +140,7 @@ HARMLESS_VALUES = {
     # The kinds of pictures of the DICOM standard
     "Modality": "US|IVUS|BMUS|BDUS|OT|SC|CR|CT|DX|ES|GM|IO|MG|MR|NM|OCT|OP|OPT|PT|PX|RF|RTDOSE|RTIMAGE|SEG|SM|XA|XC",
     # The modes only once, because several such numbers can be a date
-    "ImageType": rf"\W*(({KINDS_OF_PICTURE})\W*)*({MODES}\W*)?(({KINDS_OF_PICTURE})\W*)*",
+    "ImageType": rf"\W*(({KINDS_OF_PICTURE})\W*)*({MODES}\W*(({KINDS_OF_PICTURE})\W*)*)?",
     **{keyword: "|".join(words) for keyword, words in WORDS.items()},
     **dict.fromkeys(PLACE_IN_THE_EXAM, "[0-9]{1,3}"),
     **dict.fromkeys(STAGE_AND_VIEW, "[0-9]{1,2}"),

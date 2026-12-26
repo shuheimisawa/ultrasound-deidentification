@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import io
+import re
+import time
 import uuid
 from dataclasses import replace
 from pathlib import Path
@@ -49,6 +51,7 @@ from ultrasound_deidentification._slicer.dicom_header import (
 from ultrasound_deidentification.files import scales_on_screen
 from ultrasound_deidentification.names import is_harmless, may_name_someone, shown_name
 from ultrasound_deidentification.privacy_check import (
+    HARMLESS_VALUES,
     OUR_UID,
     field_names,
     field_report,
@@ -719,3 +722,19 @@ def test_the_report_shows_no_date_in_the_field_of_a_number(tmp_path: Path) -> No
     clean.FrameTime, clean.PixelSpacing = "19300514", ["19300514", "19300514"]
     clean.save_as(clean.filename)
     assert "19300514" not in field_report(tmp_path) + (tmp_path / REPORT_FILE).read_text(encoding="utf-8-sig")
+
+
+def test_a_long_damaged_field_does_not_stop_the_check() -> None:
+    form = re.compile(HARMLESS_VALUES["ImageType"])
+    before = time.process_time()
+    assert not form.fullmatch("TEE " * 16_000 + "!x")
+    assert time.process_time() - before < 1
+    for value, passes in (
+        ("['DERIVED', 'PRIMARY', 'TEE', '0011']", True),
+        ("['DERIVED', '0011', 'TEE']", True),
+        ("['DERIVED', 'PRIMARY']", True),
+        ("", True),
+        ("['0011', '0012']", False),
+        ("['DERIVED', 'DOE']", False),
+    ):
+        assert bool(form.fullmatch(value)) is passes, value

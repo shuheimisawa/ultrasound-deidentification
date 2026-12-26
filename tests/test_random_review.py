@@ -189,8 +189,10 @@ class Review:
         seen = {
             i: {"corners": answer["corners"], "stays": [list(text["box"]) for text in answer["text"] if text["stays"]]}
             for i, (answer, _) in screen.items()
-            if i in files
+            if i in files and answer["shape"]  # without a region, the page offers no approval
         }
+        if not (files := [*seen]):
+            return
         with self.lock:
             before = [(item.status, item._decided) for item in self.session.items]
             try:

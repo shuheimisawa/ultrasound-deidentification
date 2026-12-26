@@ -288,22 +288,20 @@ def test_what_was_found_before_the_end_is_not_searched_again(raw_scans, tmp_path
 
 
 def test_a_script_that_is_interrupted_searches_no_more(scans, monkeypatch):
-    began, until = [], time.monotonic() + PATIENCE
+    until = time.monotonic() + PATIENCE
 
-    def interrupted(done, total):
+    def interrupted(*_):  # as Ctrl+C does it, while the script waits for the next file
         raise KeyboardInterrupt
 
     def search(frames, due, stopped, marked):
-        is_first = not began
-        began.append(1)
-        while not is_first and not stopped() and time.monotonic() < until:
+        while not stopped() and time.monotonic() < until:
             time.sleep(0.01)
         return []
 
     monkeypatch.setattr(deidentify, "text_in_frames", search)
-    loading = threading.Thread(target=lambda: pytest.raises(KeyboardInterrupt, load_files, scans, progress=interrupted))
-    loading.start()
-    loading.join()
+    monkeypatch.setattr(Session, "arrived", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        load_files(scans)
     assert time.monotonic() < until
 
 

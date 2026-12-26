@@ -24,7 +24,6 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-import io
 import re
 import uuid
 from collections import defaultdict
@@ -37,7 +36,6 @@ from typing import NamedTuple
 
 import cv2
 import numpy as np
-from PIL import Image
 from pydicom.dataset import Dataset, FileMetaDataset
 from pydicom.encaps import encapsulate
 from pydicom.sequence import Sequence
@@ -538,15 +536,12 @@ def pixel_spacing(source: Dataset, keep: np.ndarray) -> tuple[tuple[float, float
 
 
 def _jpeg(frame: np.ndarray) -> bytes:
+    # OpenCV, because Pillow lets only one thread at a time do a large part of the work
+    how = [cv2.IMWRITE_JPEG_QUALITY, QUALITY]
     if frame.ndim == 3:
-        # The same bytes as from Pillow, but Pillow lets only one thread at a time do a large part of the work
-        how = (cv2.IMWRITE_JPEG_SAMPLING_FACTOR, cv2.IMWRITE_JPEG_SAMPLING_FACTOR_422)  # what YBR_FULL_422 promises
-        bgr = cv2.cvtColor(frame, cv2.COLOR_RGB2BGR)
-        content = cv2.imencode(".jpg", bgr, [cv2.IMWRITE_JPEG_QUALITY, QUALITY, *how])[1].tobytes()
-    else:
-        file = io.BytesIO()
-        Image.fromarray(frame).save(file, "JPEG", quality=QUALITY, subsampling=1)
-        content = file.getvalue()
+        frame = cv2.cvtColor(frame, cv2.COLOR_RGB2BGR)
+        how += [cv2.IMWRITE_JPEG_SAMPLING_FACTOR, cv2.IMWRITE_JPEG_SAMPLING_FACTOR_422]  # what YBR_FULL_422 promises
+    content = cv2.imencode(".jpg", frame, how)[1].tobytes()
     # Without the JFIF part, which comes after the first two bytes. The header says already what the colours are, and
     # the standard advises against a second statement (PS3.5, 8.2.1).
     if content[2:4] != b"\xff\xe0":

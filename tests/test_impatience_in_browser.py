@@ -2,11 +2,13 @@
 
 import functools
 import shutil
+import sys
 
 import numpy as np
 import pytest
 
 from in_browser import choose, expect, on_file, one_by_one, slower, until
+from ultrasound_deidentification.app import folder_window
 from ultrasound_deidentification.app.clean import CleanPage
 from ultrasound_deidentification.app.start import StartPage
 from ultrasound_deidentification.deidentify import APPROVED, RECTANGLE, SKIPPED, TO_REVIEW, WHOLE, load_files
@@ -235,6 +237,24 @@ def test_start_with_a_folder_that_was_just_typed(visit, folder, many, monkeypatc
     assert str(page_of_app.server.page.out_dir) != first
 
 
+def test_start_with_a_folder_that_was_just_chosen_in_the_window(visit, folder, many, monkeypatch):
+    """The window itself is a program that only prints here, so that none opens on the screen."""
+    other = shutil.copytree(many, folder.parent / "elsewhere" / "scans")
+    chosen = [sys.executable, "-c", f"print({str(other)!r})"]
+    monkeypatch.setattr(folder_window, "ask", lambda title, begins: folder_window.FolderWindow(chosen))
+    page_of_app = StartPage(folder)
+    page = visit(page_of_app)
+    page.locator("#from").fill(str(folder))
+    page.locator("#from").press("Tab")
+    expect(page.locator("#to")).to_have_value(str(folder.parent / "clean_files"))
+    slower(monkeypatch, StartPage, "usual", 0.8)
+    page.locator("[data-for=from]").click()
+    expect(page.locator("#from")).to_have_value(str(other))
+    page.locator("#begin").click()  # before the page knows where the copies of this folder go
+    page.wait_for_selector("body[data-group]")
+    assert page_of_app.server.page.out_dir == other.parent / "clean_files"
+
+
 def test_enter_twice_starts_once(visit, folder, monkeypatch):
     page = visit(StartPage(folder))
     page.locator("#from").fill(str(folder))
@@ -436,3 +456,4 @@ def test_a_small_window_leaves_room_for_names_and_pictures(visit, many):
     page.keyboard.press("Tab")
     assert page.evaluate("document.activeElement.id") == "stage"
     assert page.locator("#stage").evaluate("stage => getComputedStyle(stage).outlineStyle") == "solid"
+

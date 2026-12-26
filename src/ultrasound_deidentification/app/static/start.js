@@ -88,7 +88,7 @@ async function pick(which) {
     get("from").value = folder;
     ownPlace = false;
     get("to-says").textContent = UNCHANGED;
-    await folderChosen();
+    await (looking = folderChosen()); // Start waits for it, as after a folder that was typed
   } else {
     // copies never go between other files, so a folder that holds some gets a new one inside
     const name = last(usual.plain ?? "") || "clean_files";

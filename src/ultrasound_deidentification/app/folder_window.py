@@ -50,7 +50,9 @@ class FolderWindow:
             return None
         if self._process.returncode == 0:
             return os.fsdecode(said).rstrip("\r\n")
-        if sys.platform == "darwin":
+        if sys.platform == "win32":
+            was_shown = False  # `_show_on_windows` ends without an error if somebody closes the window
+        elif sys.platform == "darwin":
             was_shown = CANCELLED_ON_A_MAC in complaint
         else:
             was_shown = self._process.returncode == 1 and time.monotonic() - self._began > SOON

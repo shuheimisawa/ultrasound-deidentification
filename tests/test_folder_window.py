@@ -94,6 +94,16 @@ def test_a_window_that_never_opened_is_told_from_one_that_was_closed(monkeypatch
 
 
 def test_an_open_window_is_waited_for_and_can_be_closed():
+def test_on_windows_a_program_that_fails_was_no_window(monkeypatch):
+    """There, a closed window ends without an error. A slow computer can take longer than SOON until Python reports that
+    a part for windows is missing, and the click would have done nothing."""
+    monkeypatch.setattr(folder_window, "SOON", 0)
+    window = FolderWindow(python("import a_part_that_is_missing"))
+    monkeypatch.setattr(folder_window.sys, "platform", "win32")
+    with pytest.raises(OSError, match="did not open"):
+        window.answer(20)
+
+
     window = FolderWindow(python("import time; time.sleep(60)"))
     assert window.answer(0.1) is None
     window.close()

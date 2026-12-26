@@ -411,6 +411,31 @@ def test_the_name_of_a_scanner_holds_no_other_name() -> None:
         assert (scanner_names(src)[0].get("ManufacturerModelName") == model) is passes, model
 
 
+@pytest.mark.parametrize(
+    "name, model",
+    [
+        ("M\u00fcller^Eva", "E95 Mu\u0308ller"),  # the accent as a character of its own, as macOS writes it
+        ("M\u00fcller^Eva", "E95 MULLER"),
+        ("Yamada^Taro=\u5c71\u7530^\u592a\u90ce", "E95 \uff39\uff21\uff2d\uff21\uff24\uff21"),  # wide letters
+        ("Yamada^Taro=\u5c71\u7530^\u592a\u90ce", "E95 \u5c71\u7530\u592a\u90ce"),  # no gap between two names
+        ("Li^Ming=\u674e^\u660e", "E95 \u674e"),
+        ("Doe^Jane", "E95 \uff11\uff19\uff18\uff17\uff10\uff11\uff10\uff12"),  # wide digits
+        ("Doe^Jane", "E95 \u0661\u0662/\u0660\u0663/\u0668\u0667"),  # Arabic digits
+        ("Doe^Jane", "E95 02JAN1987"),
+        ("Doe^Jane", "E95 2 March 87"),
+        ("Doe^Jane", "E95 Jan. 2, 87"),
+    ],
+    ids=ascii,
+)
+def test_a_name_or_date_is_known_however_it_is_written(name: str, model: str) -> None:
+    src = Dataset()
+    src.SpecificCharacterSet = "ISO_IR 192"
+    src.PatientName, src.ManufacturerModelName = name, model
+    assert scanner_names(src) == ({}, ["ManufacturerModelName"])
+    src.ManufacturerModelName = "Aplio i800 TUS-AI800 Rev. 2.1"
+    assert scanner_names(src)[1] == []
+
+
 def test_a_series_never_spans_two_studies(tmp_path: Path) -> None:
     """Some files name their series and no study."""
     src, uids = _make_phi_source(), {}

@@ -45,6 +45,14 @@ KNOWN_TYPES = (*IMAGE_TYPES, *VIDEO_TYPES, ".csv", ".txt", ".json", ".zip", ".pd
 PERSONAL = re.compile(
     r"[0-9]{5}|\b(19|20)[0-9]{2}\b|[0-9]{1,2}/[0-9]{1,2}/[0-9]{2}|[\^@]|\b(dr|mr|mrs|ms|miss|prof)\b", re.IGNORECASE
 )
+MONTH = (
+    "(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|"
+    "nov(?:ember)?|dec(?:ember)?)"
+)
+WRITTEN_DATE = re.compile(  # 02JAN1987, Jan. 2, 87
+    rf"(?<![0-9])[0-9]{{1,2}}[ _.-]*{MONTH}[ _.,-]*[0-9]{{2}}|{MONTH}[ _.-]*[0-9]{{1,2}}[ _.,-]+[0-9]{{2}}",
+    re.IGNORECASE,
+)
 
 
 def is_outline(inside: Path) -> bool:
@@ -85,15 +93,25 @@ def is_harmless(name: str) -> bool:
 def may_name_someone(text: str, known: Iterable[str] = ()) -> bool:
     """For a text that should name a thing, such as a scanner model: True if it holds a date, a year, a long number, a
     title such as Dr, a name in DICOM form, or a word of `known`, such as the patient's name."""
-    words = {word.lower() for value in known for word in re.findall(r"[^\W_]{2,}", value)}
-    whole = set(re.findall(r"[^\W_]+", text.lower()))
-    # Short ones only as a whole word: Li is not in "clinic"
+    text, known = _plain(text), [_plain(value) for value in known]
+    # A single Latin letter is an initial, a single Chinese one a whole name
+    words = {word for value in known for word in re.findall(r"[^\W_]+", value) if len(word) > 1 or not word.isascii()}
+    whole = set(re.findall(r"[^\W_]+", text))
+    # Short ones only as a whole word: Li is not in "clinic". Other scripts have no gaps between the words
     return bool(
         SHORT_DATE.search(text)
+        or WRITTEN_DATE.search(text)
         or PERSONAL.search(text)
         or words & whole
-        or any(word in text.lower() for word in words if len(word) > 3)
+        or any(word in text for word in words if len(word) > 3 or not word.isascii())
     )
+
+
+def _plain(text: str) -> str:
+    # In small letters without accents, and with 0 to 9 for the digits of every script. The same name can be written in
+    # several ways: with an accent as a character of its own, with the wide letters of Japanese programs, or without
+    letters = (letter for letter in unicodedata.normalize("NFKD", text) if not unicodedata.combining(letter))
+    return re.sub(r"\d", lambda digit: str(int(digit[0])), "".join(letters).casefold())
 
 
 def label(path: Path, number: int) -> str:

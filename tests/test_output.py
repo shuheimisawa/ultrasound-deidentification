@@ -122,6 +122,47 @@ def test_original_names_go_only_into_a_folder_that_says_so(scans, tmp_path):
     assert usual_folder(scans) == clean and usual_folder(scans, folders=ORIGINAL) == done.out_dir
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no such names")
+def test_original_names_are_usable_on_every_system_and_in_a_table(tmp_path):
+    names = {
+        "=SUM(1)/=1+1.png": "SUM(1)/1+1.png",
+        "@home/-3.png": "home/3.png",
+        "CON/nul.a.png": "_CON/_nul.a.png",
+        "com1 .png": "_com1.png",
+        "console.png": "console.png",
+        "ends. /in a dot..png": "ends/in a dot.png",
+        'a<b>c:d"e|f/g?h*i\\j\nk.png': "a_b_c_d_e_f/g_h_i_j_k.png",
+        "==/x.png": "_/x.png",
+        "Bjo\u0308rn 1.2.png": "Bjo\u0308rn 1.2.png",
+    }
+    for seed, name in enumerate(names):
+        photo(tmp_path / "scans" / name, seed)
+    done = approved(tmp_path / "scans").export(folders=ORIGINAL)
+    assert {path.as_posix() for path in pictures(done.out_dir)} == {*names.values()}
+    listed = {row["file"] for row in read_rows(done.out_dir / "patients.csv")[1]}
+    assert listed == {*names.values()} and not any(name.startswith(tuple("=+-@")) for name in listed)
+
+
+@pytest.mark.parametrize(
+    "one, other",
+    [("Bjo\u0308rn", "Bj\u00f6rn"), ("SMITH", "smith"), ("\u03bf\u03c3", "\u03bf\u03c2"), ("a?", "a*"), ("-a", "a")],
+)
+@pytest.mark.parametrize("where", ["{}.png", "{}/scan.png"])
+def test_two_names_that_a_system_takes_for_one_never_meet(where, one, other, tmp_path):
+    try:
+        for seed, name in enumerate((one, other)):
+            photo(tmp_path / "scans" / where.format(name), seed)
+    except OSError:
+        pytest.skip("this system does not know such names")
+    session = approved(tmp_path / "scans")
+    if len(session.items) < 2:
+        pytest.skip("this system takes them for one already")
+    done = session.export(folders=ORIGINAL)
+    names = [path.name for path in pictures(done.out_dir)]
+    assert len(names) == 2 and all(name.startswith("unknown") for name in names)
+    assert "2 files received a new name" in str(done)
+
+
 def test_no_empty_folder_with_a_name_stays(scans, tmp_path):
     out = tmp_path / f"results_{MARK}"
     session = approved(scans)

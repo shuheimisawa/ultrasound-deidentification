@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 import secrets
+import unicodedata
 from collections import defaultdict
 from collections.abc import Collection, Iterable, Mapping
 from itertools import count
@@ -23,6 +24,7 @@ RENAMED, ORIGINAL, ONE_FOLDER = LAYOUTS = ("renamed", "original", "one folder")
 MARK = "MAY_CONTAIN_PHI"  # in the name of an output folder with the original names
 FOLDERS_FILE = "PRIVATE_folder_names.csv"  # in the private folder
 COLUMNS = ("original_folder", "new_folder", "number")
+RESERVED = re.compile(r"(CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(COM|LPT)[0-9¹²³]) *(\.|$)", re.IGNORECASE)  # on Windows
 SHOWN = 8  # subfolders of one folder that the front page lists
 
 
@@ -32,8 +34,26 @@ def folder_of(inside: Path) -> str:
 
 
 def with_original_name(inside: Path) -> str:
-    """The same, as the output folder gets it: a name in an old encoding has bytes that no table can hold."""
-    return re.sub("[\ud800-\udfff]", "_", inside.parent.as_posix()).lstrip() if inside.parent.parts else ""
+    """The same, as the output folder gets it, see `usable`."""
+    return "/".join(usable(part) or "_" for part in inside.parent.parts)
+
+
+def usable(name: str) -> str:
+    """An original name of a folder or a file, without its ending, as every system and table can hold it. "" if nothing
+    is left of it.
+
+    A name in an old encoding has bytes that no table can hold. Windows knows no <>:"|?* and backslashes in names, no
+    dots and spaces at their end, and no file CON or COM1, whatever its ending. A table such as patients.csv takes a
+    cell that begins with =, +, - or @ for a formula.
+    """
+    name = re.sub(r'[\ud800-\udfff\0-\x1f<>:"|?*\\]', "_", name).lstrip(" =+-@").rstrip(" .")
+    return f"_{name}" if RESERVED.match(name) else name
+
+
+def as_on_disk(name: str) -> str:
+    """The form in which two names are compared that must not become one file. Windows, macOS and Google Drive take
+    A.dcm and a.dcm for one, and macOS also the two ways to store an accent. Rather too much alike than too little."""
+    return unicodedata.normalize("NFD", unicodedata.normalize("NFD", name).upper().casefold())
 
 
 def number_folders(folders: Iterable[str], before: Mapping[str, int]) -> dict[str, int]:

@@ -48,10 +48,12 @@ from ultrasound_deidentification.output_folders import (
     MARK,
     ORIGINAL,
     RENAMED,
+    as_on_disk,
     folder_of,
     new_folders,
     number_folders,
     read_numbers,
+    usable,
     with_earlier,
     with_original_name,
     write_folders,
@@ -490,17 +492,15 @@ def _new_folders(session: Session, keys_dir: Path) -> tuple[dict[str, int], dict
 
 
 def _original_names(session: Session) -> dict[Path, tuple[str, str]]:
-    """The folder and the name of each file, as they are now. The name is "" if another copy would get the same."""
-    names = {}
-    for item in session.items:
-        stem = re.sub("[\ud800-\udfff]", "_", file_stem(item.source)).lstrip()
-        names[item.source] = with_original_name(item.source.relative_to(session.folder)), stem, item.kind
-    # Windows and Google Drive folders treat A.dcm and a.dcm as one file
-    same = Counter((folder.lower(), stem.lower(), kind) for folder, stem, kind in names.values())
-    return {
-        source: (folder, stem if same[folder.lower(), stem.lower(), kind] == 1 else "")
-        for source, (folder, stem, kind) in names.items()
+    """The folder and the name of each file, as far as every system can hold them. The name is "" if another copy would
+    get the same."""
+    names = {
+        item.source: (with_original_name(item.source.relative_to(session.folder)), usable(file_stem(item.source)))
+        for item in session.items
     }
+    alike = {item.source: (*map(as_on_disk, names[item.source]), item.kind) for item in session.items}
+    same = Counter(alike.values())
+    return {source: (folder, stem if same[alike[source]] == 1 else "") for source, (folder, stem) in names.items()}
 
 
 def _choose_names(

@@ -23,7 +23,7 @@ and files.
 |---|---|
 | The area around the scan stays | The proposed region is the full image. Detected text is still removed; text that is not detected remains visible. |
 | Text stays | The text detection does not run, neither while files are opened and reviewed nor in the check after saving. All text in the retained region stays, also text that is almost as dark as its surroundings: a brighter copy would reveal it. No text is marked, a single text cannot be removed, and every file shows a warning. The residual-identifier check after saving searches names, headers and hidden parts, and says that it did not search the images. `ultrasound-deidentification check FOLDER` always searches them. |
-| Original names of folders and files | The name of the output folder has to contain `MAY_CONTAIN_PHI`; otherwise nothing is written. Its copies are never mixed with those of other settings. The residual-identifier check still reports the names. Characters that Windows or a table cannot hold are replaced, very long names are shortened, and files whose names would then count as one get random names. |
+| Original names of folders and files | The name of the output folder has to contain `MAY_CONTAIN_PHI`; otherwise nothing is written. The default output folder is a separate one. In a selected folder, an export with other settings replaces the earlier copies from the same input folder. The residual-identifier check still reports the names. Characters that Windows or a table cannot hold are replaced, very long names are shortened, and files whose names would then count as one get random names. |
 
 The summary after saving states each of these settings. If text stays, or if the area around the scan stays and no region
 was chosen for the file, its DICOM copy does not state that the image is free of identifiers (`BurnedInAnnotation`, code
@@ -78,12 +78,14 @@ selected as described below:
 | `DerivationDescription`, `LossyImageCompression` and its method and ratio | in fixed sentences: what was set to black, the compression, the assumed frame rate |
 | `PatientIdentityRemoved`, `DeidentificationMethod` and its codes, `LongitudinalTemporalInformationModified` | that identifiers were removed, the method, and the treatment of dates |
 | `BurnedInAnnotation` | `NO`; omitted if detected text was retained, if a setting retains text, or if one retains the area around the scan and no region was chosen |
+| `SpecificCharacterSet` | UTF-8, only if a retained value contains other than English letters |
 | `ContrastBolusAgent` | empty, if a contrast agent was used |
 | birth date, dates and times, referring physician, accession number and others required by the standard | empty |
 
 **Unique identifiers.** DICOM files use long numbers (UIDs) to indicate which files belong to one study and one series.
-Each new UID is derived from the original one and a secret key with HMAC-SHA-256; without the key, no guess can be
-verified. The key is stored in the private folder, so the files of one study remain linked even if some of them are
+The new UIDs of a study and a series are derived from the original ones, and that of an image from the content of the
+file, the new name, the region and the settings, each with a secret key and HMAC-SHA-256; without the key, no guess can
+be verified. The key is stored in the private folder, so the files of one study remain linked even if some of them are
 de-identified later.
 
 **Selection of the fields.** The Setup page determines which of the following fields are retained. *Standard* is the

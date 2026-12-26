@@ -15,6 +15,7 @@ import os
 import re
 import secrets
 import shutil
+import stat
 import tempfile
 import time
 from collections import Counter, defaultdict
@@ -828,8 +829,10 @@ def _alone_in(out_dir: Path) -> Iterator[None]:
                         "The output folder is read-only, or another export has just used it. Repeat this step, or "
                         "choose another output folder."
                     ) from None
-                with contextlib.suppress(OSError):  # whoever can write in the folder can use the file after a crash
-                    path.chmod(out_dir.stat().st_mode & 0o666)
+                # Whoever can write in the folder can use the file after a crash. The user always: Windows marks
+                # folders such as Documents as read-only, and a file with that mark cannot be removed there
+                with contextlib.suppress(OSError):
+                    path.chmod(out_dir.stat().st_mode & 0o666 | stat.S_IRUSR | stat.S_IWUSR)
                 if not take_lock(file):
                     raise DataError(
                         "Another export into this output folder is in progress. Wait until it is complete, and repeat "

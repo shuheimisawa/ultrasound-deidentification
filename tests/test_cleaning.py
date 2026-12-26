@@ -880,6 +880,21 @@ def test_the_lock_file_is_no_more_open_than_its_folder(rights, tmp_path):
         assert (tmp_path / "shared" / OUTPUT_LOCK).stat().st_mode & 0o777 == rights & 0o666
 
 
+def test_the_lock_file_stays_writable_in_a_folder_that_is_marked_read_only(tmp_path, monkeypatch):
+    """Windows marks folders such as Documents so, and files can be made in them all the same. With the rights of such
+    a folder, the lock file could not be removed there, nor opened by any later export."""
+    out_dir, really = tmp_path / "shared", Path.stat
+    out_dir.mkdir()
+
+    def stat(path, **how):
+        facts = really(path, **how)
+        return os.stat_result((facts.st_mode & ~0o222, *facts[1:10])) if path == out_dir else facts
+
+    monkeypatch.setattr(Path, "stat", stat)
+    with _alone_in(out_dir):
+        assert (out_dir / OUTPUT_LOCK).stat().st_mode & 0o600 == 0o600
+
+
 def test_the_lock_on_an_output_folder_holds_although_its_file_goes(tmp_path, monkeypatch):
     """One export opens the lock file, and the one before removes it in this moment. The lock on it is worth nothing."""
     before, asked = _alone_in(tmp_path), []

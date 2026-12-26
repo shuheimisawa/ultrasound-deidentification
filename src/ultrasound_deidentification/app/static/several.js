@@ -15,8 +15,8 @@ export const asShown = ({ corners, text }) => ({
   stays: text.filter(({ stays }) => stays).map(({ box }) => box),
 });
 
-/** Whether there is everything that an approval needs. Text that stays has to be marked on the screen first. */
-export const isReady = ({ shape, search, waits }) => Boolean(shape) && search !== "failed" && !waits;
+/** Whether there is everything that an approval needs. */
+export const isReady = ({ shape, search }) => Boolean(shape) && search !== "failed";
 
 export class Several {
   /** `open(n)` shows file n alone, and `skip(n)` leaves it out. */

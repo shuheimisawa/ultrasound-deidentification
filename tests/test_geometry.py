@@ -25,7 +25,7 @@ from ultrasound_deidentification._slicer.image_area import (
     with_tip,
     with_wide_top,
 )
-from ultrasound_deidentification.geometry import Fan, fit_fan, read_fans, render_fan, to_beams, write_fans
+from ultrasound_deidentification.geometry import Fan, fit_fan, read_fans, render_fan, write_fans
 
 
 def _synthetic_sector_image(shape: tuple[int, int] = (256, 320)) -> tuple[np.ndarray, Fan]:
@@ -148,12 +148,6 @@ def test_a_fan_can_be_upside_down(degrees, tmp_path) -> None:
     assert is_upside_down(moved) and abs(corners_to_fan(moved).r_max - fan.r_max) < 8
     pointed = with_tip(corners)
     assert not is_pointed(corners, shape) and is_pointed(pointed, shape) and is_upside_down(with_wide_top(pointed))
-    rows, columns = np.mgrid[: shape[0], : shape[1]]
-    picture = (127 + 100 * np.sin(columns / 25) * np.cos(rows / 25)).astype(np.uint8) * drawn
-    beams = to_beams(picture, fan, 256)
-    assert beams[:20].mean() > 0  # the first rows are those at the probe
-    near = picture[round(fan.apex_y - fan.r_min) - 3, round(fan.apex_x)]
-    assert abs(int(beams[1 + round(3 / (fan.r_max - fan.r_min) * 256), beams.shape[1] // 2]) - int(near)) < 25
 
 
 def test_two_pictures_are_the_same_shape_twice() -> None:

@@ -1,9 +1,8 @@
-"""Geometry of the ultrasound image: detects the sector, resamples it to beam space, and maps results back.
+"""Geometry of the ultrasound image: detects the sector by rules, draws it, and reads and writes `fans.csv`.
 
-A curvilinear or phased-array probe produces a sector. In beam space, each column is one beam and each row one depth,
-with the probe at the top. A linear probe produces a rectangle, which is used without resampling. Pixel x points right
-and y points down; angles are in radians, measured from straight down, positive to the right. A sector that is upside
-down, with the probe at the lower end, has angles around half a circle.
+A curvilinear or phased-array probe produces a sector, a linear probe a rectangle. Pixel x points right and y points
+down; angles are in radians, measured from straight down, positive to the right. A sector that is upside down, with the
+probe at the lower end, has angles around half a circle.
 """
 
 from __future__ import annotations
@@ -18,9 +17,8 @@ from ultrasound_deidentification.config import Fan
 from ultrasound_deidentification.tables import read_rows, write_table
 
 FIT_SIZE = 400  # px, longest image side during fitting: enough for a stable fit and keeps it to a few milliseconds
-TIP = (
-    10  # px at FIT_SIZE; a narrower top is a point. It was 3 to 6 in 1,000 heart videos, 68 or more with curved probes
-)
+# px at FIT_SIZE; a narrower top is a point. It was 3 to 6 in 1,000 heart videos, 68 or more with curved probes
+TIP = 10
 MIN_OPENING, MAX_OPENING = math.radians(15), math.radians(150)
 WIDEST = 1.5 * math.pi  # no probe sees more than this; those for the inside of the body see more than half a circle
 MAX_TILT = math.radians(3)  # real fans are symmetric about the vertical to well under a degree
@@ -31,8 +29,7 @@ HALF_HIDDEN = 0.6, 0.99  # also enough: less overlap, if next to nothing of the 
 DARK_SCREEN = 40  # 0..255; brighter corners belong to the empty screen only if they are even, which tissue never is
 EVEN = 8  # grey levels between the darkest and the brightest tenth of a corner
 
-# The fans of a folder of pictures. Single frames of a video can be too dark at the sides to find the fan in them, and a
-# fan that jumps from frame to frame would move the tissue on the beam grid.
+# The fans of a folder of pictures: where the beams of each file start and end
 FANS_FILE = "fans.csv"
 FAN_COLUMNS = ("file", "apex_x", "apex_y", "left_angle_degrees", "right_angle_degrees", "top_radius", "bottom_radius")
 
@@ -135,25 +132,6 @@ def fit_fan(image: np.ndarray) -> Fan | None:
     return Fan(
         (apex_x + 0.5) / scale - 0.5, (apex_y + 0.5) / scale - 0.5, angle_min, angle_max, r_min / scale, r_max / scale
     )
-
-
-def as_shape(size: int | tuple[int, int]) -> tuple[int, int]:
-    """Rows and columns of a grid. One number means a square."""
-    return (size, size) if isinstance(size, int) else size
-
-
-def to_beams(image: np.ndarray, fan: Fan, size: int | tuple[int, int], nearest: bool = False) -> np.ndarray:
-    """Fan image (H, W) -> beam grid of this size: rows = depth, columns = beam angle, left stays left."""
-    rows, columns = as_shape(size)
-    # An image is sampled finer than the grid and then averaged; picking single pixels would alias the speckle.
-    fine = [n if nearest else n * max(1, math.ceil((fan.r_max - fan.r_min) / n)) for n in (rows, columns)]
-    down, across = ((np.arange(n, dtype=np.float32) + 0.5) / n for n in fine)
-    radius = (fan.r_min + down * (fan.r_max - fan.r_min))[:, None]
-    angle = (fan.angle_min + across * fan.opening)[None, :]
-    map_x = (fan.apex_x + radius * np.sin(angle)).astype(np.float32)
-    map_y = (fan.apex_y + radius * np.cos(angle)).astype(np.float32)
-    beams = cv2.remap(image, map_x, map_y, cv2.INTER_NEAREST if nearest else cv2.INTER_LINEAR)
-    return beams if beams.shape == (rows, columns) else cv2.resize(beams, (columns, rows), interpolation=cv2.INTER_AREA)
 
 
 def polar(fan: Fan, shape: tuple[int, int], stretch: float = 1.0) -> tuple[np.ndarray, np.ndarray]:

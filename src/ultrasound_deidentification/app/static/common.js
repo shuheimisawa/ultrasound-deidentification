@@ -58,7 +58,8 @@ function endHere(why) {
   if (isOld()) return;
   const box = make(
     "dialog",
-    { id: "old-page", oncancel: event => event.preventDefault() },
+    // it stays, although a browser closes it when Escape is pressed for the second time
+    { id: "old-page", oncancel: event => event.preventDefault(), onclose: () => box.showModal() },
     make("h2", {}, "The application is open in another window"),
     make("p", {}, why),
     make(
@@ -168,12 +169,21 @@ export function icon(name) {
 
 let leaving;
 
+/** A window covers everything else, so the message goes into the one on top, and back when that is closed. */
+function lift() {
+  const top = [...document.querySelectorAll("dialog[open]")].at(-1);
+  (top ?? document.body).append(get("message"));
+  top?.addEventListener("close", lift, { once: true });
+}
+
 /**
  * A short message in the side panel. `action` = [label, function] adds a button. With `stay`, and for problems, it is
  * there until it is closed.
  */
 export function tell(text, { problem = false, stay = problem, action } = {}) {
+  if (isOld()) return; // the window says it already
   clearTimeout(leaving);
+  lift();
   const box = get("message"),
     hide = () => box.classList.remove("visible");
   box.replaceChildren(make("span", {}, text));

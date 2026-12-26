@@ -8,6 +8,7 @@ import pytest
 
 from in_browser import expect, on_file, one_by_one, slower, until
 from ultrasound_deidentification.app.clean import CleanPage
+from ultrasound_deidentification.app.start import StartPage
 from ultrasound_deidentification.deidentify import APPROVED, RECTANGLE, SKIPPED, TO_REVIEW, WHOLE, load_files
 from ultrasound_deidentification.files import DataError
 
@@ -220,6 +221,22 @@ def test_two_clicks_on_save_ask_once(visit, folder):
     expect(page.locator("#message")).not_to_have_class("visible")
 
 
+def test_no_picture_of_another_file_under_a_name(visit, folder, monkeypatch):
+    page = visit(StartPage(folder))
+    page.locator("#from").fill(str(folder))
+    page.locator("#from").press("Tab")
+    page.locator("#view").click()
+    page.locator("#images-there button").first.click()
+    expect(page.locator("#one-number")).to_have_text("1 of 4")
+    until(page, lambda: page.locator("#one-image").evaluate("image => image.naturalWidth"))
+    slower(monkeypatch, StartPage, "large", 0.8)
+    page.keyboard.press("ArrowRight")
+    expect(page.locator("#one-number")).to_have_text("2 of 4")
+    page.wait_for_timeout(300)
+    assert not page.locator("#one-image").evaluate("image => image.naturalWidth")
+    until(page, lambda: page.locator("#one-image").evaluate("image => image.naturalWidth"))
+
+
 def test_the_last_picture_is_gone_when_another_file_is_opened(visit, folder, monkeypatch):
     session = load_files(folder)
     page = one_by_one(visit, session)
@@ -255,6 +272,29 @@ def test_an_original_that_has_gone_can_be_skipped(visit, many):
     expect(page.locator("#skip")).to_be_disabled()
     page.keyboard.press("PageDown")  # the keys go on to work
     on_file(page, 2)
+
+
+def test_a_problem_is_told_on_top_of_a_window(visit, folder):
+    visit.expected = "400"
+    page = visit(StartPage(folder))
+    page.locator("#from").fill(str(folder))
+    page.locator("#from").press("Tab")
+    page.locator("#view").click()
+    page.wait_for_selector("#images-there button")
+    for each in folder.rglob("*"):
+        if each.is_file():
+            each.unlink()
+    page.locator("#images-there button").first.click()
+    message = page.locator("#message")
+    expect(message).to_contain_text("The file cannot be read")
+    assert message.evaluate("""each => {
+      const box = each.getBoundingClientRect();
+      return each.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+    }""")
+    for name in ("one-of-them", "all-of-them"):  # it is still there when the windows are closed
+        page.locator(f"#{name}").get_by_role("button", name="Close", exact=True).first.click()
+        expect(message).to_be_visible()
+    assert message.evaluate("each => each.parentNode === document.body")
 
 
 def test_a_change_that_ends_when_its_file_is_open_again(visit, folder, monkeypatch):
@@ -297,3 +337,27 @@ def test_a_frame_that_cannot_be_opened_is_told(visit, folder, monkeypatch):
     expect(message).not_to_have_class("visible")
     page.keyboard.press("End")
     expect(message).to_contain_text("This frame is damaged.")
+
+
+def test_an_old_tab_stays_closed_off(visit, folder):
+    session = load_files(folder)
+    page = visit(CleanPage(session))
+    page.wait_for_selector("body[data-group]")
+    page.wait_for_timeout(300)
+    visit.expected = "409"
+    second = page.context.browser.new_page()
+    second.goto(page.url)
+    second.wait_for_selector("body[data-group]")
+    page.keyboard.press("Enter")
+    expect(page.locator("#old-page")).to_be_visible()
+    expect(page.locator("#old-page")).not_to_contain_text("Close")  # the same is not told twice
+    for _ in range(3):
+        page.keyboard.press("Escape")
+    expect(page.locator("#old-page")).to_be_visible()
+    assert statuses(session) == [TO_REVIEW] * 4
+    page.get_by_role("button", name="Continue here").click()
+    page.wait_for_selector("body[data-group]")
+    page.wait_for_timeout(300)
+    page.keyboard.press("Enter")
+    until(page, lambda: statuses(session) == [APPROVED] * 4)
+    second.close()

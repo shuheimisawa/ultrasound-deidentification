@@ -83,7 +83,6 @@ const addressOf = i => `small/${shown.number}/${i}`;
 
 /** Show every image in a folder of original scans. Their names, and those of the folders, stay hidden. */
 export async function showGallery(folder) {
-  if (!get("one-of-them")) build();
   const found = await askJson("gallery", { json: { folder } }),
     all = found.groups.flatMap(group => group.images);
   shown = Object.assign(found, { count: all.length });
@@ -105,6 +104,7 @@ export async function showGallery(folder) {
       tiles = [];
     },
   });
+  if (!get("one-of-them")) build(); // after the other window, as it opens on top of it: see `lift` in common.js
 }
 
 // ---- one image alone
@@ -119,12 +119,10 @@ async function openOne(i) {
   get("one-before").disabled = i === 0;
   get("one-after").disabled = i === shown.count - 1;
   get("one-playing").hidden = true;
+  get("one-image").removeAttribute("src"); // the last one must not stay below the name of this one
   const about = await attempt(() => askJson(`about/${number}/${i}`));
   if (alone !== is) return; // another one is open by now
-  if (!about) {
-    get("one-image").removeAttribute("src");
-    return;
-  }
+  if (!about) return;
   is.about = about;
   is.film = new Film(get("one-image"), k => `large/${number}/${i}/${k}`, about.numbers.length, about.fps);
   const isVideo = about.frames > 1;

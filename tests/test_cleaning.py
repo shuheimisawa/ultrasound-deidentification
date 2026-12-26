@@ -542,6 +542,46 @@ def test_a_good_copy_is_never_refused_for_what_jpeg_does(name, tmp_path):
         _verify(_saved(tmp_path / name, frames, keep), frames.shape, keep)
 
 
+def test_nothing_outside_the_region_and_in_the_header_makes_a_difference_in_the_copy(tmp_path):
+    """Two sets of originals with the same picture in the region, and other patients, letters and noise around it."""
+    region = {"upper_left": (100, 60), "upper_right": (220, 60), "lower_left": (100, 180), "lower_right": (220, 180)}
+    noise, copies = np.random.default_rng(0), []
+    grey = np.stack([picture(seed) for seed in range(12)])
+    for name, number in (("Doe^Jane", "77123"), ("Roe^Richard", "4711")):
+        around = noise.integers(0, 256, grey.shape, np.uint8)
+        around[:, 55:186, 95:226] = grey[:, 55:186, 95:226]
+        colour = np.stack([around, around // 2, 255 - around], axis=-1)
+        folder = tmp_path / name
+        folder.mkdir()
+        for kind, frames in (("still", around[:1]), ("loop", around)):
+            write_dicom(folder / f"{kind}.dcm", frames, name, number, "19700102", "F")
+        cv2.imencode(".png", colour[0])[1].tofile(folder / "photo.png")
+        lossless = cv2.VideoWriter(
+            str(folder / "film.avi"), cv2.CAP_FFMPEG, cv2.VideoWriter_fourcc(*"FFV1"), 20, (320, 240)
+        )
+        for frame in colour:
+            lossless.write(frame)
+        lossless.release()
+        session = load_files(folder, remove_text=False)
+        for i in range(len(session.items)):
+            session.set_shape(i, RECTANGLE)
+            session.set_corners(i, region)
+            session.approve(i)
+        out = session.export(tmp_path / f"clean {number}").out_dir
+        copies.append({item.source.name: out / item.new_file for item in session.items})
+    new = ("PatientName", "PatientID", "StudyInstanceUID", "SeriesInstanceUID", "SOPInstanceUID")
+    assert len(copies[0]) == 4
+    for one, other in ((copies[0][name], copies[1][name]) for name in copies[0]):
+        if one.suffix != ".dcm":
+            assert one.read_bytes() == other.read_bytes()
+            continue
+        one, other = pydicom.dcmread(one), pydicom.dcmread(other)
+        for keyword in new:
+            assert one[keyword].value != other[keyword].value
+            del one[keyword], other[keyword]
+        assert one == other
+
+
 def test_every_change_withdraws_the_approval(tmp_path):
     photo(tmp_path / "scans" / "a.png")
     session = approved(tmp_path / "scans")

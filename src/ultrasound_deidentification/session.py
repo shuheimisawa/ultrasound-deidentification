@@ -335,17 +335,18 @@ class Session:
         `anew`: take over none, so that every file is reviewed again. The earlier decisions stay in a file of their own
         (SET_ASIDE_FILE), and the new names of patients and files stay the same. Returns how many files have a decision.
         """
-        self._decisions = self.folder / PRIVATE_FOLDER / DECISIONS_FILE
+        decisions = self.folder / PRIVATE_FOLDER / DECISIONS_FILE
         if anew:
             self._began_anew = time.time()  # another tab may still write older ones
-            if any(_was_decided(each) for each in _read_decisions(self._decisions).values()):  # not twice in a row
-                try:
-                    os.replace(self._decisions, self._decisions.with_name(SET_ASIDE_FILE))
-                except OSError as error:
-                    raise DataError(
-                        "The earlier decisions could not be set aside. Close other programs that use the folder "
-                        f"{PRIVATE_FOLDER}, and check that you may write to it."
-                    ) from error
+            try:
+                if any(_was_decided(each) for each in _read_decisions(decisions).values()):  # not twice in a row
+                    os.replace(decisions, decisions.with_name(SET_ASIDE_FILE))
+            except OSError as error:
+                raise DataError(
+                    "The earlier decisions could not be set aside. Close other programs that use the folder "
+                    f"{PRIVATE_FOLDER}, and check that you may write to it."
+                ) from error
+        self._decisions = decisions  # not before: `stop` would save over them
         self._save_decisions()
         return sum(item.status != TO_REVIEW for item in self.items)
 
@@ -354,7 +355,13 @@ class Session:
         """Take over what was decided in another tab or program since."""
         if self._decisions is None:
             return
-        saved = _read_decisions(self._decisions)
+        try:
+            saved = _read_decisions(self._decisions)
+        except OSError as error:
+            raise DataError(
+                "The saved decisions could not be read. Close other programs that use the folder "
+                f"{PRIVATE_FOLDER}, and check that you have access to it."
+            ) from error
         self._saved = {name: each for name, each in saved.items() if _decided_at(each) > self._began_anew}
         self._by_content = {str(each.get("sha256")): name for name, each in self._saved.items() if _was_decided(each)}
         for item in self.items:
@@ -507,7 +514,7 @@ class Session:
                 self._written = self._on_disk()
                 self.unsaved = False
                 self._write_found()
-        except OSError:
+        except (OSError, DataError):
             self.unsaved = True  # the decisions then last as long as the program runs; the export says so
 
     def _on_disk(self) -> tuple[int, ...] | None:
@@ -609,10 +616,12 @@ def _is_for_the_group(originals: Path, private: Path) -> bool:
 
 
 def _read_decisions(path: Path) -> dict:
-    # Name of the file -> what was decided about it. Empty if there is nothing, or nothing that can be read
+    # Name of the file -> what was decided about it. Empty if there is nothing, or if the file is damaged. Any other
+    # error is raised: if a drive or another program gives no access for a moment, the next save must not replace all
+    # that was decided
     try:
         saved = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (FileNotFoundError, NotADirectoryError, ValueError):
         return {}
     return saved if isinstance(saved, dict) else {}
 
@@ -632,7 +641,9 @@ def reviewed_before(folder: Path, names: Iterable[str]) -> dict[str, int]:
     """What an earlier review of a folder has left behind: how many of the files `names` (relative to it, with /) are
     approved, skipped, and to review. By their names alone, because reading all files would take long: when they are
     opened, a file that has changed counts as new, and one that was renamed keeps its decision."""
-    saved, names = _read_decisions(folder / PRIVATE_FOLDER / DECISIONS_FILE), list(names)
+    saved, names = {}, list(names)
+    with contextlib.suppress(OSError):
+        saved = _read_decisions(folder / PRIVATE_FOLDER / DECISIONS_FILE)
     states = Counter(saved[name]["status"] for name in names if _was_decided(saved.get(name)))
     return {
         "approved": states[APPROVED],

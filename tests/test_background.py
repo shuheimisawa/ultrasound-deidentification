@@ -4,6 +4,7 @@ import json
 import shutil
 import threading
 import time
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -17,7 +18,7 @@ from ultrasound_deidentification.deidentify import APPROVED, SKIPPED, TO_REVIEW,
 from ultrasound_deidentification.files import DataError
 from ultrasound_deidentification.item import FAILED, SEARCHED, SEARCHING
 from ultrasound_deidentification.search import packed
-from ultrasound_deidentification.session import Session
+from ultrasound_deidentification.session import Session, reviewed_before
 from ultrasound_deidentification.text_search import Stopped
 from ultrasound_deidentification.who_is_who import PRIVATE_FOLDER
 
@@ -261,6 +262,25 @@ def test_ending_early_opens_no_more_files_and_loses_no_decision(scans, held, mon
     again = load_files(scans)
     again.remember_decisions()
     assert again.items[0].status == SKIPPED
+
+
+def test_decisions_that_cannot_be_read_for_a_moment_are_not_lost(scans, monkeypatch):
+    first = load_files(scans)
+    first.remember_decisions()
+    first.approve(0, 1)
+    second = Session(first.folder, to_come=2)
+
+    def refused(*_, **__):
+        raise PermissionError
+
+    with monkeypatch.context() as as_long_as_another_program_has_it:
+        as_long_as_another_program_has_it.setattr(Path, "read_text", refused)
+        second.remember_decisions()
+        assert second.unsaved
+        with pytest.raises(DataError, match="could not be set aside"):
+            second.remember_decisions(anew=True)
+        second.stop()
+    assert reviewed_before(scans, [first._called(item) for item in first.items])["approved"] == 2
 
 
 def test_after_the_end_no_other_file_is_looked_at(tmp_path, monkeypatch):

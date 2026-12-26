@@ -29,6 +29,7 @@ from ultrasound_deidentification.files import (
     as_shown,
     compression_problem,
     file_type,
+    open_video,
     read_dicom,
     read_pixels,
 )
@@ -117,16 +118,22 @@ class Listing:
 
 def no_folder(path: Path) -> DataError:
     """What to say about a typed path that is no folder."""
+    try:
+        path.stat()
+    except PermissionError:  # it is inside a folder that this user may not open
+        return DataError("Access to this folder is denied.")
+    except OSError:
+        pass
     return DataError(
         "This is a file. Choose the folder that contains it."
-        if path.is_file()
+        if os.path.isfile(path)
         else "The folder does not exist. Check the path, and that the drive is connected."
     )
 
 
 def look_into(folder: Path) -> Listing:
     """List a folder. Linked folders are named, but not opened."""
-    if not folder.is_dir():
+    if not os.path.isdir(folder):  # `Path.is_dir` raises an error inside a closed folder, before Python 3.14
         raise no_folder(folder)
     files, folders, closed, others = [], [], [], []
     for place, inside, names in os.walk(folder, onerror=lambda error: closed.append(Path(error.filename))):
@@ -293,11 +300,10 @@ def size_when_open(path: Path, kind: str) -> float:
         return math.prod(max(0, int(size)) for size in sizes) * depth
     if kind != "video":
         return 0
-    video = cv2.VideoCapture(str(path), cv2.CAP_FFMPEG)
-    sizes = [
-        video.get(prop) for prop in (cv2.CAP_PROP_FRAME_WIDTH, cv2.CAP_PROP_FRAME_HEIGHT, cv2.CAP_PROP_FRAME_COUNT)
-    ]
-    video.release()
+    with open_video(path) as video:
+        sizes = [
+            video.get(prop) for prop in (cv2.CAP_PROP_FRAME_WIDTH, cv2.CAP_PROP_FRAME_HEIGHT, cv2.CAP_PROP_FRAME_COUNT)
+        ]
     # OpenCV gives a negative number of frames, or none, for a video that does not say how long it is
     return 3 * math.prod(sizes) if all(math.isfinite(size) and size > 0 for size in sizes) else 0
 

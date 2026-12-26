@@ -354,6 +354,22 @@ def test_a_folder_that_nobody_may_open(tmp_path):
 
 
 @needs_rights
+def test_a_folder_inside_one_that_nobody_may_open(tmp_path):
+    """Before Python 3.14, it was an unexpected error."""
+    folder = photo(tmp_path / "ward/scans/a.png").parent
+    folder.parent.chmod(0o600)
+    try:
+        with pytest.raises(DataError, match="^Access to this folder is denied"):
+            load_files(folder)
+    finally:
+        folder.parent.chmod(0o755)
+    with pytest.raises(DataError, match="^This is a file"):
+        load_files(folder / "a.png")
+    with pytest.raises(DataError, match="^The folder does not exist"):
+        load_files(folder / "b")
+
+
+@needs_rights
 def test_a_place_where_nothing_can_be_saved_is_refused_before_the_work_begins(tmp_path):
     folder = photo(tmp_path / "ward/scans/a.png").parent
     assert check_folder(folder) == ""

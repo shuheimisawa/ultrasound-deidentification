@@ -5,7 +5,9 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 import platform
+import shutil
 import signal
 import struct
 import subprocess
@@ -39,6 +41,7 @@ import synthetic
 from synthetic import write_dicom
 from ultrasound_deidentification import decoder
 from ultrasound_deidentification._slicer.dicom_header import MAKER, MODEL
+from ultrasound_deidentification.clean_copies import write_video
 from ultrasound_deidentification.config import usable_cores, usable_memory
 from ultrasound_deidentification.deidentify import load_files
 from ultrasound_deidentification.files import (
@@ -134,6 +137,23 @@ def test_videos_of_older_scanners_and_of_browsers(name, codec, tmp_path):
     pixels = read_pixels(tmp_path / name)
     assert pixels.frames.shape == (12, 48, 64) and pixels.fps == 25 and not pixels.warning
     assert np.abs(pixels.frames.mean((1, 2)) - np.arange(0, 240, 20)).max() < 6
+
+
+@pytest.mark.skipif(sys.platform in ("win32", "darwin"), reason="these systems allow no such name")
+def test_a_video_whose_name_is_no_text(tmp_path):
+    """OpenCV ended the whole program: the name comes from an old disk, where an accent is a single byte."""
+    folder = tmp_path / os.fsdecode(b"clinique g\xe9n\xe9rale")
+    folder.mkdir()
+    write_video(tmp_path / "a.avi", np.repeat(synthetic.heart(6).frames[..., None], 3, -1), 25)
+    expected, path = read_pixels(tmp_path / "a.avi", colour=True), folder / os.fsdecode(b"caf\xe9.avi")
+    shutil.copy(tmp_path / "a.avi", path)
+    opened_files = len(os.listdir("/proc/self/fd")) if sys.platform == "linux" else 0
+    pixels = read_pixels(path, colour=True)
+    assert np.array_equal(pixels.frames, expected.frames) and pixels.fps == expected.fps and not pixels.warning
+    assert np.array_equal(preview(path), expected.frames[3])
+    assert size_when_open(path, "video") == expected.frames.nbytes
+    if sys.platform == "linux":
+        assert len(os.listdir("/proc/self/fd")) == opened_files
 
 
 def test_a_dicom_file_that_was_cut_off_is_named_without_its_content(tmp_path):
@@ -706,7 +726,7 @@ def test_a_compression_that_needs_another_package_is_named(tmp_path):
     file.file_meta.TransferSyntaxUID = HTJ2KLossless
     file.save_as(path)
     for ending, said in (
-        ("201", "pip install pylibjpeg-openjpeg"),
+        ("201", "pip install pylibjpeg-openjpeg .* --with pylibjpeg-openjpeg"),
         ("110", "unknown to the DICOM standard"),
         ("205", "JPIP HTJ2K Referenced Deflate"),
     ):

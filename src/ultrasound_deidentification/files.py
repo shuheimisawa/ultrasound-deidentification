@@ -139,6 +139,19 @@ def as_shown(pixels: Pixels) -> np.ndarray:
     return shown
 
 
+@contextlib.contextmanager
+def open_video(path: Path, way: int = cv2.CAP_FFMPEG) -> Iterator[cv2.VideoCapture]:
+    """A video file for reading. `way`: which of OpenCV's readers opens it."""
+    with contextlib.ExitStack() as held:
+        try:
+            str(path).encode()
+            video = cv2.VideoCapture(str(path), way)
+        except UnicodeEncodeError:  # such as a name from an old disk with accents. OpenCV ends the program on these
+            video = cv2.VideoCapture(held.enter_context(path.open("rb")), cv2.CAP_FFMPEG, [])
+        held.callback(video.release)
+        yield video
+
+
 def preview(path: Path) -> np.ndarray:
     """The middle frame of a file as `as_shown` gives it, without opening the other frames of a video."""
     kind = content_type(path)
@@ -148,10 +161,9 @@ def preview(path: Path) -> np.ndarray:
         n_frames = int(pydicom.dcmread(path, stop_before_pixels=True).get("NumberOfFrames") or 1)
         return as_shown(read_dicom(path, colour=True, only=n_frames // 2))[0]
     if kind in VIDEO_TYPES:
-        video = cv2.VideoCapture(str(path), cv2.CAP_FFMPEG)
-        video.set(cv2.CAP_PROP_POS_FRAMES, video.get(cv2.CAP_PROP_FRAME_COUNT) // 2)
-        found, frame = video.read()
-        video.release()
+        with open_video(path) as video:
+            video.set(cv2.CAP_PROP_POS_FRAMES, video.get(cv2.CAP_PROP_FRAME_COUNT) // 2)
+            found, frame = video.read()
         if found:
             return cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
     frames = as_shown(read_pixels(path, colour=True))
@@ -618,7 +630,11 @@ def compression_problem(syntax: UID) -> str:
     except NotImplementedError:
         return f"its compression ({name}) is not supported"
     package = "pylibjpeg-openjpeg" if syntax in (HTJ2K, HTJ2KLossless, HTJ2KLosslessRPCL) else "python-gdcm"
-    return f"its compression ({name}) requires an additional package. Run  pip install {package}  and start again"
+    return (
+        f"its compression ({name}) requires the Python package {package}, which is missing in the installation of this "
+        f"program. Add it with  pip install {package}  or, if the program was installed with uv tool install, repeat "
+        f"that command with  --with {package}  at its end, and start again"
+    )
 
 
 def _is_compressed(syntax: UID) -> bool:
@@ -779,16 +795,15 @@ def runs_unevenly(header: Dataset) -> bool:
 
 def _read_video(path: Path, colour: bool = False, came: Came | None = None) -> Pixels:
     # FFMPEG by name during de-identification: OpenCV's other readers print the file name when they fail
-    video = cv2.VideoCapture(str(path), cv2.CAP_FFMPEG if colour else cv2.CAP_ANY)
-    fps, expected = video.get(cv2.CAP_PROP_FPS), int(video.get(cv2.CAP_PROP_FRAME_COUNT))
+    with open_video(path, cv2.CAP_FFMPEG if colour else cv2.CAP_ANY) as video:
+        fps, expected = video.get(cv2.CAP_PROP_FPS), int(video.get(cv2.CAP_PROP_FRAME_COUNT))
 
-    def play() -> Iterator[np.ndarray]:
-        while (read := video.read())[0]:
-            frame = read[1]
-            yield cv2.cvtColor(frame, cv2.COLOR_BGR2RGB if colour else cv2.COLOR_BGR2GRAY) if frame.ndim == 3 else frame
+        def play() -> Iterator[np.ndarray]:
+            to = cv2.COLOR_BGR2RGB if colour else cv2.COLOR_BGR2GRAY
+            while (read := video.read())[0]:
+                yield cv2.cvtColor(read[1], to) if read[1].ndim == 3 else read[1]
 
-    frames = _gather(play(), expected, came)
-    video.release()
+        frames = _gather(play(), expected, came)
     if not len(frames):
         raise DataError(
             f"{path.name} could not be opened as a video. Converting it to MP4 (H.264) usually resolves this."

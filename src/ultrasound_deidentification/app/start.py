@@ -2,12 +2,22 @@
 
 from __future__ import annotations
 
+import os
+import stat
 from collections.abc import Iterable
 from pathlib import Path
 
 from ultrasound_deidentification._slicer.dicom_header import OPTIONS, PRESETS, STANDARD
 from ultrasound_deidentification.app.clean import CleanPage
-from ultrasound_deidentification.app.folders import FolderPage, Look, existing_folder, look_at, scans_in, takes_results
+from ultrasound_deidentification.app.folders import (
+    FolderPage,
+    Look,
+    existing_folder,
+    look_at,
+    scans_in,
+    takes_results,
+    typed,
+)
 from ultrasound_deidentification.app.header_fields import HeaderFields
 from ultrasound_deidentification.app.server import Page, changes, reads
 from ultrasound_deidentification.clean_copies import check_new_folder, usual_folder
@@ -184,11 +194,16 @@ class StartPage(FolderPage):
 
 def _output(folder: Path, name: str, layout: str) -> Path:
     """The folder for the copies. It need not exist, but the one around it must: otherwise the path is mistyped."""
-    name = str(name).strip().strip('"')
-    if not name:
+    if not str(name).strip():
         return usual_folder(folder, folders=layout)
-    path = Path(name).expanduser()
-    if not path.is_absolute() or not path.parent.is_dir() or path.exists() and not path.is_dir():
+    path = typed(name)
+    try:
+        fits = path.is_absolute() and os.path.isdir(path.parent) and stat.S_ISDIR(path.stat().st_mode)
+    except FileNotFoundError:
+        fits = True  # a new folder
+    except OSError:  # inside a folder that this user may not open, or longer than the system allows
+        fits = False
+    if not fits:
         raise DataError("The results cannot be saved there. Choose an existing folder, or a new one inside it.")
     if path.is_dir() and not takes_results(path):
         raise DataError("The output folder contains unrelated files. Choose an empty or a new folder.")

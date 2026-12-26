@@ -10,12 +10,13 @@ from pathlib import Path
 
 import pytest
 
+from test_trouble import needs_rights
 from ultrasound_deidentification.app import folder_window
 from ultrasound_deidentification.app.folder_window import (  # `ask` as it is, before conftest.py replaces it
     FolderWindow,
     ask,
 )
-from ultrasound_deidentification.app.folders import scans_in_words
+from ultrasound_deidentification.app.folders import existing_folder, scans_in_words
 from ultrasound_deidentification.app.start import StartPage
 from ultrasound_deidentification.files import DataError
 
@@ -93,7 +94,6 @@ def test_a_window_that_never_opened_is_told_from_one_that_was_closed(monkeypatch
         FolderWindow(python("import sys; sys.exit(5)")).answer(20)
 
 
-def test_an_open_window_is_waited_for_and_can_be_closed():
 def test_on_windows_a_program_that_fails_was_no_window(monkeypatch):
     """There, a closed window ends without an error. A slow computer can take longer than SOON until Python reports that
     a part for windows is missing, and the click would have done nothing."""
@@ -104,6 +104,7 @@ def test_on_windows_a_program_that_fails_was_no_window(monkeypatch):
         window.answer(20)
 
 
+def test_an_open_window_is_waited_for_and_can_be_closed():
     window = FolderWindow(python("import time; time.sleep(60)"))
     assert window.answer(0.1) is None
     window.close()
@@ -183,6 +184,49 @@ def test_choosing_begins_in_a_folder_that_exists(page, tmp_path):
     assert page.began == [tmp_path]
     with pytest.raises(DataError, match="does not exist"):
         page.usual(str(tmp_path / "unplugged"))
+
+
+def test_a_folder_whose_name_ends_with_a_space_is_not_taken_for_another(page, tmp_path):
+    """What is typed can have spaces around it, but a folder that was chosen has the name that it has."""
+    if sys.platform == "win32":
+        pytest.skip("Windows has no such names")
+    (tmp_path / "scans").mkdir()
+    (tmp_path / "scans ").mkdir()
+    assert existing_folder(f"{tmp_path / 'scans'} ").name == "scans "
+    (tmp_path / "scans ").rmdir()
+    assert existing_folder(f' "{tmp_path / "scans"}" ').name == "scans"
+
+
+def test_a_mistyped_path_is_no_unexpected_error(page, tmp_path, monkeypatch):
+    """The home folder of nobody, a name that is too long, and a place that this user may not enter."""
+    odd = ["~nobody_has_this_name/scans", str(tmp_path / ("a" * 5000)), "/a\0b"]
+    for path in odd:
+        with pytest.raises(DataError, match="does not exist|cannot be opened"):
+            page.usual(path)
+        with pytest.raises(DataError, match="cannot be saved there"):
+            page.clean(str(tmp_path), f"{path}/copies")
+        assert page.open_window("Input folder", path) == {"opens": True}
+    assert page.began[1] == tmp_path
+
+    def closed(*_: object, **__: object) -> None:
+        raise PermissionError
+
+    monkeypatch.setattr("pathlib.Path.stat", closed)
+    with pytest.raises(DataError, match="does not exist|cannot be opened"):  # Python 3.14 does not tell them apart
+        page.usual(str(tmp_path / "closed" / "scans"))
+    monkeypatch.undo()
+
+
+@needs_rights
+def test_no_output_goes_into_a_folder_that_this_user_may_not_open(page, tmp_path):
+    closed = tmp_path / "closed"
+    closed.mkdir(mode=0)
+    try:
+        for path in (closed / "copies", closed / "inside" / "copies", tmp_path / ("a" * 300)):
+            with pytest.raises(DataError, match="cannot be saved there"):
+                page.clean(str(tmp_path), str(path))
+    finally:
+        closed.chmod(0o700)
 
 
 def test_no_window_stays_open_when_the_page_ends(page):

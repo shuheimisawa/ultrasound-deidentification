@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 from collections import Counter
 from collections.abc import Iterator
@@ -13,7 +14,7 @@ from pathlib import Path
 from ultrasound_deidentification.app import folder_window
 from ultrasound_deidentification.app.gallery import Gallery
 from ultrasound_deidentification.app.server import File, Page, changes, reads
-from ultrasound_deidentification.files import AT_ONCE
+from ultrasound_deidentification.files import AT_ONCE, DataError
 from ultrasound_deidentification.names import is_outline
 from ultrasound_deidentification.originals import is_hidden, kind_of, no_folder, ordinary_files
 from ultrasound_deidentification.output_folders import folder_of
@@ -38,8 +39,8 @@ class FolderPage(Page):
         """Another page takes over, or the app ends."""
         super().close()
         self.close_window()
-
         self._gallery = None  # it holds the frames of the last video, and the front page stays while files are reviewed
+
     @changes
     def open_window(self, title: str, folder: str = "") -> dict:
         """Open the folder window of the system. `opens`: False if it has none, and the path is entered."""
@@ -108,17 +109,31 @@ def takes_results(folder: Path) -> bool:
 
 def _nearest(name: str, otherwise: Path) -> Path:
     """The folder that was typed or chosen before, or the first one above it that exists."""
-    path = Path(str(name).strip().strip('"')).expanduser()
+    path = typed(name)
     if not str(name).strip() or not path.is_absolute():
         path = otherwise
-    return next((each for each in (path, *path.parents) if each.is_dir()), Path.home())
+    return next((each for each in (path, *path.parents) if os.path.isdir(each)), Path.home())
+
+
+def typed(name: str | Path) -> Path:
+    """The path that was chosen or typed. A copied one can have spaces and quotes around it, but the name of a folder
+    can also end with a space: if there is one of exactly this name, it is meant."""
+    if os.path.isabs(str(name)) and os.path.isdir(str(name)):
+        return Path(str(name))
+    path = Path(str(name).strip().strip('"'))
+    with contextlib.suppress(RuntimeError):  # ~somebody, who has no home folder here
+        path = path.expanduser()
+    return path
 
 
 def existing_folder(name: str | Path) -> Path:
     """The folder that was chosen or typed."""
-    path = Path(str(name).strip().strip('"')).expanduser()
-    if not str(name).strip() or not path.is_dir():
-        raise no_folder(path)
+    path = typed(name)
+    try:
+        if not str(name).strip() or not path.is_dir():
+            raise no_folder(path)
+    except OSError:  # inside a folder that this user may not open, or longer than the system allows
+        raise DataError("The folder cannot be opened. Check the path and the access permissions.") from None
     return path.resolve()
 
 

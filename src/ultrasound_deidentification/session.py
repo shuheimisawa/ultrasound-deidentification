@@ -228,7 +228,8 @@ class Session:
     def take_back(self) -> list[int]:
         """Take back the newest decision. Returns the numbers of its files: several if they were approved at once."""
         decided = {i: item._decided for i, item in enumerate(self.items) if item.status != TO_REVIEW}
-        newest = [i for i, when in decided.items() if when == max(decided.values())]
+        last = max(decided.values(), default=0)
+        newest = [i for i, when in decided.items() if when == last]
         if newest:
             self._decide(newest, TO_REVIEW)
             self._save_decisions()

@@ -23,10 +23,11 @@ def anew(monkeypatch):
 class Network:
     """In place of a network on the card: OpenCV, whose answer `changed` can change."""
 
-    asked = 0
+    asked, options = 0, None
     changed = staticmethod(lambda found: found)
 
-    def __init__(self, path, providers):
+    def __init__(self, path, providers, enable_fallback=1):
+        assert not enable_fallback  # the package would print the error and go on, on the processor
         self.network, self.providers = cv2.dnn.readNet(path), [CARD]
 
     def get_providers(self):
@@ -35,7 +36,8 @@ class Network:
     def get_inputs(self):
         return [types.SimpleNamespace(name="picture")]
 
-    def run(self, _, pictures):
+    def run(self, _, pictures, options=None):
+        Network.options = options
         Network.asked += 1
         self.network.setInput(pictures["picture"])
         return [Network.changed(self.network.forward().copy())]
@@ -48,6 +50,7 @@ def card(monkeypatch):
     package.get_available_providers = lambda: [CARD]
     package.InferenceSession = Network
     package.preload_dlls = package.disable_telemetry_events = lambda: None
+    package.RunOptions = lambda: types.SimpleNamespace(add_run_config_entry=lambda key, value: None)
     package.set_default_logger_severity = lambda level: None
     monkeypatch.setitem(sys.modules, "onnxruntime", package)
     monkeypatch.setattr(Network, "asked", 0)
@@ -70,6 +73,12 @@ def test_the_card_finds_the_same_text(card):
     assert by_processor and loaded(text_search.MODEL)
     before = Network.asked
     assert text_search.text_boxes(picture()) == by_processor and Network.asked > before
+
+
+def test_the_card_gives_the_memory_for_a_large_picture_back(card):
+    text_search.text_boxes(picture())
+    assert loaded(text_search.MODEL) and text_search.text_boxes(picture()) and Network.options is None
+    assert text_search.text_boxes(np.pad(picture(), ((0, 950), (0, 2100)))) and Network.options
 
 
 def test_both_networks_use_the_card(card):

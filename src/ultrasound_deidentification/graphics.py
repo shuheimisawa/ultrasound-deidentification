@@ -27,6 +27,7 @@ SETTINGS = {
     "cudnn_conv_algo_search": "HEURISTIC",  # does not try out every way first, for every new size of a picture
     "arena_extend_strategy": "kSameAsRequested",  # takes no more memory than it needs: the screen uses the card, too
 }
+LARGE = 7_500_000  # numbers in a picture. For more, the card would keep up to several GB until the app ends
 
 _lock = threading.Lock()
 _ready: dict[Path, object] = {}  # the networks that are on the card
@@ -45,7 +46,7 @@ def run(model: Path, picture: np.ndarray, example: Callable[[], np.ndarray]) -> 
         prepare(model, example)
         return None
     try:
-        found = network.run(None, {network.get_inputs()[0].name: picture})[0]
+        found = network.run(None, {network.get_inputs()[0].name: picture}, _options(picture.size > LARGE))[0]
         if np.isfinite(found).all():
             return found
     except Exception:  # noqa: BLE001 - its memory is full, or the driver was updated
@@ -109,6 +110,14 @@ def _load(model: Path, picture: np.ndarray) -> None:
         _ready[model] = network
 
 
+def _options(gives_memory_back: bool) -> object | None:
+    if not gives_memory_back:
+        return None
+    options = sys.modules["onnxruntime"].RunOptions()
+    options.add_run_config_entry("memory.enable_memory_arena_shrinkage", "gpu:0")
+    return options
+
+
 def _on_card(model: Path) -> object | None:
     try:
         import onnxruntime
@@ -120,6 +129,10 @@ def _on_card(model: Path) -> object | None:
         return None
     onnxruntime.set_default_logger_severity(4)  # a missing driver is no error here
     onnxruntime.preload_dlls()
-    network = onnxruntime.InferenceSession(str(model), providers=[("CUDAExecutionProvider", SETTINGS)])
-    # Without a card, the package uses the processor and only prints a warning. OpenCV needs less memory there
+    # Without `enable_fallback=0`, an error of the card would be printed, and the package would load the network anew
+    # for the processor, while other threads use it
+    network = onnxruntime.InferenceSession(
+        str(model), providers=[("CUDAExecutionProvider", SETTINGS)], enable_fallback=0
+    )
+    # Without a card, the package can still use the processor, without an error. OpenCV needs less memory there
     return network if "CUDAExecutionProvider" in network.get_providers() else None

@@ -40,6 +40,9 @@ LARGEST, HIGHEST = 2.0, 1200
 # Pixels of a picture as the network sees it. For each million, a network takes 125 MB and keeps them, so of the
 # pictures with more, such as photos of a screen, only one is searched at a time. Full HD is below
 LARGE = 2_500_000
+# With more than 44 million, as from the camera of a phone, OpenCV crashes, and the app with it. So the network sees a
+# picture with more than TILE x TILE in tiles. A score depends on what is up to 265 pixels away: they overlap by more
+TILE, REACH = 4096, 288  # multiples of 32
 CELL = 4  # the network gives one score for 4 x 4 pixels
 LIKELY, SURE = 0.4, 0.6  # its score for text, from 0 to 1: of each cell, and on average in a line
 CERTAIN = 0.9  # the score of cells inside a line. Between two lines that touch, it is lower
@@ -276,13 +279,31 @@ def _score(picture: np.ndarray, width: int, height: int) -> np.ndarray:
         seen = _as_seen(cv2.resize(picture, (width, height)))
         if is_large:
             del _own.input
-        if (score := graphics.run(MODEL, seen) if is_usable() else None) is not None:
-            return score[0, 0]
+        score = _in_tiles(seen) if width * height > TILE * TILE else _answer(seen)
+        if is_large and hasattr(_own, "network"):
+            del _own.network  # or the thread would keep the memory for this size until the folder is done
+    return score
+
+
+def _answer(seen: np.ndarray) -> np.ndarray:
+    """The scores of the network for what `_as_seen` gives."""
+    if (score := graphics.run(MODEL, seen) if is_usable() else None) is None:
         network = _network()
         network.setInput(seen)
-        score = network.forward()[0, 0]
-        if is_large:
-            del _own.network  # or the thread would keep the memory for this size until the folder is done
+        score = network.forward()
+    return score[0, 0]
+
+
+def _in_tiles(seen: np.ndarray) -> np.ndarray:
+    """The same, but the network gets no more than TILE x TILE pixels at a time."""
+    height, width = seen.shape[2:]
+    score, step = np.empty((height // CELL, width // CELL), np.float32), TILE - 2 * REACH
+    for top in range(0, height, step):
+        for left in range(0, width, step):
+            y, x = max(0, top - REACH), max(0, left - REACH)
+            tile = np.ascontiguousarray(seen[:, :, y : top + step + REACH, x : left + step + REACH])
+            part = _answer(tile)[(top - y) // CELL :, (left - x) // CELL :][: step // CELL, : step // CELL]
+            score[top // CELL :, left // CELL :][: step // CELL, : step // CELL] = part
     return score
 
 

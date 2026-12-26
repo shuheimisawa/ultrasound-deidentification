@@ -446,3 +446,17 @@ def test_pictures_of_any_size(shape):
 def test_the_network_is_the_one_that_its_description_names():
     described = Path(text_search.MODEL).with_name("README.md").read_text(encoding="utf-8")
     assert hashlib.sha256(text_search.MODEL.read_bytes()).hexdigest() in described
+
+
+def test_a_huge_picture_gets_the_same_scores_in_tiles(monkeypatch):
+    rng = np.random.default_rng(0)
+    picture = cv2.resize(rng.integers(0, 120, (50, 60), np.uint8), (1900, 1650), interpolation=cv2.INTER_CUBIC)
+    for x, y in ((40, 100), (380, 600), (900, 610), (1400, 1180), (1500, 1640)):
+        cv2.putText(picture, "Mustermann Erika", (x, y), cv2.FONT_HERSHEY_SIMPLEX, 1, 230, 2)
+    whole = text_search._score(picture, 1920, 1664)
+    sizes, answer = [], text_search._answer
+    monkeypatch.setattr(text_search, "_answer", lambda seen: sizes.append(seen.shape[2:]) or answer(seen))
+    monkeypatch.setattr(text_search, "TILE", 1024)
+    tiles = text_search._score(picture, 1920, 1664)
+    assert len(sizes) == 20 and max(map(max, sizes)) <= 1024
+    assert (whole > text_search.CERTAIN).sum() > 500 and np.abs(tiles - whole).max() < 1e-4

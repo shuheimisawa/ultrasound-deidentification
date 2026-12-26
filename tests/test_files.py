@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import platform
+import signal
 import struct
 import subprocess
 import sys
@@ -350,6 +352,40 @@ def test_a_picture_on_which_gdcm_never_comes_back_is_given_up(monkeypatch, tmp_p
     with pytest.raises(DataError, match="could not be decoded"):
         read_dicom(path)
     assert time.monotonic() - began < 15
+
+
+def test_several_programs_that_never_come_back_are_given_up_together(monkeypatch, tmp_path):
+    """Another program then started over and waited as long again: ten minutes in place of five."""
+    monkeypatch.setattr(decoder, "PATIENCE", 1)
+    monkeypatch.setattr(decoder, "TICK", 0.1)
+    started, start = [], subprocess.Popen
+    monkeypatch.setattr(
+        subprocess,
+        "Popen",
+        lambda words, **options: (
+            started.append(words) or start([sys.executable, "-c", "import time; time.sleep(20)"], **options)
+        ),
+    )
+    with pytest.raises(TimeoutError):
+        list(decoder.decoded_together(tmp_path / "scan.dcm", 0, 12, False, 4))
+    assert len(started) == 4
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no such alarm")
+def test_a_stuck_program_ends_even_if_nobody_is_left_to_end_it(tmp_path):
+    """After the app was killed, it stayed, and kept a processor core busy until the computer was shut down."""
+    # PyDLL keeps the lock of the interpreter while it runs, as GDCM does. So no other thread could end the program
+    code = """
+import ctypes
+import pydicom.pixels
+from ultrasound_deidentification import decoder
+pydicom.pixels.iter_pixels = lambda *_, **__: (ctypes.PyDLL(None).sleep(60) for _ in range(1))
+decoder.PATIENCE = 1
+decoder._main()
+"""
+    order = json.dumps([str(tmp_path / "scan.dcm"), 0, 1, False, 1])
+    ended = subprocess.run([sys.executable, "-c", code], input=order, text=True, timeout=30, stdout=subprocess.PIPE)
+    assert ended.returncode == -signal.SIGALRM
 
 
 def test_only_the_time_without_a_new_frame_counts(monkeypatch, tmp_path):

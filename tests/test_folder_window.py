@@ -212,7 +212,7 @@ def test_a_mistyped_path_is_no_unexpected_error(page, tmp_path, monkeypatch):
         raise PermissionError
 
     monkeypatch.setattr("pathlib.Path.stat", closed)
-    with pytest.raises(DataError, match="does not exist|cannot be opened"):  # Python 3.14 does not tell them apart
+    with pytest.raises(DataError, match="denied|cannot be opened"):  # Python 3.14 does not tell them apart
         page.usual(str(tmp_path / "closed" / "scans"))
     monkeypatch.undo()
 

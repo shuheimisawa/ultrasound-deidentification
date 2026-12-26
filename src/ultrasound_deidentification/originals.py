@@ -122,7 +122,7 @@ def no_folder(path: Path) -> DataError:
         path.stat()
     except PermissionError:  # it is inside a folder that this user may not open
         return DataError("Access to this folder is denied.")
-    except OSError:
+    except (OSError, ValueError):  # ValueError: a character that no path can have
         pass
     return DataError(
         "This is a file. Choose the folder that contains it."

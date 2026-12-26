@@ -3,6 +3,7 @@ called."""
 
 import errno
 import json
+import os
 import shutil
 from pathlib import Path
 
@@ -34,6 +35,7 @@ from ultrasound_deidentification.output_folders import (
     MARK,
     ONE_FOLDER,
     ORIGINAL,
+    RENAMED,
     SHOWN,
     new_folders,
     number_folders,
@@ -196,6 +198,42 @@ def test_another_layout_costs_no_copy(trouble, scans, monkeypatch):
         assert len(pictures(out)) == 4 and not {*pictures(out)} & before
         return
     assert {*pictures(out)} == before
+
+
+@pytest.mark.parametrize("trouble", ["a copy is open in another program", "the table is open in Excel"])
+@pytest.mark.parametrize("folders", [RENAMED, ONE_FOLDER])
+def test_trouble_after_the_new_copies_are_written_costs_no_earlier_one(folders, trouble, scans, monkeypatch):
+    session = approved(scans)
+    out = session.export().out_dir
+    before = {path: (out / path).read_bytes() for path in pictures(out)}
+    really_replace, really_unlink, really_write_table = os.replace, os.unlink, clean_copies.write_table
+    opened, tables = out / sorted(session.items, key=lambda item: item.new_file)[2].new_file, []
+
+    def not_if_open(really):  # as on Windows
+        def change(path, *others, **options):
+            if Path(path) == opened:
+                raise PermissionError
+            return really(path, *others, **options)
+
+        return change
+
+    def write_table(*args):
+        tables.append(args)
+        if len(tables) == 3:
+            raise DataError("If it is open, close the table")
+        really_write_table(*args)
+
+    if trouble.startswith("a copy"):
+        monkeypatch.setattr(os, "replace", not_if_open(really_replace))
+        monkeypatch.setattr(os, "unlink", not_if_open(really_unlink))
+    else:
+        monkeypatch.setattr(clean_copies, "write_table", write_table)
+    with pytest.raises(DataError, match="is open"):
+        session.export(folders=folders)
+    monkeypatch.undo()
+    assert {path: (out / path).read_bytes() for path in pictures(out)} == before
+    assert not list(out.glob(".*"))
+    assert session.export(folders=folders).exported == len(pictures(out)) == 4
 
 
 def test_the_table_of_the_page_is_short_but_offers_every_harmless_name():

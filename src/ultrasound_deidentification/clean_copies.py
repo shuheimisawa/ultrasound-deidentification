@@ -290,17 +290,16 @@ def _replace_copies(
             approved, staging, progress, _dicom_copies(session, approved, secret, options)
         )
         new = {item.new_file: _row(item, copy, here, options, session.shifts) for item, copy in written}
-        # Deleted and not only replaced: this fails if a file is open in another program, and then the rest stays
         failed_as = {_approved_as(item, options) for item in approved if item.new_file not in new}
         replaced = [row for row in renamed if row["approved_as"] not in failed_as]
         as_before += [row for row in renamed if row["approved_as"] in failed_as]
         outdated += replaced
-        delete_copies([row for row in as_before if row["new_file"] in new] + replaced, out_dir)
-        # The private table before the files move: after a crash, every file in the clean folder can be traced back
-        # and is known to be ours
-        rows = [row for row in rows if row["new_file"] not in new or row["clean_folder"] != here]
-        rows += [new[name] for name in sorted(new)]
-        write_table(key_file, KEY_COLUMNS, rows)
+        with _set_aside([row for row in as_before if row["new_file"] in new] + replaced, out_dir, staging):
+            # The private table before the files move: after a crash, every file in the clean folder can be traced back
+            # and is known to be ours
+            rows = [row for row in rows if row["new_file"] not in new or row["clean_folder"] != here]
+            rows += [new[name] for name in sorted(new)]
+            write_table(key_file, KEY_COLUMNS, rows)
         for item, copy in written:
             (out_dir / item.new_file).parent.mkdir(parents=True, exist_ok=True)
             os.replace(copy, out_dir / item.new_file)
@@ -644,6 +643,30 @@ def _write(item: Item, path: Path, about: Copy | None) -> tuple[bool, list[str],
         del frames
     _verify(path, shape, keep)
     return clear, refused, removed
+
+
+@contextlib.contextmanager
+def _set_aside(rows: list[dict], out_dir: Path, staging: Path) -> Iterator[None]:
+    """Take earlier copies out of the way. If one is open in another program, which Windows does not allow, or if what
+    follows fails, all of them come back."""
+    moved = []
+    try:
+        for n, row in enumerate(rows):
+            copy, aside = out_dir / row["new_file"], staging / f"earlier_{n}"
+            try:
+                os.replace(copy, aside)
+            except PermissionError as error:
+                raise DataError(
+                    "An earlier de-identified file is open in another program. Close it there and repeat this step."
+                ) from error
+            moved.append((copy, aside))
+        delete_copies(rows, out_dir)  # only their rows and empty folders are left to do
+        yield
+    except BaseException:
+        for copy, aside in moved:
+            copy.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(aside, copy)
+        raise
 
 
 def _write_fans(out_dir: Path, written: list[Item]) -> None:

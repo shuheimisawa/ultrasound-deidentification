@@ -216,6 +216,22 @@ def test_large_pictures_are_searched_one_at_a_time_and_leave_no_memory_behind(mo
         assert most[0] == at_once
 
 
+def test_a_large_picture_that_fails_leaves_no_memory_behind(monkeypatch):
+    """After the memory ran out in the middle of a photo, the thread kept what its network had taken until then: 430 MB
+    more, for every file that followed."""
+
+    def fails(seen: np.ndarray) -> np.ndarray:
+        text_search._network()
+        raise cv2.error("Insufficient memory")
+
+    assert text_boxes(np.zeros((300, 400), np.uint8)) == [] and hasattr(text_search._own, "network")
+    monkeypatch.setattr(text_search, "_answer", fails)
+    with pytest.raises(cv2.error):
+        text_boxes(np.zeros((1200, 2200), np.uint8))
+    assert not hasattr(text_search._own, "network") and text_search._large.acquire(blocking=False)
+    text_search._large.release()
+
+
 def test_what_is_due_first_goes_first(monkeypatch):
     monkeypatch.setattr("ultrasound_deidentification.text_search.NETWORKS", 1)
     done, has_begun, go_on = [], threading.Event(), threading.Event()

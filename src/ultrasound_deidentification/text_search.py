@@ -276,13 +276,13 @@ def _score(picture: np.ndarray, width: int, height: int) -> np.ndarray:
     """How likely each cell of a picture is text, 0 to 1, if the network sees the picture at this size."""
     is_large = width * height > LARGE
     with _large if is_large else contextlib.nullcontext():
-        seen = _as_seen(cv2.resize(picture, (width, height)))
-        if is_large:
-            del _own.input
-        score = _in_tiles(seen) if width * height > TILE * TILE else _answer(seen)
-        if is_large and hasattr(_own, "network"):
-            del _own.network  # or the thread would keep the memory for this size until the folder is done
-    return score
+        try:
+            seen = _as_seen(cv2.resize(picture, (width, height)))
+            return _in_tiles(seen) if width * height > TILE * TILE else _answer(seen)
+        finally:
+            if is_large:  # also after a failure, or the thread would keep this memory until the folder is done
+                for kept in ("input", "network"):
+                    vars(_own).pop(kept, None)
 
 
 def _answer(seen: np.ndarray) -> np.ndarray:

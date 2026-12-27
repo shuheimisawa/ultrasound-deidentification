@@ -1,6 +1,7 @@
 """The app: its server lets nobody else in, and its pages do what their buttons say."""
 
 import contextlib
+import errno
 import http.client
 import json
 import math
@@ -289,6 +290,17 @@ def test_a_browser_that_hangs_up_is_no_error(small, capsys):
     time.sleep(0.3)
     assert small.get("number/3") == {"i": 3}
     assert capsys.readouterr().err == ""
+
+
+@pytest.mark.parametrize(
+    "error, is_told", [(ConnectionResetError(), False), (OSError(errno.EINVAL, "macOS"), False), (ValueError(), True)]
+)
+def test_only_what_no_browser_causes_by_hanging_up_is_told(error, is_told, small, capsys):
+    try:
+        raise error
+    except Exception:
+        small.server._http.handle_error(None, ("127.0.0.1", 1))
+    assert bool(capsys.readouterr().err) == is_told
 
 
 def test_the_browser_keeps_and_loads_nothing(small):

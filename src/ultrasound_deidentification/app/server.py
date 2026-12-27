@@ -12,6 +12,7 @@ It serves images of patients, which must not leave the computer. Therefore, it
 
 from __future__ import annotations
 
+import errno
 import hmac
 import inspect
 import json
@@ -286,7 +287,9 @@ class _Http(ThreadingHTTPServer):
 
     def handle_error(self, request: object, client_address: object) -> None:
         """A browser that hangs up in the middle, for example when its tab is closed, is no error to tell about."""
-        if not isinstance(sys.exc_info()[1], ConnectionError):
+        error = sys.exc_info()[1]
+        # On macOS, "invalid argument" if it has hung up before this program looks at the connection
+        if not isinstance(error, ConnectionError) and getattr(error, "errno", None) != errno.EINVAL:
             super().handle_error(request, client_address)
 
 

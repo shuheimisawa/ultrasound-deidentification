@@ -85,12 +85,12 @@ Both are ONNX files in `_models/`. OpenCV (`cv2.dnn`) runs them on the processor
 |---|---|---|
 | File | `ultrasound_area.onnx` | `burned_in_text.onnx` |
 | Called in | `find_area.area_map` | `text_search._enlarged` |
-| Images per file | 1: the brightest value of every pixel over all frames | of every 8 frames: the darkest values, the brightest values, and every 4th frame |
+| Images per file | 1: the brightest value of every pixel over all frames | of every 8 frames: the darkest values, the brightest values, and every 4th frame. Each comes with the change of every pixel within these 8 frames |
 | Preparation | gray, scaled to a long side of 256, centered in a black square (`find_area._in_square`) | long side enlarged to 1024, both sides rounded to multiples of 32, nearly black parts raised (`text_search._as_seen`); further passes at half that size, for large letters, if the enlargement exceeds 2, or as long as the short side exceeds 1200 |
-| Input | float32 `(1, 2, 256, 256)`. Channel 0: √(gray / 255) − 0.4, so −0.4 to 0.6. Channel 1: 1 where the square holds image, otherwise 0. The network computes two further channels itself, with the column and the row of each pixel; the caller does not supply them | float32 `(1, 3, H, W)`, RGB, values 0 to 255 as stored |
+| Input | float32 `(1, 2, 256, 256)`. Channel 0: √(gray / 255) − 0.4, so −0.4 to 0.6. Channel 1: 1 where the square holds image, otherwise 0. The network computes two further channels itself, with the column and the row of each pixel; the caller does not supply them | float32 `(1, 4, H, W)`, values 0 to 255. Channels 0 to 2: RGB as stored. Channel 3: the largest minus the smallest value of the pixel within the 8 frames, in the color that changes most; 0 for a single image |
 | Output | 256 × 256 probabilities, 0 to 1 | `(1, 1, H / 4, W / 4)` scores, 0 to 1: one per 4 × 4 pixels |
 | Passes | 2: the image and its mirror image; the mean is used, and their overlap says how certain the network is | 1 per image and size |
-| After the network | `fit_area.py` fits a sector, a curvilinear region or a rectangle; `find_area.by_network` tries the layouts *upside down* and *two images*; `whole_top.py` moves the upper border outward as long as tissue is visible right behind it | connected cells above 0.4 form a line; where their mean is below 0.6, only the cells above 0.9 do. Each line is text, together with all cells above 0.05 that are connected to it and with gaps of up to 72 pixels of the input in a horizontal or vertical line. It becomes black with a margin of 18% of its height + 2 pixels, and of at least 8 pixels on dark ground, where JPEG leaves traces of the letters (`text_search._mark`) |
+| After the network | `fit_area.py` fits a sector, a curvilinear region or a rectangle; `find_area.by_network` tries the layouts *upside down* and *two images*; `whole_top.py` moves the upper border outward as long as tissue is visible right behind it | connected cells above 0.4 form a line; where their mean is below 0.6, only the cells above 0.9 do. Each line is text, together with all cells above 0.05 that are connected to it and with gaps of up to 72 pixels of the input in a horizontal or vertical line. It becomes black with a margin of 18% of its height + 2 pixels, and of at least 8 pixels on dark ground, where JPEG leaves traces of the letters (`text_search._mark`). Of a lone letter beside the region, such as the *P* of the probe, 4 pixels less of the margin cover the tissue (`text_search.beside`) |
 | No result | score below `find_area.FOUND` (0.8), or fitted shape and map overlap less than `AS_SEEN` (0.75) → the rules | no text |
 
 ### Replacing a network
@@ -98,7 +98,7 @@ Both are ONNX files in `_models/`. OpenCV (`cv2.dnn`) runs them on the processor
 | Network | Requirement | Steps |
 |---|---|---|
 | Region | Any model that returns, for a gray image, the probability of each pixel to belong to the ultrasound image | Replace the file and keep input and output as above, or rewrite `find_area.area_map`: nothing else touches the network. Everything behind it needs only the map and the overlap |
-| Text | Any model that returns a score map; the pixels of the text and a box around every line are the only results that are used | Replace the file, or rewrite `text_search._enlarged`. `CELL`, `LIKELY`, `SURE`, `CERTAIN` and `FAINT` belong to the present network |
+| Text | Any model that returns a score map; the pixels of the text and a box around every line are the only results that are used | Replace the file, or rewrite `text_search._enlarged`. `PLANES`, `CELL`, `REACH`, `LIKELY`, `SURE`, `CERTAIN` and `FAINT` belong to the present network |
 
 After either change: write the new SHA-256 into the model card (`test_find_area.py` and `test_text_search.py` compare
 it), and repeat `scripts/measure_area.py` or `scripts/measure_text_search.py`, because the numbers in

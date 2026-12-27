@@ -29,7 +29,7 @@ from ultrasound_deidentification._slicer.image_area import (
 from ultrasound_deidentification.files import AT_ONCE, DEFAULT_FPS
 from ultrasound_deidentification.geometry import Fan
 from ultrasound_deidentification.search import Found, unpacked
-from ultrasound_deidentification.text_search import Box
+from ultrasound_deidentification.text_search import Box, beside
 
 if TYPE_CHECKING:
     from ultrasound_deidentification._slicer.dicom_header import Place
@@ -139,15 +139,20 @@ class Item:
 
     def kept_with(self, corners: Corners | None) -> np.ndarray:
         """Pixels that would stay with these corners: the area without its text, unless a person wants to keep that."""
-        return _area(_fixed(corners), self.shape) & ~self.black_text()
+        area = _area(_fixed(corners), self.shape)
+        return area & ~self._black_text(area)
 
     def black_text(self) -> np.ndarray:
         """Pixels of all text that becomes black, bool (H, W), inside the area or not."""
+        return self._black_text(np.zeros(self.shape, bool) if self.undecided else self.area)
+
+    def _black_text(self, area: np.ndarray) -> np.ndarray:
         black = np.zeros(self.shape, bool)
         marked = unpacked(self._found.marked if self._found else "", self.shape)
         for x0, y0, x1, y1 in self.text.keys() - self.kept_text:
             part = marked[y0:y1, x0:x1]
-            black[y0:y1, x0:x1] |= part if part.any() else True  # the whole box, if nothing says where its text is
+            # The whole box, if nothing says where its text is
+            black[y0:y1, x0:x1] |= beside(part, area[y0:y1, x0:x1]) if part.any() else True
         for x0, y0, x1, y1 in self.dark_text:
             black[y0:y1, x0:x1] = True
         return black

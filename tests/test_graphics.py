@@ -98,7 +98,8 @@ def test_a_network_is_loaded_from_any_folder(module, tmp_path, monkeypatch):
     copy = tmp_path / "\u7530\u4e2d J\u00f6rg \u0416" / module.MODEL.name
     copy.parent.mkdir()
     copy.write_bytes(module.MODEL.read_bytes())
-    example = find_area._example() if module is find_area else text_search._with_text(np.zeros((1, 3, 320, 640), "f4"))
+    black = np.zeros((1, text_search.PLANES, 320, 640), np.float32)
+    example = find_area._example() if module is find_area else text_search._with_text(black)
     answers = []
     for path in (module.MODEL, copy):
         network = graphics.for_processor(path)
@@ -123,7 +124,7 @@ def test_both_networks_use_the_card(card):
 
 
 def test_the_networks_find_something_in_their_examples():
-    black = [np.zeros((1, 3, *size), np.float32) for size in ((672, 1024), (1024, 32))]
+    black = [np.zeros((1, text_search.PLANES, *size), np.float32) for size in ((672, 1024), (1024, 32))]
     for module, example in (
         (find_area, find_area._example()),
         *((text_search, text_search._with_text(seen)) for seen in black),

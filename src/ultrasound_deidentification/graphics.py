@@ -27,7 +27,7 @@ SETTINGS = {
     "cudnn_conv_algo_search": "HEURISTIC",  # does not try out every way first, for every new size of a picture
     "arena_extend_strategy": "kSameAsRequested",  # takes no more memory than it needs: the screen uses the card, too
 }
-LARGE = 7_500_000  # numbers in a picture. For more, the card would keep up to several GB until the app ends
+LARGE = 10_000_000  # numbers in a picture. For more, the card would keep up to several GB until the app ends
 
 _lock = threading.Lock()
 _ready: dict[Path, object] = {}  # the networks that are on the card

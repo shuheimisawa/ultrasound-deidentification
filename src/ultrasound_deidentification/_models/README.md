@@ -8,11 +8,11 @@ The networks are part of the package, so it works without an internet connection
 
 | | |
 |---|---|
-| Architecture | Fully convolutional encoder-decoder with 0.52 million parameters (2.1 MB), one score for 4 x 4 pixels |
+| Architecture | Fully convolutional encoder-decoder with 0.44 million parameters (1.8 MB), designed for this task. Input: the image, and how much each pixel changes between the frames of a video. One score for 4 x 4 pixels |
 | Authors | This project, see [training procedure](#training-procedure-of-the-text-detection) |
 | Training data | 11,049 public ultrasound images from the sources below, with synthetic text and with the text that scanners and authors wrote into them. The identifiers are synthetic, apart from dates, numbers and names that remain visible in single published case reports. The network learns where text is, not what it says |
 | Performance | See [measurements.md](../../../docs/measurements.md#detection-of-burned-in-text) |
-| SHA-256 | `1af966602088220cad5bb211a95136ff95120a01345f8155abda46d6b60d0b88` |
+| SHA-256 | `3e8cb566ba0f2a83321e460407c638ff1fe8cd12e3380f03c603745b15e20dfa` |
 | License | Apache 2.0, as the rest of the project |
 
 | Source | Images | Authors | License |
@@ -33,11 +33,26 @@ The networks are part of the package, so it works without an internet connection
 
 ### Training procedure of the text detection
 
-The scripts are not in the repository; the settings are listed here. Training took 674,000 steps in 18 stages of 8,000
-to 48,000 steps, about 9 hours on an RTX 5080. Each stage continued with the weights of the one before, one of them
-with a weighted average of the two before. After 188,000 steps, 1,321 of the older images were set aside to compare the
-later stages. The case reports and the liver images were added after 254,000 steps. The settings below are those of the
-last stage.
+The scripts are not in the repository; the settings are listed here. Training took 414,000 steps, about 10 hours on an
+RTX 5080, from randomly initialized weights. Each stage continued with the weights of the one before, except the fifth,
+which started from the average of the weights of stages 3 and 4, with the statistics of the batch normalization measured
+again. 1,321 of the older images and 616 of the case reports and liver images were set aside from the start. The
+settings below are those of the last stage.
+
+| Stage | Steps | Highest learning rate | Added in this stage |
+|---:|---:|---:|---|
+| 1 | 24,000 | 0.003 | |
+| 2 | 60,000 | 0.002 | More kinds of marks without text |
+| 3 | 120,000 | 0.002 | More short names, wide gaps and lone letters |
+| 4 | 60,000 | 0.0015 | The upper end of sectors on black; of a letter in a ball, only the letter is the target |
+| 5 | 80,000 | 0.0015 | The upper end of curvilinear and linear scans, nearly black tissue |
+| 6 | 40,000 | 0.0008 | More practice boards |
+| 7 | 30,000 | 0.0006 | More upper ends, and lines of a Doppler beam with the mark of the sample volume |
+
+The design was selected among three that were trained for 24,000 steps on the same images: the previous one, a larger
+one (1.01 million parameters) and this one. It marked an ECG in none of 110 echocardiography loops, the previous design
+in 5. The larger one missed fewer single letters but took 2.2 times as long. In the program, on a processor, this one
+takes 1.35 times as long as the previous one; on a graphics card, there is no difference.
 
 1. **Existing text and marks.** The network learns from real text, and from real marks that are no text.
    - In the older images, text was located with the text detector of PP-OCRv3
@@ -47,10 +62,11 @@ last stage.
      13,354 lines.
    - In the other 1,674, an earlier stage marked what it was certain about, and AI models decided about 9,398 of the
      11,383 places in between: 15,280 lines.
-   - Lone letters, such as the *P* of the probe or a panel letter *A*, are taught as no text, like ECG curves, arrows,
-     calipers and tissue: 6,280 places that an earlier stage took for text or was uncertain about. Signs of two
-     characters, such as *M3*, resemble initials and are excluded from the loss, like single digits and places that
-     remain uncertain. Numbers of several digits count as text.
+   - Lone letters, such as the *P* of the probe, a panel letter *A* or the *M* beside a scan, count as text, because
+     nobody can tell them from an initial: 5,597 real ones. So do signs such as *M3* and all numbers. A lone *I*, *O*
+     or *X* looks like a bar, a ring or a cross and is excluded from the loss, like places that remain uncertain.
+   - ECG curves, arrows, calipers, dots and tissue that earlier stages took for text are taught as no text: 6,407
+     places, 248 ECG curves and 325 dots.
 2. **Backgrounds** of 512 x 512 pixels, generated anew for every second step and mirrored or transposed for the next:
 
    | Share | Background |
@@ -65,30 +81,45 @@ last stage.
    | 3% | Empty screens with bars |
 
    Random mirroring, brightness, contrast and tint, synthetic color Doppler, and very bright echoes. In 22%, the darkest
-   or brightest value of 3 to 8 shifted and noisy copies, as in the search of a cine loop.
-3. **Text.** 21% of the images are practice boards: 1 to 4, or up to 64, lone letters, pairs of letters and short numbers
-   on tissue, speckle or a uniform area, so that only their shapes tell a name such as *LI* from a mark such as *M*. Of
-   the others, two thirds contain 1 to 7 synthetic texts: names, dates, numbers, scanner settings and anatomical terms
-   in 85 Latin font files, and about 30% in one of 24 other scripts. A quarter of the texts are blocks of 2 to 5 lines,
-   some with a frame or with lines between the rows. The height is 6 to 64 pixels, and up to 110 in 3%. Half are
-   horizontal, 16% are slanted by 4 to 40 degrees, and the others are vertical, upside down or rotated by random angles.
-   The text is white, gray, colored, of the same brightness as the tissue, dark, or nearly black on black; opaque or
-   transparent; with an outline, a shadow, a box or without; smooth or pixelated. 18% of the single Latin lines have only
-   two or three letters, and 9% have wide gaps. Lines without a visible contrast are excluded from the loss.
+   or brightest value of 3 to 8 shifted and noisy copies, as in the search of a cine loop. Of the backgrounds without
+   real text, 22% are redrawn as the upper end of a scan on black, because earlier stages took bright layers below the
+   probe for text: a sector, a curvilinear or a linear scan with speckle along its beams, bright layers, dark sides or a
+   straight cut, some with a letter in a ball beside it. 9% are darkened until the tissue is almost black.
+3. **Text.** 20% of the images are practice boards: 1 to 4, or up to 64, lone letters, pairs of letters and short
+   numbers on tissue, speckle or a uniform area, so that a letter alone and a name such as *LI* are both learned without
+   their surroundings. Of the others, two thirds contain 1 to 7 synthetic texts: names, dates, numbers, scanner settings
+   and anatomical terms in 85 Latin font files, and about 30% in one of 24 other scripts. A quarter of the texts are
+   blocks of 2 to 5 lines, some with a frame or with lines between the rows. The height is 6 to 64 pixels, and up to 110
+   in 3%. Half are horizontal, 16% are slanted by 4 to 40 degrees, and the others are vertical, upside down or rotated
+   by random angles. The text is white, gray, colored, of the same brightness as the tissue, dark, or nearly black on
+   black; opaque or transparent; with an outline, a shadow, a box or without; smooth or pixelated. 22% of the single
+   Latin lines have only two or three letters, 12% have wide gaps between the letters, and 6% have one before the last
+   word or initial. 22% of the images contain 1 to 3 lone letters. Lines without a visible contrast are excluded from
+   the loss.
 4. **Marks without text** in most images without real text: calipers, dotted lines, rulers, arrows, frames, ellipses,
-   black boxes, colored patches, ECG curves, graphs, scales, focus marks, and lone letters with or without a bar as at
-   the top of a scan.
+   black boxes, colored patches, ECG curves and the first pieces of them, graphs, scales, focus marks, brackets,
+   corners, stars, squares, dots, and rings at the tip of a scan. 7% of the backgrounds, and 35% of the upper ends, show
+   the line of a Doppler beam with the mark of the sample volume: a ring, two bars or two arcs.
 5. **Degradation:** resampling, blur, noise and JPEG compression (quality 25 to 96). Nearly black areas are raised as in
    `text_search.py`.
-6. **Network.** Two 3 x 3 convolutions, the first with stride 2, then four stages of 2, 3, 4 and 2 inverted residual
-   blocks (32, 56, 96 and 144 channels, expansion 3, each stage with stride 2). The decoder adds the stages from coarse
-   to fine with 40 channels and separable convolutions. Batch normalization and ReLU throughout.
-7. **Optimization.** Batch size 32, AdamW (weight decay 0.01) and a one-cycle learning rate of at most 0.003 in the
-   first stage and 0.0006 to 0.0015 in the others. The target is the filled box of each synthetic line and the area
-   around the strokes of each real one. The loss is binary cross-entropy, weighted by the inverse area of the line (0.6
-   to 6) and fourfold for pixels that are still incorrect, plus half the Dice loss. Lone letters have a weight of only
-   0.3: a missed text costs more than a marked letter. Gradients are clipped at a norm of
-   2. The final weights are the exponential moving average (0.999).
+6. **Change between frames.** 45% of the images are treated as part of a video and receive a fourth plane: how much
+   each pixel changes within 8 frames. The tissue moves and flickers, text and marks mostly stand still, and an ECG
+   grows from left to right. In 14% of the texts, the text itself appears, changes or moves. For the other images, this
+   plane is zero, as for a single image in the app.
+7. **Network.** Two 3 x 3 convolutions, the first with stride 2, then four stages of 4, 3, 4 and 2 inverted residual
+   blocks (32, 56, 88 and 120 channels, expansion 2, 3, 3 and 3, each stage with stride 2). More of the blocks work at
+   a quarter of the size than before, where a letter of 12 pixels is still 3 cells wide. In the first block after the
+   stride of each coarser stage, the depthwise convolution is the sum of a square, a horizontal and a vertical filter
+   (3 x 3, 1 x 7 to 1 x 11, and 7 x 1 to 11 x 1), because lines of text and curves are long and thin. The decoder adds
+   the stages from coarse to fine with 44 channels and separable convolutions. Batch normalization and ReLU throughout.
+   During training, a second output names what each cell shows: nothing, text, a lone letter, a curve or another mark.
+   The file does not contain it.
+8. **Optimization.** Batch size 32, AdamW (weight decay 0.01) and a one-cycle learning rate with the maximum of the
+   table above, and 10% of the steps as warm-up. The target is the filled box of each synthetic line and the area around
+   the strokes of each real one. The loss is binary cross-entropy, weighted by the inverse area of the line (0.6 to 6)
+   and fourfold for pixels that are still incorrect, plus half the Dice loss. Known places without text have a weight of
+   2, and ECG curves of 3. The second output adds 0.3 times its cross-entropy. Gradients are clipped at a norm of 2. The
+   final weights are the exponential moving average (0.999).
 
 ## Region detection
 

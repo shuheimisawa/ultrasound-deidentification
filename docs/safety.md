@@ -141,10 +141,10 @@ for graphics cards reports its use to Microsoft on Windows; the program switches
 ## Rationale for removing all burned-in text
 
 The program detects text but does not read it, so it cannot distinguish a name from a scanner setting. Removing all text
-usually causes little loss: of 1,977 complete DICOM files ([retained region](measurements.md#retained-region)), 766 had
-text inside the region and lost 0.6% of the region (median). Thirteen files lost more than 10%, and at most 36%: in 11
-of them, labels or measurements lie over the image, which is small in eight of these, and in two, drawn measurement
-lines were taken for text. Text may be retained if it is essential to the image and contains no identifier.
+usually causes little loss: of 1,977 complete DICOM files ([retained region](measurements.md#retained-region)), 831 had
+text inside the region and lost 0.6% of the region (median). Eleven files lost more than 10%, and at most 36%: in all
+of them, labels or measurements lie over the image, which is small in eight. Text may be retained if it is essential to
+the image and contains no identifier.
 
 - **Pixel size and frame rate are preserved without the text**, in the header of a DICOM file. Other settings, such as
   the frequency in MHz, are lost. PNG and AVI files contain no scale: if measurements are required, record the depth
@@ -158,7 +158,9 @@ lines were taken for text. Text may be retained if it is essential to the image 
 
 - **Text over tissue can be missed**, in particular if it is hardly brighter than the tissue. The rates are given in
   [Measurements](measurements.md#detection-of-burned-in-text). Handwriting was not tested.
-- **A lone letter usually remains visible.** It is treated as a mark, such as that of the probe, even if it is an initial.
+- **Lone letters count as text**, including the mark of the probe and the letters beside an ECG, because they cannot be
+  told from an initial. About one in eighteen remains visible. A lone *I*, *O* or *X* looks like a bar, a ring or a
+  cross, and is not a target of the detection.
 - **Only text is searched for.** Logos, barcodes and photographs inside the retained region are not the target of the
   detection, and their detection was not measured.
 - **The proposed region can cut off tissue directly below the probe**, such as the tip of a sector or the pleura: in 4
@@ -218,7 +220,7 @@ No real identifiers were used: all were synthetic, some of them drawn on public 
 | 1,200 compressed DICOM files, most of them damaged or with an incorrect header | the app continued, even when the library for rare compression formats terminated | `tests/test_files.py` for the typical ones |
 | A full disk, folders and files without access permission, files that change while being read, two simultaneous users | no earlier copy was lost, and every omission was reported | `tests/test_trouble.py` |
 | Names 3 to 5 of 255 gray levels brighter than a black screen | detected, and black in the copy | `tests/test_text_search.py`, `tests/test_cleaning.py` |
-| 1,998 files in imitated layouts of 35 scanners, with synthetic identifiers in the header, around the scan and on the tissue | header and surroundings: none missed; on the tissue: none of the typical and 0.5% of the difficult identifiers missed | [Measurements](measurements.md#detection-of-burned-in-text) |
+| 1,998 files in imitated layouts of 35 scanners, with synthetic identifiers in the header, around the scan and on the tissue | header and surroundings: none missed; on the tissue: none of the typical and 0.6% of the difficult identifiers missed | [Measurements](measurements.md#detection-of-burned-in-text) |
 | The ultrasound files of [MIDI-B](https://doi.org/10.7937/cf2p-aw56), the public benchmark for DICOM de-identification | no synthetic identifier was retained | `scripts/measure_midi_b.py` |
 
 If an identifier is found in a de-identified file, report it as described in [SECURITY.md](../SECURITY.md), and never

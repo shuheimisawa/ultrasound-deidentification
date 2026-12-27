@@ -4,6 +4,8 @@ A small network marks the lines of text. It was trained for this program on ultr
 many fonts, scripts, sizes, colors and directions (see `_models/README.md`). Of a video, it receives every fourth frame
 and, for every eight frames, the darkest and the brightest value of each pixel. Moving tissue becomes dark in the first,
 while a static name remains bright. The second shows what was on the empty part of the screen for a single frame only.
+With each picture, it receives how much every pixel changes within the eight frames: a name stands still, while an ECG
+is drawn from left to right.
 
 It also detects nearly black text on black, better than a person does: such text becomes legible in a brighter copy.
 
@@ -41,8 +43,9 @@ LARGEST, HIGHEST = 2.0, 1200
 # pictures with more, such as photos of a screen, only one is searched at a time. Full HD is below
 LARGE = 2_500_000
 # With more than 44 million, as from the camera of a phone, OpenCV crashes, and the app with it. So the network sees a
-# picture with more than TILE x TILE in tiles. A score depends on what is up to 265 pixels away: they overlap by more
-TILE, REACH = 4096, 288  # multiples of 32
+# picture with more than TILE x TILE in tiles. A score depends on what is up to 385 pixels away: they overlap by more
+TILE, REACH = 4096, 416  # multiples of 32
+PLANES = 4  # what the network sees: red, green and blue, and how much each pixel changes between the frames
 CELL = 4  # the network gives one score for 4 x 4 pixels
 LIKELY, SURE = 0.4, 0.6  # its score for text, from 0 to 1: of each cell, and on average in a line
 CERTAIN = 0.9  # the score of cells inside a line. Between two lines that touch, it is lower
@@ -186,11 +189,12 @@ def places(found: list[list[Box]]) -> dict[Box, list[int]]:
     return merged
 
 
-def text_boxes(picture: np.ndarray, marked: np.ndarray | None = None) -> list[Box]:
+def text_boxes(picture: np.ndarray, marked: np.ndarray | None = None, change: np.ndarray | None = None) -> list[Box]:
     """Boxes around the text in one picture, uint8 (H, W) or (H, W, 3).
 
     What is text inside these boxes becomes True in `marked`, bool (H, W). A slanted line fills only a part of its box,
     and lines that touch can form a frame around the ultrasound image, which must not become black with them.
+    `change`, uint8 (H, W): how much each pixel changes between the frames of a video, see `_change`.
     """
     marked = np.zeros(picture.shape[:2], bool) if marked is None else marked
     short_side, long_side = sorted(picture.shape[:2])
@@ -198,14 +202,14 @@ def text_boxes(picture: np.ndarray, marked: np.ndarray | None = None) -> list[Bo
     scales = [scale, scale / 2] if scale > LARGEST else [scale]
     while short_side * scales[-1] > HIGHEST:
         scales.append(scales[-1] / 2)
-    boxes = [box for scale in scales for box in _enlarged(picture, scale, marked)]
+    boxes = [box for scale in scales for box in _enlarged(picture, scale, marked, change)]
     return boxes if len(scales) == 1 else _joined(boxes)
 
 
-def _enlarged(picture: np.ndarray, scale: float, marked: np.ndarray) -> list[Box]:
+def _enlarged(picture: np.ndarray, scale: float, marked: np.ndarray, change: np.ndarray | None) -> list[Box]:
     h, w = picture.shape[:2]
     width, height = (max(32, 32 * round(side * scale / 32)) for side in (w, h))  # the network needs multiples of 32
-    score = _score(picture, width, height)
+    score = _score(picture, width, height, change)
     likely = score > LIKELY
     _, names, lines, _ = cv2.connectedComponentsWithStats(likely.astype(np.uint8))
     total = np.bincount(names.ravel(), score.ravel())
@@ -278,12 +282,28 @@ def _mark(cells: np.ndarray, cell: tuple[float, float], dark: np.ndarray, marked
     return x0 + left, y0 + top, x0 + left + wide, y0 + top + high
 
 
-def _score(picture: np.ndarray, width: int, height: int) -> np.ndarray:
+def beside(marked: np.ndarray, area: np.ndarray) -> np.ndarray:
+    """What becomes black of one place with text, bool (H, W), if `area`, bool (H, W), is retained.
+
+    Many scanners draw a lone letter next to the tip of the scan, the P of the probe. What is outside the area becomes
+    black anyway. If most of the letter is there, only half of the wide edge around it covers the tissue. A line of
+    text, which can be a name, keeps all of its edge.
+    """
+    h, w = marked.shape
+    if _is_line((0, 0, w, h)):
+        return marked
+    half = BLOCK // 2
+    disk = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * half + 1, 2 * half + 1))
+    inner = cv2.erode(np.pad(marked, half).astype(np.uint8), disk)[half:-half, half:-half] > 0
+    return marked & (~area | inner) if 2 * (inner & area).sum() < inner.sum() else marked
+
+
+def _score(picture: np.ndarray, width: int, height: int, change: np.ndarray | None = None) -> np.ndarray:
     """How likely each cell of a picture is text, 0 to 1, if the network sees the picture at this size."""
     is_large = width * height > LARGE
     with _large if is_large else contextlib.nullcontext():
         try:
-            seen = _as_seen(cv2.resize(picture, (width, height)))
+            seen = _as_seen(cv2.resize(picture, (width, height)), change)
             return _in_tiles(seen) if width * height > TILE * TILE else _answer(seen)
         finally:
             if is_large:  # also after a failure, or the thread would keep this memory until the folder is done
@@ -313,12 +333,14 @@ def _in_tiles(seen: np.ndarray) -> np.ndarray:
     return score
 
 
-def _as_seen(picture: np.ndarray) -> np.ndarray:
-    """A picture as the network wants it, float32 (1, 3, H, W), with its dark parts raised. Good until the next call in
-    this thread: with new memory for every picture, clearing that took longer than all the rest."""
+def _as_seen(picture: np.ndarray, change: np.ndarray | None = None) -> np.ndarray:
+    """A picture as the network wants it, float32 (1, PLANES, H, W), with its dark parts raised. The last plane is
+    `change`, or zero for a single picture. Good until the next call in this thread: with new memory for every picture,
+    clearing that took longer than all the rest."""
     planes = cv2.split(picture)
-    if getattr(_own, "input", np.empty(0)).shape != (1, 3, *picture.shape[:2]):
-        _own.input = np.empty((1, 3, *picture.shape[:2]), np.float32)
+    height, width = picture.shape[:2]
+    if getattr(_own, "input", np.empty(0)).shape != (1, PLANES, height, width):
+        _own.input = np.empty((1, PLANES, height, width), np.float32)
     brightest = planes[0] if len(planes) == 1 else cv2.max(cv2.max(planes[0], planes[1]), planes[2])
     around = cv2.dilate(brightest, np.ones((NEIGHBOURHOOD, NEIGHBOURHOOD), np.uint8))
     factor = cv2.LUT(around, RAISED)
@@ -326,16 +348,23 @@ def _as_seen(picture: np.ndarray) -> np.ndarray:
     for place, plane in zip(_own.input[0], planes):
         place[:] = cv2.multiply(plane, factor, dtype=cv2.CV_8U)
     if len(planes) == 1:
-        _own.input[0, 1:] = _own.input[0, 0]
+        _own.input[0, 1:3] = _own.input[0, 0]
+    if change is None:
+        _own.input[0, 3] = 0
+    else:
+        how = cv2.INTER_AREA if width < change.shape[1] else cv2.INTER_LINEAR
+        _own.input[0, 3] = cv2.resize(change, (width, height), interpolation=how)
     return _own.input
 
 
 def _with_text(seen: np.ndarray) -> np.ndarray:
     """A copy of what `_as_seen` gives, with text in it: the example for `graphics.prepare`. Of a large picture, only a
     part: the card would keep the memory for all of it, and the processor would need as much again beside the search."""
-    seen = seen[:, :, :LONG_SIDE, :LONG_SIDE]
+    seen = seen[:, :, :LONG_SIDE, :LONG_SIDE].copy()
     drawn = np.zeros(seen.shape[2:], np.uint8)
-    return np.maximum(seen, cv2.putText(drawn, "NAME 01", (8, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.8, 255, 2))
+    cv2.putText(drawn, "NAME 01", (8, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.8, 255, 2)
+    seen[:, :3] = np.maximum(seen[:, :3], drawn)
+    return seen
 
 
 def is_usable() -> bool:
@@ -371,7 +400,14 @@ def _is_line(box: Box) -> bool:
 
 def _in_part(part: np.ndarray, marked: np.ndarray | None) -> list[Box]:
     pictures = [part.min(axis=0), part.max(axis=0), *part[EVERY // 2 :: EVERY]] if len(part) > 1 else [part[0]]
-    return _joined([box for picture in pictures for box in text_boxes(picture, marked)])
+    change = _change(part)
+    return _joined([box for picture in pictures for box in text_boxes(picture, marked, change)])
+
+
+def _change(part: np.ndarray) -> np.ndarray | None:
+    """How much each pixel changes between these frames, uint8 (H, W): its largest value minus its smallest one, of the
+    color in which it changes most. None for a single frame."""
+    return _brightest_colour(cv2.absdiff(part.max(axis=0), part.min(axis=0))) if len(part) > 1 else None
 
 
 def _joined(boxes: list[Box]) -> list[Box]:

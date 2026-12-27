@@ -101,10 +101,10 @@ print(summary, summary.fields)
 | Component | Test | Result |
 |---|---|---|
 | New DICOM header | A synthetic identifier in each of about 3,700 attributes, in sequences, and in private attributes | none was transferred |
-| Text detection | Synthetic identifiers on the tissue, imitated layouts of 35 scanners: 1,700 typical ones; 1,549 difficult ones, such as faint or slanted text | **none missed; 0.5% missed** |
+| Text detection | Synthetic identifiers on the tissue, imitated layouts of 35 scanners: 1,700 typical ones; 1,549 difficult ones, such as faint or slanted text | **none missed; 0.6% missed** |
 | Public benchmark | Ultrasound files of [MIDI-B](https://doi.org/10.7937/cf2p-aw56), 4,537 header fields with synthetic identifiers | none was retained |
 | Scan region | 1,902 DICOM files with one ultrasound image, each from a different patient | **outline within 2% of the image width at every point in 89%, within 4% in 96%**; Dice 0.99 |
-| Speed | Cine loop of 1024 × 768 pixels, on the CPU | 13 ms per frame to read and detect, 7 ms to write and check |
+| Speed | Cine loop of 1024 × 768 pixels, uncompressed, on the CPU | 20 ms per frame to read and detect, 3 ms to write and check |
 
 [Measurements](docs/measurements.md) describes the methods and how to repeat them.
 

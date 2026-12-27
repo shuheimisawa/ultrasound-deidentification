@@ -165,6 +165,17 @@ def test_only_the_marks_of_a_text_become_black(tmp_path):
     assert _approved_as(item, frozenset()) != written  # or an earlier copy, with more of the text, would stay
 
 
+def test_the_letter_of_the_probe_beside_the_scan_hardly_covers_it(tmp_path):
+    marked = np.zeros((80, 100), bool)
+    marked[20:40, 42:62] = True  # a letter from 50 to 54 with an edge of 8 pixels
+    corners = {"upper_left": (56, 0), "upper_right": (100, 0), "lower_left": (56, 80), "lower_right": (100, 80)}
+    item = Item(tmp_path / "a", "", "photo", (80, 100), 1, corners, {(42, 20, 62, 40): [0]})
+    item._found = Found({}, None, packed(marked))
+    assert item.area[30, 56] and not item.keep[30, 42:58].any() and item.keep[30, 58:].all()
+    assert (item.keep == (item.area & ~item.black_text())).all()
+    assert not item.kept_with(None)[marked].any()  # with the whole image, all of the edge is black
+
+
 def test_a_slanted_name_costs_only_itself_and_the_next_session_knows_that(tmp_path):
     layer = Image.new("L", (320, 240))
     ImageDraw.Draw(layer).text((160, 120), "DOE JANE 0815", 255, ImageFont.load_default(18), anchor="mm")

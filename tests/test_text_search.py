@@ -15,7 +15,15 @@ from matplotlib import font_manager
 from PIL import Image, ImageDraw, ImageFont
 
 from ultrasound_deidentification import text_search
-from ultrasound_deidentification.text_search import NETWORKS, _joined, networks, places, text_boxes, text_in_frames
+from ultrasound_deidentification.text_search import (
+    NETWORKS,
+    _joined,
+    beside,
+    networks,
+    places,
+    text_boxes,
+    text_in_frames,
+)
 
 SIZE = 480, 640
 
@@ -124,6 +132,38 @@ def test_a_name_that_only_a_brighter_copy_would_show(ground, ink):
     letters = write(frames, "Mustermann 14.07.1958", (90, 120), ink)
     assert all(covered(letters, boxes) > 0.95 for boxes in text_in_frames(frames))
     assert covered(letters, text_boxes(np.repeat(frames[0, ..., None], 3, axis=2))) > 0.95
+
+
+def test_the_network_sees_how_much_each_pixel_changes(monkeypatch):
+    """The fourth plane: the largest minus the smallest value within eight frames, in the color that changes most."""
+    frames = np.full((9, 256, 1024, 3), 50, np.uint8)
+    frames[3, 100:120, 200:260, 1] = 170  # changes once by 120, and in another color by less
+    frames[5, 100:120, 200:260, 0] = 80
+    seen = []
+
+    def answer(blob: np.ndarray) -> np.ndarray:
+        seen.append(blob[0].copy())
+        return np.zeros((1, 1, blob.shape[2] // text_search.CELL, blob.shape[3] // text_search.CELL), np.float32)[0, 0]
+
+    monkeypatch.setattr(text_search, "_answer", answer)
+    monkeypatch.setattr(text_search, "NETWORKS", 1)
+    monkeypatch.setattr(text_search, "WITH_CARD", 1)
+    text_in_frames(frames)
+    expected = np.zeros((256, 1024), np.float32)
+    expected[100:120, 200:260] = 120
+    *of_the_first_eight, of_the_last = seen
+    assert len(of_the_first_eight) == 4 and all(np.array_equal(each[3], expected) for each in of_the_first_eight)
+    assert not of_the_last[3].any()  # a frame alone, as every single picture, changes nowhere
+    seen.clear()
+    text_boxes(frames[3])
+    assert not seen[0][3].any()  # also where the memory of the last picture is used again
+
+
+def test_the_change_is_enlarged_with_the_picture():
+    change = np.zeros((100, 200), np.uint8)
+    change[50:, :] = 200
+    seen = text_search._as_seen(np.zeros((400, 800), np.uint8), change)
+    assert seen.shape == (1, 4, 400, 800) and not seen[0, 3, :190].any() and (seen[0, 3, 210:] == 200).all()
 
 
 def test_dark_blocks_that_jpeg_leaves_around_tissue_are_no_text():
@@ -303,7 +343,7 @@ def test_tissue_is_not_taken_for_text():
 
 def search_with(scores: np.ndarray, monkeypatch) -> tuple[list, np.ndarray]:
     """What is found in a bright picture if the network gives these scores, (192, 256) for cells of 2.5 x 2.5 pixels."""
-    monkeypatch.setattr(text_search, "_score", lambda picture, width, height: scores)
+    monkeypatch.setattr(text_search, "_score", lambda *_: scores)
     marked = np.zeros(SIZE, bool)
     return text_boxes(np.full(SIZE, 200, np.uint8), marked), marked
 
@@ -378,7 +418,7 @@ def test_letters_that_the_network_misses_inside_a_line_become_black(is_upright, 
     """It once left "Maxi" in the middle of a long name. What lies between two lines of text stays."""
     scores = np.zeros((256, 256), np.float32)
     scores[100:105, 60:90] = scores[100:105, 105:140] = scores[115:120, 60:140] = 0.98
-    monkeypatch.setattr(text_search, "_score", lambda picture, width, height: scores.T if is_upright else scores)
+    monkeypatch.setattr(text_search, "_score", lambda *_: scores.T if is_upright else scores)
     marked = np.zeros((640, 640), bool)
     text_boxes(np.full(marked.shape, 200, np.uint8), marked)
     marked = marked.T if is_upright else marked
@@ -392,7 +432,7 @@ def test_a_gap_next_to_the_border_of_the_picture_becomes_black(turns, monkeypatc
     line[100:103, :60] = 0.98
     scores[:] = line
     scores[100:103, 4:11] = 0
-    monkeypatch.setattr(text_search, "_score", lambda picture, width, height: np.rot90(scores, turns))
+    monkeypatch.setattr(text_search, "_score", lambda *_: np.rot90(scores, turns))
     marked = np.zeros((1024, 1024), bool)
     text_boxes(np.full(marked.shape, 200, np.uint8), marked)
     assert marked[cv2.resize(np.rot90(line, turns), marked.shape) > 0.9].all()
@@ -402,7 +442,7 @@ def test_a_gap_next_to_the_border_of_the_picture_becomes_black(turns, monkeypatc
 def test_every_box_has_pixels_whatever_the_size_of_the_picture(shape, monkeypatch):
     """In a tiny picture, a mark can be smaller than a pixel. A box without any made the whole file fail."""
     rng = np.random.default_rng(0)
-    monkeypatch.setattr(text_search, "_score", lambda _, w, h: rng.random((h // 4, w // 4), np.float32) ** 0.2)
+    monkeypatch.setattr(text_search, "_score", lambda _, w, h, change: rng.random((h // 4, w // 4), np.float32) ** 0.2)
     marked = np.zeros(shape, bool)
     for x0, y0, x1, y1 in text_boxes(np.full(shape, 200, np.uint8), marked):
         assert marked[y0:y1, x0:x1].any()
@@ -440,6 +480,18 @@ def test_the_edge_grows_with_the_height_of_the_line(monkeypatch, rows, edge):
     scores[60 : 60 + rows, 40:120] = 0.9
     _, marked = search_with(scores, monkeypatch)
     assert 150 - np.flatnonzero(marked.any(axis=1))[0] == edge
+
+
+@pytest.mark.parametrize(
+    "width, first, black",
+    [(24, 16, 4), (24, 13, 7), (24, 11, 13), (24, 0, 24), (60, 50, 10), (6, 4, 2), (6, 0, 6)],
+    ids=["beside", "reaches in", "inside", "whole image", "line", "thin, beside", "thin, whole image"],
+)
+def test_only_a_lone_letter_beside_the_scan_loses_half_of_its_edge(width, first, black):
+    marked, area = np.ones((24, width), bool), np.zeros((24, width), bool)
+    area[:, first:] = True
+    left = beside(marked, area)
+    assert left[:, :first].all() and left[12, first:].sum() == black and not (left & ~marked).any()
 
 
 def test_a_slanted_name_does_not_take_its_whole_box():
@@ -482,7 +534,7 @@ def test_a_huge_picture_gets_the_same_scores_in_tiles(monkeypatch):
     whole = text_search._score(picture, 1920, 1664)
     sizes, answer = [], text_search._answer
     monkeypatch.setattr(text_search, "_answer", lambda seen: sizes.append(seen.shape[2:]) or answer(seen))
-    monkeypatch.setattr(text_search, "TILE", 1024)
+    monkeypatch.setattr(text_search, "TILE", 1280)
     tiles = text_search._score(picture, 1920, 1664)
-    assert len(sizes) == 20 and max(map(max, sizes)) <= 1024
+    assert len(sizes) == 20 and max(map(max, sizes)) <= 1280
     assert (whole > text_search.CERTAIN).sum() > 500 and np.abs(tiles - whole).max() < 1e-4

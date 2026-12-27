@@ -115,20 +115,21 @@ candidates were compared, always with the same fitting of the shape:
 
 **The upper border.** A deviation of less than 2% of the image width counts as correct above, but directly below the
 probe it can remove the tip of a sector or the pleura. The program therefore moves the upper border and the sides
-outward, as long as tissue is visible right behind them. The table shows how much of the visible tissue (gray level
-above 25) in the first 12% of the depth the proposed region omits, in the 1,976 of the complete DICOM files above that
-show an image. The limits of this step were set on 615 other images.
+outward, as long as tissue is visible right behind them. The table shows how much of the visible tissue in the first 12%
+of the depth the proposed region omits, in the 1,976 of the complete DICOM files above that show an image. Tissue is
+what is brighter than a gray level of 25, without text and without the thin lines that a scanner draws. The limits of
+this step were set on 615 other images.
 
 | Visible tissue below the probe that the region omits | Before | Present version |
 |---|---:|---:|
-| Median / mean | 2.4% / 3.1% | 0.5% / 1.1% |
-| Files in which more than 2% are omitted | 1,251 | 180 |
-| More than 10% | 55 | 12 |
-| More than 25% | 10 | 7 |
+| Median / mean | 1.2% / 1.6% | 0.0% / 0.3% |
+| Files in which more than 2% are omitted | 365 | 31 |
+| More than 5% | 59 | 10 |
+| More than 10% | 13 | 4 |
 
-- What counts as visible also includes lines that a scanner draws along the border of the image.
-- In most of the files with more than 10%, the proposed region has the wrong shape: a sector that is steered to one
-  side, a tip that is almost black, or an image that is upside down. A person has to correct these.
+- In no file does the region omit noticeably more than before (at most one percentage point).
+- In the files with more than 10%, the proposed region has the wrong shape: a sector whose tip is almost black, one that
+  is steered to one side, an image that is upside down, and a shape with more corners. A person has to correct these.
 - By the criterion of 2% of the image width, 255 of these files are now incorrect instead of 238. In the 24 regions that
   became too large, all of the added part is black or contains marks of the depth scale, but no text.
 

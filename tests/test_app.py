@@ -463,6 +463,16 @@ def test_overviews_show_letters_of_a_single_frame(cleaning):
     assert page.raw("GET", f"{page.path}frame/{i}/32")[0] == 404
 
 
+def remove(path):
+    """Windows deletes no file that is being read, as the app does ahead of the person, or a virus scanner."""
+    for _ in range(100):
+        try:
+            return path.unlink()
+        except PermissionError:
+            time.sleep(0.1)
+    path.unlink()
+
+
 @pytest.mark.parametrize("gone", [False, True])
 def test_a_file_that_was_damaged_after_loading_is_not_named(gone, cleaning, capfd):
     page, session = cleaning
@@ -470,7 +480,7 @@ def test_a_file_that_was_damaged_after_loading_is_not_named(gone, cleaning, capf
     for item in session.items:
         item.source.write_bytes(f"broken {SECRET}".encode())
         if gone:
-            item.source.unlink()
+            remove(item.source)
     for i, item in enumerate(session.items[:-1]):
         for address in ("open/{}", "frame/{}/0", "brightest/{}"):
             status, _, answer = page.raw("GET", page.path + address.format(i))

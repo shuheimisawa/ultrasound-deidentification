@@ -447,7 +447,7 @@ def test_a_small_window_leaves_room_for_names_and_pictures(visit, many):
         assert page.locator(".tile canvas").first.bounding_box()["height"] > 40
         if width > 500:
             assert page.locator("#scan-name").bounding_box()["width"] > 40
-            assert page.locator(".tile .name").first.bounding_box()["width"] > 40
+            assert page.locator(".tile .name").first.evaluate("name => name.scrollWidth <= name.clientWidth")
             for name in ("#one", "#all"):
                 page.locator(name).click(trial=True)
     page.set_viewport_size({"width": 1000, "height": 600})

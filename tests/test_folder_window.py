@@ -82,8 +82,10 @@ def test_the_chosen_folder_is_the_answer(tmp_path):
 
 def test_a_window_that_somebody_closes_gives_no_folder(monkeypatch):
     monkeypatch.setattr(folder_window, "SOON", 0)
-    failed = "import sys; sys.exit('execution error: User canceled. (-128)')"  # as on a Mac, and 1 as everywhere
-    assert FolderWindow(python(failed)).answer(20) == ""
+    closed = "import sys; sys.exit('execution error: User canceled. (-128)')"  # as on a Mac, and 1 as on Linux
+    if sys.platform == "win32":
+        closed = "pass"  # there, a program that fails was no window
+    assert FolderWindow(python(closed)).answer(20) == ""
 
 
 def test_a_window_that_never_opened_is_told_from_one_that_was_closed(monkeypatch):

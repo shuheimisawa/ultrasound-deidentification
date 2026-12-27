@@ -194,11 +194,14 @@ dialog h3 { font-size: 13px; font-weight: 600; margin-bottom: 9px; }
   #message { width: 220px; }
   aside .choice { flex-wrap: wrap; }  /* the side is too narrow for all shapes in one row */
 }
+/* The name of a file has a line of its own, above its buttons */
+@media (max-width: 1080px) and (min-height: 400px) {
+  .tile .about { flex-wrap: wrap; gap: 0 8px; padding: 4px 5px 4px 8px; }
+  .tile .name { flex-basis: calc(100% - 32px); }
+}
 /* A small window, or a large one at 200 %: the names of the files and all buttons need the room */
 @media (max-width: 800px) and (min-height: 400px) {
   #far { display: none; }
   #bar { display: flex; flex-wrap: wrap; justify-content: space-between; height: auto; padding: 4px 10px; }
-  .tile .about { flex-wrap: wrap; gap: 0 8px; padding: 4px 5px 4px 8px; }
-  .tile .name { flex-basis: calc(100% - 32px); }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }

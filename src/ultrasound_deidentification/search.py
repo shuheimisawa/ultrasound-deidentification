@@ -16,7 +16,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from ultrasound_deidentification import find_area, fit_area, geometry, text_search
+from ultrasound_deidentification import find_area, fit_area, geometry, text_search, whole_top
 from ultrasound_deidentification._slicer import image_area
 from ultrasound_deidentification._slicer.image_area import Corners, names_in
 from ultrasound_deidentification.tables import whole_or_nothing
@@ -39,7 +39,7 @@ class Found:
 
 def fingerprint() -> str:
     """Changes with everything that can change what is found in a file."""
-    used = [module.__file__ for module in (text_search, find_area, fit_area, image_area, geometry)]
+    used = [module.__file__ for module in (text_search, find_area, fit_area, whole_top, image_area, geometry)]
     used += [text_search.MODEL, find_area.MODEL]
     return " ".join([cv2.__version__, *(digest_of(Path(path)) for path in used if Path(path).exists())])
 

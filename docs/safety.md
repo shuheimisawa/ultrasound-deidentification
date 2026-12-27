@@ -161,6 +161,9 @@ lines were taken for text. Text may be retained if it is essential to the image 
 - **A lone letter usually remains visible.** It is treated as a mark, such as that of the probe, even if it is an initial.
 - **Only text is searched for.** Logos, barcodes and photographs inside the retained region are not the target of the
   detection, and their detection was not measured.
+- **The proposed region can cut off tissue directly below the probe**, such as the tip of a sector or the pleura: in 12
+  of 1,976 files, more than a tenth of the visible tissue there ([measurements](measurements.md#retained-region)).
+  Compare the upper border with the original before approval.
 - **Very large letters can be missed.** Letters up to a tenth of the shorter side of the image are found, in tests with
   images of up to 4,000 x 3,000 pixels. Larger ones are not found reliably. The text of a scanner has about a fiftieth
   of the height.

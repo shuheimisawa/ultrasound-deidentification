@@ -33,6 +33,7 @@ from ultrasound_deidentification._slicer.image_area import (
 )
 from ultrasound_deidentification.fit_area import fit_area, fit_pair, overlap, suits
 from ultrasound_deidentification.text_search import Box
+from ultrasound_deidentification.whole_top import with_whole_top
 
 MODEL = Path(__file__).parent / "_models" / "ultrasound_area.onnx"
 SIDE = 256  # pixels: the square that the network sees
@@ -101,7 +102,8 @@ def by_network(picture: np.ndarray) -> Corners | None:
     # What counts is the area that its corners give, and not what was fitted: some shapes cannot be told by four corners
     if best.score < FOUND or suits(best.corners, best.level, picture.shape) < AS_SEEN:
         return None
-    return turned_over(best.corners, (len(picture) - 1) / 2) if is_over else _to_the_end(best.corners, picture)
+    corners = turned_over(best.corners, (len(picture) - 1) / 2) if is_over else _to_the_end(best.corners, picture)
+    return with_whole_top(corners, picture)
 
 
 def _to_the_end(corners: Corners, picture: np.ndarray) -> Corners:
@@ -130,7 +132,7 @@ def in_layout(picture: np.ndarray, upside_down: bool, two: bool) -> Corners | No
         return None
     if two and SECOND not in corners:  # the other one is dark. Each probe is in the middle of its room
         corners |= {SECOND: (2 * (fan.apex_x - max(0.0, corners["lower_left"][0])), 0.0)}
-    return turned_over(corners, (len(picture) - 1) / 2) if upside_down else corners
+    return with_whole_top(turned_over(corners, (len(picture) - 1) / 2) if upside_down else corners, picture)
 
 
 def _upright(picture: np.ndarray, two: bool | None = None) -> Proposal:

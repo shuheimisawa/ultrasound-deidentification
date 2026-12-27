@@ -113,6 +113,24 @@ candidates were compared, always with the same fitting of the shape:
 - Two earlier candidates with the same encoder and fewer training images did not meet the criteria for a replacement.
 - The simple rules that are used without a network were incorrect in 39% of test 1.
 
+**The upper border.** A deviation of less than 2% of the image width counts as correct above, but directly below the
+probe it can remove the tip of a sector or the pleura. The program therefore moves the upper border and the sides
+outward, as long as tissue is visible right behind them. The table shows how much of the visible tissue (gray level
+above 25) in the first 12% of the depth the proposed region omits, in the 1,976 of the complete DICOM files above that
+show an image. The limits of this step were set on 615 other images.
+
+| Visible tissue below the probe that the region omits | Before | Present version |
+|---|---:|---:|
+| Median / mean | 2.4% / 3.1% | 0.5% / 1.1% |
+| Files in which more than 2% are omitted | 1,251 | 180 |
+| More than 10% | 55 | 12 |
+| More than 25% | 10 | 7 |
+
+- In most of the files with more than 10%, the proposed region has the wrong shape: a sector that is steered to one
+  side, a tip that is almost black, or an image that is upside down. A person has to correct these.
+- By the criterion of 2% of the image width, 255 of these files are now incorrect instead of 238. In the 24 regions that
+  became too large, all of the added part is black or contains marks of the depth scale, but no text.
+
 **Two images side by side.** The program also fits the output of the network to the same shape twice, and searches the
 line between two images. In tests 3 and 4 and the final test, none of 491 single images was taken for two, and 7 of 16
 screens with several images were recognized as two. If more than two images are on the screen, a person has to set the

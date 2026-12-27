@@ -51,11 +51,11 @@ changes named below the tables, so the present numbers are not those of an indep
 |---|---:|---:|---:|
 | Files | 1,902 | 975 | 927 |
 | Region proposed | 1,901 | 974 | 927 |
-| Incorrect: border deviates by more than 2% of the image width (95% CI) | **11.1%** (9.7 to 12.5) | 7.0% (5.4 to 8.6) | 15.4% (13.2 to 17.8) |
-| By more than 4% | 3.5% | 3.4% | 3.7% |
+| Incorrect: border deviates by more than 2% of the image width (95% CI) | **11.7%** (10.3 to 13.1) | 7.1% (5.5 to 8.7) | 16.5% (14.2 to 19.0) |
+| By more than 4% | 3.7% | 3.4% | 4.0% |
 | By more than 10% | 0.8% | 0.6% | 1.1% |
-| Too large at any point / too small at any point | 5.3% / 6.4% | 3.8% / 3.9% | 6.8% / 9.0% |
-| Dice / IoU of the region | 0.991 / 0.983 | 0.989 / 0.981 | 0.993 / 0.986 |
+| Too large at any point / too small at any point | 6.1% / 6.0% | 4.1% / 3.5% | 8.2% / 8.7% |
+| Dice / IoU of the region | 0.992 / 0.986 | 0.991 / 0.983 | 0.994 / 0.988 |
 
 | Whole program | Result |
 |---|---|
@@ -68,7 +68,7 @@ changes named below the tables, so the present numbers are not those of an indep
 - The names had been removed from the images before their publication, so this test cannot show how many are found.
 - 75% of the files are from Philips scanners. AI annotators marked the true regions, two for each file and a third where
   they disagreed.
-- Incorrect by discipline: abdomen 8.7%, obstetrics and gynecology 5.4%, heart 20.1%.
+- Incorrect by discipline: abdomen 9.4%, obstetrics and gynecology 5.7%, heart 20.8%.
 - Changes after the earlier version: where the region network is uncertain, a region that omits more than 15% of what
   the network has marked is replaced. In four files whose image had been omitted entirely, 12 to 30% of it are omitted
   now. The text network was replaced, and the shape of the text becomes black instead of a box around it.
@@ -126,6 +126,7 @@ show an image. The limits of this step were set on 615 other images.
 | More than 10% | 55 | 12 |
 | More than 25% | 10 | 7 |
 
+- What counts as visible also includes lines that a scanner draws along the border of the image.
 - In most of the files with more than 10%, the proposed region has the wrong shape: a sector that is steered to one
   side, a tip that is almost black, or an image that is upside down. A person has to correct these.
 - By the criterion of 2% of the image width, 255 of these files are now incorrect instead of 238. In the 24 regions that

@@ -206,14 +206,20 @@ def _enlarged(picture: np.ndarray, scale: float, marked: np.ndarray) -> list[Box
     h, w = picture.shape[:2]
     width, height = (max(32, 32 * round(side * scale / 32)) for side in (w, h))  # the network needs multiples of 32
     score = _score(picture, width, height)
-    _, names, lines, _ = cv2.connectedComponentsWithStats((score > LIKELY).astype(np.uint8))
+    likely = score > LIKELY
+    _, names, lines, _ = cv2.connectedComponentsWithStats(likely.astype(np.uint8))
     total = np.bincount(names.ravel(), score.ravel())
+    is_sure = total >= SURE * lines[:, cv2.CC_STAT_AREA]
+    # Speckle can resemble faint text, but is not SURE on average. If such an area surrounds a line of which the network
+    # is certain, the line counts nevertheless
+    likely &= is_sure[names] | (score > CERTAIN)
+    _, names, lines, _ = cv2.connectedComponentsWithStats(likely.astype(np.uint8))
     _, faint = cv2.connectedComponents((score > FAINT).astype(np.uint8))
     across, down = CELL * w / width, CELL * h / height
     sure, pieces = np.zeros(score.shape, bool), []
     lying, standing = np.zeros((2, *score.shape), np.uint8)  # those of them that are not slanted, by their direction
     for number, (x, y, line_w, line_h, area) in enumerate(lines[1:].tolist(), 1):
-        if area < 3 or total[number] < SURE * area:  # a few pixels are no letter, and speckle can resemble faint text
+        if area < 3:  # a few pixels are no letter
             continue
         edge = EDGE * min(line_w * across, line_h * down) + 2
         box = (

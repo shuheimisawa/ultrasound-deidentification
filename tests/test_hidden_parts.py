@@ -32,7 +32,7 @@ from ultrasound_deidentification.hidden_parts import (
 from ultrasound_deidentification.privacy_check import HARMLESS_VALUES, find_patient_details
 
 NAME = b"MUSTERMANN ERIKA"
-GREY = np.pad(np.full((60, 200), 80, np.uint8), 20)
+GREY = cv2.blur(np.pad(np.full((60, 200), 80, np.uint8), 20), (9, 9))  # JPEG leaves traces at a sharp corner
 PICTURE = Image.fromarray(GREY)
 OURS = "patient000001_aaaaaaaa"
 

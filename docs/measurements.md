@@ -61,8 +61,8 @@ changes named below the tables, so the present numbers are not those of an indep
 |---|---|
 | Files opened | 1,980 of 1,980 |
 | De-identified copies written | 1,977. In three files no region was proposed |
-| Part of the region that was removed as text | 0.6% on average; more than 10% in 10 files |
-| Residual-identifier check of the copies | nothing in the headers; 68 places in the images, all inspected: ECG curves, focus and depth marks, calipers, single characters and speckle |
+| Part of the region that was removed as text | 0.5% on average; more than 10% in 13 files |
+| Residual-identifier check of the copies | nothing in the headers; 46 places in the images, all inspected: ECG curves, focus and depth marks, measurement lines, single characters and speckle |
 | Text left in the copies of the earlier version, searched by AI reviewers | no name, date or number of a patient. 12 of 12 names inserted as a control were found |
 
 - The names had been removed from the images before their publication, so this test cannot show how many are found.
@@ -149,37 +149,57 @@ region was approved unchanged. The detection supports the reviewer and does not 
 two of which are unsupported (24 files, all rejected). They contain synthetic identifiers in the header, around the scan
 and on the tissue, drawn by software. The images are public. The text networks were trained with neither their sources
 nor their 54 fonts; the region network was trained on images from six of the seven sources. Two earlier sets of the same
-kind were used for development. This one was opened once, when the program was finished, to compare the present text
-network with the previous one in the same program. The generator is not in the repository.
+kind were used for development. This one was applied to three text networks in turn, once each when it was final; the
+table compares the last two in the same program. No image or result of it was used for the training. The generator is not in the repository.
 
 | Identifiers | Number | Missed, previous network | Missed, present network (95% CI) |
 |---|---:|---:|---:|
-| Within the scan, typical: at least 10 pixels high, horizontal, clear contrast | 1,700 | 1 | **0 (0.0%, 0.0 to 0.2)** |
-| Within the scan, difficult: at least one of the properties below | 1,549 | 16 | **10 (0.6%, 0.4 to 1.2)** |
+| Within the scan, typical: at least 10 pixels high, horizontal, clear contrast | 1,700 | 0 | **0 (0.0%, 0.0 to 0.2)** |
+| Within the scan, difficult: at least one of the properties below | 1,549 | 10 | **8 (0.5%, 0.3 to 1.0)** |
 | Around the scan | 3,637 | 0 | **0 (0.0%, 0.0 to 0.1)** |
 | In the header, the metadata or the file name | 1,974 files | 0 | **0 (0.0%, 0.0 to 0.2)** |
 
 | Difficult property (an identifier can have two) | Number | Missed, previous network | Missed, present network |
 |---|---:|---:|---:|
-| Faint: contrast of 12 to 56 of 255 gray levels, median 31 | 245 | 12 | 9 (3.7%) |
-| Upside down | 121 | 0 | 2 (1.7%) |
-| Visible in a few frames of a cine loop | 86 | 1 | 1 (1.2%) |
-| Slanted | 243 | 3 | 1 (0.4%) |
-| Vertical | 270 | 6 | 1 (0.4%) |
-| Very small: 5 to 9 pixels high | 246 | 2 | 0 |
-| Arabic, Cyrillic, Devanagari, Greek, Hebrew, Chinese, Japanese, Korean or Thai script | 133 | 1 | 0 |
-| Moving with the image | 89 | 1 | 0 |
+| Faint: contrast of 12 to 56 of 255 gray levels, median 31 | 245 | 9 | 8 (3.3%) |
+| Vertical | 270 | 1 | 2 (0.7%) |
+| Slanted | 243 | 1 | 1 (0.4%) |
+| Upside down | 121 | 2 | 0 |
+| Visible in a few frames of a cine loop | 86 | 1 | 0 |
+| Very small: 5 to 9 pixels high | 246 | 0 | 0 |
+| Arabic, Cyrillic, Devanagari, Greek, Hebrew, Chinese, Japanese, Korean or Thai script | 133 | 0 | 0 |
+| Moving with the image | 89 | 0 | 0 |
 | On the brightest tissue | 105 | 0 | 0 |
 | At the border of the scan | 135 | 0 | 0 |
 | Visible in one frame of a cine loop | 94 | 0 | 0 |
 
-- Nine of the ten missed identifiers are faint. The tenth has a clear contrast: the slanted name *Al*, two letters, in 4
-  of 30 frames.
-- In 350 files without identifiers, the detection removed 0.1% of the scan on average, and 6.7% at most.
-- The criteria for replacing the network were written down before the set was opened. The present network met those on
-  missed identifiers, but not the one on the image: in the files without identifiers, 0.5437 instead of 0.5413% of the
-  scan became black, together with what the proposed region omits (difference 0.002 percentage points, 95% CI -0.060 to
-  0.065). The maintainer decided to use it nevertheless, because it misses fewer identifiers.
+- All eight missed identifiers are faint.
+- In 350 files without identifiers, the detection removed 0.04% of the scan on average, and 4.3% at most.
+- The criteria for replacing the network were written down before the set was first opened: no more missed identifiers,
+  neither typical nor difficult, and no more of the image removed in the files without identifiers. The present network
+  met all of them. In those files, 0.50 instead of 0.54% of the scan became black, together with what the proposed region
+  omits.
+
+**Published images.** Text that scanners and authors wrote into real images, and marks that are no text. The networks
+were not trained on these images, and they were opened once, for the final network. AI models marked the text.
+
+| | Previous network | Present network |
+|---|---:|---:|
+| Text missed, 128 images of case reports with 1,393 texts | 185 (13.3%) | **32 (2.3%)** |
+| Text missed, 15 images of liver examinations with 161 texts | 7 | 6 |
+| Places marked by mistake in these 143 images | 20 | 20 |
+| Echocardiography loops in which the ECG or marks near it became black, of 110 | 12 | 9 |
+
+**Marks and short names**, drawn on images. They were used to choose between versions, so the numbers may be slightly too
+favorable:
+
+| | Number | Previous network | Present network |
+|---|---:|---:|---:|
+| Lone letters and probe marks taken for text | 417 | 327 | 35 |
+| Calipers, bars, scales, crosses and focus marks taken for text | about 1,270 | 61 | 14 |
+| Names of two letters with an *I*, such as *LI*, standing alone, missed | 1,500 | 2.9% | 2.7% |
+
+A lone initial far from the rest of a name can remain visible, because a lone letter is treated as a mark.
 
 **MIDI-B**, the public benchmark for the de-identification of DICOM files
 ([doi:10.7937/cf2p-aw56](https://doi.org/10.7937/cf2p-aw56)). Its files contain synthetic identifiers, and The Cancer
@@ -215,14 +235,12 @@ uv run python scripts/measure_text_search.py FOLDER
 
 | Color of the text | Identifiers | Missed |
 |---|---:|---:|
-| White | 400 | 0 |
-| White, less than 40 of 255 gray levels brighter than the tissue (part of the above) | 27 | 0 |
-| Yellow, green, cyan, orange, blue and magenta, 300 of each (`--colour`) | 1,800 | 0 |
-| Red | 300 | 3 (1.0%, 95% CI 0.3 to 2.9) |
+| White | 400 | 1 |
+| White, less than 40 of 255 gray levels brighter than the tissue (part of the above) | 27 | 1 |
+| Yellow, green, cyan, orange and magenta, 300 of each (`--colour`) | 1,500 | 0 |
+| Blue | 300 | 2 |
+| Red | 300 | 1 |
 | No text | 400 images | 0 detections |
-
-Of the three missed red identifiers, two were 10 pixels high and nearly illegible after JPEG compression. Of the third,
-28 pixels high, two of nine letters remained visible.
 
 ## Processing time and memory
 
@@ -240,9 +258,9 @@ the first of them is shown:
 | Check the copies | 28.1 s | 3.9 s |
 | Highest memory of the program | 2.3 GB | 3.0 GB |
 
-Both ways gave the same findings: the same text in all 40 files, pixel for pixel, and regions whose corners differed by
-at most 0.001 pixels. In 4.27 million cells of real images, no score of the card fell on another side of a threshold
-than that of the processor, and the largest difference was 0.00002.
+Both ways gave the same findings: the same text in all 40 files, and regions whose corners differed by at most 0.003
+pixels, which changed one pixel in each of three files. In 6.74 million cells of real images, no score of the card fell
+on another side of a threshold than that of the processor, and the largest difference was 0.00004.
 
 **Opening a file from the list.** From the click until its first frame is on the screen, in Chromium on the same
 computer, once each. The compressed files have 64 to 200 frames with 1024 x 768 pixels:
@@ -302,6 +320,7 @@ images of the two networks.
 | Liver and gallbladder, curvilinear transducer | LUS-7Seg, patients 2093 to 2255, [doi:10.17632/cwc37g672d.1](https://doi.org/10.17632/cwc37g672d.1) | CC BY 4.0 |
 | Echocardiography, phased-array transducer | Leclerc et al. (2019), [CAMUS](https://www.creatis.insa-lyon.fr/Challenge/camus/), [doi:10.1109/TMI.2019.2900516](https://doi.org/10.1109/TMI.2019.2900516) | CC BY-NC-SA 4.0, non-commercial use only |
 | Complete DICOM files | [Clinical Ultrasound Image Repository](https://registry.opendata.aws/clinical-ultrasound-image-data/), University of Iowa, managed by the MONAI Development Team | CC BY-NC 4.0, non-commercial use only |
+| Published images | Case reports and [B-mode-and-CEUS-Liver](../src/ultrasound_deidentification/_models/README.md), images that were set aside from those of the training | CC BY 4.0, 3.0, 2.5 and 2.0 |
 | De-identification benchmark | [MIDI-B](https://doi.org/10.7937/cf2p-aw56), The Cancer Imaging Archive | CC BY 4.0 |
 | Tissue of the synthetic screens: liver mass | Xu et al. (2022), [doi:10.5281/zenodo.7272660](https://doi.org/10.5281/zenodo.7272660) | CC BY 4.0 |
 | Leg veins | Didaskalou et al. (2025), ThrombUS+, [doi:10.5281/zenodo.17664207](https://doi.org/10.5281/zenodo.17664207) | CC BY 4.0 |

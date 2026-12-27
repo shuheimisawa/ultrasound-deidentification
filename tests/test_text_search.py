@@ -320,6 +320,16 @@ def test_marks_around_the_scan_leave_the_scan_visible(monkeypatch):
     assert len(boxes) == 1 and marked[in_pixels(scores > 0)].all() and not marked[65:410, 65:560].any()
 
 
+def test_a_certain_line_counts_also_in_an_area_that_is_uncertain(monkeypatch):
+    scores = np.zeros((192, 256), np.float32)
+    scores[60:140, 40:220] = 0.5  # alone, this is no text: speckle can look like that
+    assert not search_with(scores, monkeypatch)[0]
+    line = np.zeros(scores.shape, bool)
+    line[100:106, 80:160] = True
+    scores[line] = 0.99
+    assert search_with(scores, monkeypatch)[1][in_pixels(line)].all()
+
+
 def test_the_faint_end_of_a_line_belongs_to_it(monkeypatch):
     scores = np.zeros((192, 256), np.float32)
     scores[50:56, 40:80], scores[50:56, 80:110] = 0.9, 0.1
@@ -420,7 +430,7 @@ def test_no_trace_of_a_name_stays_beside_it_on_a_black_screen(quality):
     screen = cv2.imdecode(cv2.imencode(".jpg", np.array(screen), [cv2.IMWRITE_JPEG_QUALITY, quality])[1], 0)
     marked = np.zeros(SIZE, bool)
     boxes = text_boxes(screen, marked)
-    assert len(boxes) == 8 and not screen[~marked].any()
+    assert len(boxes) >= 8 and not screen[~marked].any()  # traces may get a box of their own
 
 
 @pytest.mark.parametrize("rows, edge", [(3, 3), (20, 10)])

@@ -10,9 +10,9 @@ The networks are part of the package, so it works without an internet connection
 |---|---|
 | Architecture | Fully convolutional encoder-decoder with 0.52 million parameters (2.1 MB), one score for 4 x 4 pixels |
 | Authors | This project, see [training procedure](#training-procedure-of-the-text-detection) |
-| Training data | 8,138 public ultrasound images from the sources below, with synthetic text and with the settings that scanners write into the image. No real identifiers |
+| Training data | 11,049 public ultrasound images from the sources below, with synthetic text and with the text that scanners and authors wrote into them. The identifiers are synthetic, apart from dates, numbers and names that remain visible in single published case reports. The network learns where text is, not what it says |
 | Performance | See [measurements.md](../../../docs/measurements.md#detection-of-burned-in-text) |
-| SHA-256 | `059c409a1ff17bb8760dc4d6aaf3e90ac0dacee6180db3d94a7a8235fd93ece7` |
+| SHA-256 | `1af966602088220cad5bb211a95136ff95120a01345f8155abda46d6b60d0b88` |
 | License | Apache 2.0, as the rest of the project |
 
 | Source | Images | Authors | License |
@@ -26,51 +26,69 @@ The networks are part of the package, so it works without an internet connection
 | [Common Carotid Artery Ultrasound Images](https://doi.org/10.17632/d4xt63mgjm.1) | 268 | Momot, 2022 | CC BY 4.0 |
 | [BiElast-CTS](https://doi.org/10.6084/m9.figshare.32316171) | 147 | Mohebbi, 2026 | CC BY 4.0 |
 | [CMB-LCA](https://doi.org/10.7937/3CX3-S132), [CMB-MEL](https://doi.org/10.7937/GWSP-WH72), [CMB-CRC](https://doi.org/10.7937/DJG7-GZ87), [CMB-BRCA](https://doi.org/10.7937/dx22-8j71), [CPTAC-PDA](https://doi.org/10.7937/K9/TCIA.2018.SC20FO18), [CPTAC-UCEC](https://doi.org/10.7937/K9/TCIA.2018.3R3JUISW), [CPTAC-AML](https://doi.org/10.7937/TCIA.2019.B6FOE619), [CPTAC-STAD](https://doi.org/10.7937/jw9a-8k71), [VAREPOP-APOLLO](https://doi.org/10.7937/ghkn-md15): color Doppler, spectral Doppler and B-mode images of 35 patients, and combined frames of 39 cine loops | 1,408 | See [region detection](#region-detection) | CC BY 4.0 |
+| Figures of 1,392 case reports in [PubMed Central](https://pmc.ncbi.nlm.nih.gov/tools/openftlist/): echocardiography, spectral Doppler and M-mode, many with an ECG curve, calipers, arrows and labels | 2,189 | See the [list of articles](../../../docs/training_case_reports.csv) | CC BY, version 2.0 to 4.0, as listed |
+| [B-mode-and-CEUS-Liver](https://doi.org/10.7937/TCIA.2021.v4z7-tc39), 79 patients | 722 | Eisenbrey, Lyshchik and Wessner, 2021, The Cancer Imaging Archive | CC BY 4.0 |
 | [NInFEA](https://doi.org/10.13026/c4n5-3b04), fetal spectral Doppler | 60 | Pani et al., 2020, PhysioNet | Open Data Commons Attribution License 1.0 |
 | [Impact of pulsed-wave-Doppler velocity-envelope extraction techniques](https://doi.org/10.17632/pg2djw3sjc.1), fetal spectral Doppler | 43 | Sulas et al., 2021 | CC BY 4.0 |
 
 ### Training procedure of the text detection
 
-The scripts are not in the repository; the settings are listed here. Training took 174,000 steps in six stages (40,000,
-36,000, 8,000, 40,000, 20,000 and 30,000), about 3 hours on an RTX 5080. Each stage continued with the weights of the
-one before. The first stage had neither Doppler images nor real text; the settings below are those of the last one.
+The scripts are not in the repository; the settings are listed here. Training took 674,000 steps in 18 stages of 8,000
+to 48,000 steps, about 9 hours on an RTX 5080. Each stage continued with the weights of the one before, one of them
+with a weighted average of the two before. After 188,000 steps, 1,321 of the older images were set aside to compare the
+later stages. The case reports and the liver images were added after 254,000 steps. The settings below are those of the
+last stage.
 
-1. **Existing text** in the images was located with the text detector of PP-OCRv3
-   ([arXiv:2206.03001](https://arxiv.org/abs/2206.03001)) and with the network of the first stage. 24,873 lines of
-   scanner settings in 4,783 images serve as examples of text. Places where it is uncertain whether they are text are
-   excluded from the loss.
+1. **Existing text and marks.** The network learns from real text, and from real marks that are no text.
+   - In the older images, text was located with the text detector of PP-OCRv3
+     ([arXiv:2206.03001](https://arxiv.org/abs/2206.03001)) and with the network of the first stage, and corrected:
+     17,023 lines in 3,997 images.
+   - In 1,237 of the new images, AI models marked every text, sign and uncertain place, and checked each other's marks:
+     13,354 lines.
+   - In the other 1,674, an earlier stage marked what it was certain about, and AI models decided about 9,398 of the
+     11,383 places in between: 15,280 lines.
+   - Lone letters, such as the *P* of the probe or a panel letter *A*, are taught as no text, like ECG curves, arrows,
+     calipers and tissue: 6,280 places that an earlier stage took for text or was uncertain about. Signs of two
+     characters, such as *M3*, resemble initials and are excluded from the loss, like single digits and places that
+     remain uncertain. Numbers of several digits count as text.
 2. **Backgrounds** of 512 x 512 pixels, generated anew for every second step and mirrored or transposed for the next:
 
    | Share | Background |
    |---:|---|
-   | 56% | Sections of B-mode images, enlarged 0.6 to 1.9 times from a long side of at least 800 pixels; a quarter of them around real text or around places that an earlier stage took for text |
-   | 16% | Sections of images with color or spectral Doppler |
-   | 3% | The darkest or brightest value of 8 frames of a real cine loop |
-   | 5% | Spectral Doppler curves on black, real or synthetic |
-   | 10% | Synthetic speckle |
-   | 6% | The darkest or brightest value of 3 to 8 frames of synthetic, moving tissue |
-   | 4% | Empty screens with bars |
+   | 34% | Sections of the case reports and liver images; half of them around places that an earlier stage judged incorrectly |
+   | 37% | Sections of the B-mode images, enlarged 0.6 to 1.9 times from a long side of at least 800 pixels; a quarter of them around real text or around places that an earlier stage took for text |
+   | 11% | Sections of the older images with color or spectral Doppler |
+   | 2% | The darkest or brightest value of 8 frames of a real cine loop |
+   | 3% | Spectral Doppler curves on black, real or synthetic |
+   | 7% | Synthetic speckle |
+   | 4% | The darkest or brightest value of 3 to 8 frames of synthetic, moving tissue |
+   | 3% | Empty screens with bars |
 
    Random mirroring, brightness, contrast and tint, synthetic color Doppler, and very bright echoes. In 22%, the darkest
    or brightest value of 3 to 8 shifted and noisy copies, as in the search of a cine loop.
-3. **Text.** 78% of the images contain 1 to 7 synthetic texts: names, dates, numbers, scanner settings and anatomical
-   terms in 85 Latin font files, and 22% in one of 24 other scripts. 22% of the texts are blocks of 2 to 5 lines, some
-   with a frame or with lines between the rows. The height is 6 to 64 pixels. 60% are horizontal, 16% vertical, 4%
-   upside down, and the others are rotated by random angles. The text is white, gray, colored, of the same brightness as
-   the tissue, dark, or nearly black on black; opaque or transparent; with an outline, a shadow, a box or without;
-   smooth or pixelated. Lines without a visible contrast are excluded from the loss.
-4. **Marks without text** in half of the images: calipers, dotted lines, rulers, arrows, frames, ellipses, ECG curves
-   and black boxes.
+3. **Text.** 21% of the images are practice boards: 1 to 4, or up to 64, lone letters, pairs of letters and short numbers
+   on tissue, speckle or a uniform area, so that only their shapes tell a name such as *LI* from a mark such as *M*. Of
+   the others, two thirds contain 1 to 7 synthetic texts: names, dates, numbers, scanner settings and anatomical terms
+   in 85 Latin font files, and about 30% in one of 24 other scripts. A quarter of the texts are blocks of 2 to 5 lines,
+   some with a frame or with lines between the rows. The height is 6 to 64 pixels, and up to 110 in 3%. Half are
+   horizontal, 16% are slanted by 4 to 40 degrees, and the others are vertical, upside down or rotated by random angles.
+   The text is white, gray, colored, of the same brightness as the tissue, dark, or nearly black on black; opaque or
+   transparent; with an outline, a shadow, a box or without; smooth or pixelated. 18% of the single Latin lines have only
+   two or three letters, and 9% have wide gaps. Lines without a visible contrast are excluded from the loss.
+4. **Marks without text** in most images without real text: calipers, dotted lines, rulers, arrows, frames, ellipses,
+   black boxes, colored patches, ECG curves, graphs, scales, focus marks, and lone letters with or without a bar as at
+   the top of a scan.
 5. **Degradation:** resampling, blur, noise and JPEG compression (quality 25 to 96). Nearly black areas are raised as in
    `text_search.py`.
 6. **Network.** Two 3 x 3 convolutions, the first with stride 2, then four stages of 2, 3, 4 and 2 inverted residual
    blocks (32, 56, 96 and 144 channels, expansion 3, each stage with stride 2). The decoder adds the stages from coarse
    to fine with 40 channels and separable convolutions. Batch normalization and ReLU throughout.
 7. **Optimization.** Batch size 32, AdamW (weight decay 0.01) and a one-cycle learning rate of at most 0.003 in the
-   first stage and 0.0012 to 0.0015 in the others. The target is the filled box of each line. The loss is binary
-   cross-entropy, weighted by the inverse area of the line (0.6 to 5) and fourfold for pixels that are still incorrect,
-   plus half the Dice loss. Gradients are clipped at a norm of 2. The final weights are the exponential moving average
-   (0.999).
+   first stage and 0.0006 to 0.0015 in the others. The target is the filled box of each synthetic line and the area
+   around the strokes of each real one. The loss is binary cross-entropy, weighted by the inverse area of the line (0.6
+   to 6) and fourfold for pixels that are still incorrect, plus half the Dice loss. Lone letters have a weight of only
+   0.3: a missed text costs more than a marked letter. Gradients are clipped at a norm of
+   2. The final weights are the exponential moving average (0.999).
 
 ## Region detection
 

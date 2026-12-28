@@ -136,7 +136,9 @@ can open the folder from Python 3.12.4 on; with earlier versions, it has the per
 The app runs only on the local computer. Its server listens on 127.0.0.1, responds only to requests with the random key
 in the address, and instructs the browser to store no copies and to load nothing from other sources. During
 de-identification, messages mask the names of files, because terminals and log files store them. The optional package
-for graphics cards reports its use to Microsoft on Windows; the program switches this off.
+for graphics cards reports its use to Microsoft on Windows; the program switches this off. Outside the two folders, the
+program saves only the lists of labels that were made on the Setup page, in the settings folder of the user. They hold no
+data of any file, and names, dates and long numbers are refused.
 
 ## Rationale for removing all burned-in text
 

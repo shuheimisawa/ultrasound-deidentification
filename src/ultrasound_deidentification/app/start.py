@@ -7,6 +7,7 @@ import stat
 from collections.abc import Iterable
 from pathlib import Path
 
+from ultrasound_deidentification import label_reader
 from ultrasound_deidentification._slicer.dicom_header import OPTIONS, PRESETS, STANDARD
 from ultrasound_deidentification.app.clean import CleanPage
 from ultrasound_deidentification.app.folders import (
@@ -19,10 +20,12 @@ from ultrasound_deidentification.app.folders import (
     typed,
 )
 from ultrasound_deidentification.app.header_fields import HeaderFields
+from ultrasound_deidentification.app.label_lists import LabelLists
 from ultrasound_deidentification.app.server import OldPage, Page, changes, reads
 from ultrasound_deidentification.clean_copies import check_new_folder, usual_folder
 from ultrasound_deidentification.deidentify import Session, check_folder, load_in_background
 from ultrasound_deidentification.files import DataError
+from ultrasound_deidentification.labels import Groups, read_list
 from ultrasound_deidentification.names import folded, is_harmless
 from ultrasound_deidentification.output_folders import (
     LAYOUTS,
@@ -36,6 +39,8 @@ from ultrasound_deidentification.output_folders import (
 )
 from ultrasound_deidentification.session import reviewed_before
 from ultrasound_deidentification.who_is_who import PRIVATE_FOLDER
+
+LONGEST_LIST = 100_000  # characters
 
 
 class StartPage(FolderPage):
@@ -56,6 +61,8 @@ class StartPage(FolderPage):
         self.folders: tuple[Path, Path] | None = None  # the originals and the copies of the last time
         self.folder = Path(folder or Path.home())  # where choosing begins
         self.keep = STANDARD  # the DICOM fields that stay
+        self.lists = LabelLists()
+        self.labelling, self.suggest = False, False  # whether files get labels, and whether some are suggested
         self._fields: HeaderFields | None = None
         self._looked: tuple[Path, Look] | None = None  # the folder that was chosen last, until `read_fields` uses it
         if folder and begin:
@@ -100,7 +107,33 @@ class StartPage(FolderPage):
             "classes": self.classes,
             "kept_folders": self.kept_folders,
             "review": self._review is not None,
+            "lists": self.lists.as_shown(),
+            "list": self.lists.last,
+            "labelling": self.labelling,
+            "suggest": self.suggest,
+            "can_suggest": label_reader.is_usable(),
         }
+
+    @changes
+    def change_list(self, name: str, groups: list | None) -> dict:
+        """Save a list of labels that a person has changed. None: as it came with the program."""
+        self.lists.change(str(name), _groups(groups))
+        return self._lists()
+
+    @changes
+    def import_list(self, name: str, text: str) -> dict:
+        """A list of labels from a file that the browser has opened."""
+        if not isinstance(text, str) or len(text) > LONGEST_LIST:
+            raise DataError("This file is too large for a list of labels.")
+        self.lists.change(str(name), read_list(text))
+        return self._lists()
+
+    def _lists(self) -> dict:
+        return {"lists": self.lists.as_shown(), "list": self.lists.last}
+
+    def learned(self, group: str, label: str) -> None:
+        """A label was added during the review."""
+        self.lists.learn(self.lists.last, group, label)
 
     def begins_in(self) -> Path:
         """Beside the folder that was open last."""
@@ -164,11 +197,13 @@ class StartPage(FolderPage):
         kept_folders: Iterable[str] | None = None,
         anew: bool = False,
         may_resume: bool = False,
+        labels: str | None = None,
+        suggest: bool = False,
     ) -> None:
         """Open the first file, and go on with the others during its review. `keep`: the DICOM fields that stay.
         `outside`, `text`: what is removed from the image. `layout`, `kept_folders`: see `Session.export`.
-        `anew`: see `Session.remember_decisions`. `may_resume`: go back to the review that is still open if it is about
-        the same."""
+        `labels`: the name of the list to choose from, or None. `suggest`: see `load_files`. `anew`: see
+        `Session.remember_decisions`. `may_resume`: go back to the review that is still open if it is about the same."""
         names, classes = self.kept_folders if kept_folders is None else kept_folders, {*map(folded, self.classes)}
         if (
             not isinstance(keep, list | tuple)
@@ -180,15 +215,21 @@ class StartPage(FolderPage):
             raise LookupError
         self.keep, self.layout, self.kept_folders = tuple(map(str, keep)), layout, tuple(names)
         self.outside, self.text = outside is True, text is True
+        self.labelling, self.suggest = labels is not None, suggest is True
+        if self.labelling:
+            self.lists.choose(str(labels))
+        groups, suggest = self.lists.get(self.lists.last) if self.labelling else None, self.labelling and self.suggest
         path = existing_folder(folder)
         out = _output(path, to, layout)
         warning = check_folder(path, out)
         check_new_folder(path, out, layout)
-        asked = path, out, {*self.keep}, layout, {*map(folded, self.kept_folders)}, self.outside, self.text
+        asked = path, out, {*self.keep}, layout, {*map(folded, self.kept_folders)}, self.outside, self.text, suggest
         if may_resume is True and anew is not True and self._review and self._review[1] == asked:
+            self._review[0].session.use_labels(groups)  # another list needs no other pictures
             return self.resume()
         self._close_review()
-        session = load_in_background(path, self.kept_folders, self.outside, self.text)
+        session = load_in_background(path, self.kept_folders, self.outside, self.text, suggest)
+        session.use_labels(groups)
         if self._numbers[0] == path:
             session.folder_numbers = self._numbers[1]
         with session.lock:  # it may be complete already, with notes of its own
@@ -224,6 +265,15 @@ class StartPage(FolderPage):
     def _goes_on(self, folder: Path, out: Path | None) -> None:
         self.folder = folder.parent
         self.folders = folder, out or usual_folder(folder)
+
+
+def _groups(sent: object) -> Groups | None:
+    if sent is None:
+        return None
+    try:
+        return {str(each["name"]): [str(label) for label in each["labels"]] for each in sent}
+    except (TypeError, KeyError):
+        raise LookupError from None
 
 
 def _output(folder: Path, name: str, layout: str) -> Path:

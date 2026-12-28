@@ -36,11 +36,22 @@ body.plain { display: block; height: auto; min-height: 100vh; overflow: auto; ba
 #tree th:last-child, #tree td:last-child { width: 128px; padding-right: 0; }
 
 /* A few choices beside each other: one is pressed */
-#presets { display: flex; width: max-content; max-width: 100%; border: 1px solid var(--ink); border-radius: 2px; }
-#presets button { height: 38px; padding: 0 16px; background: var(--panel); border: 0; border-radius: 0; font-weight: 500; }
-#presets button + button { border-left: 1px solid var(--ink); }
-#presets button:hover { background: var(--raised); }
-#presets button[aria-pressed=true] { background: var(--ink); color: var(--on-main); }
+.one-of { display: flex; width: max-content; max-width: 100%; border: 1px solid var(--ink); border-radius: 2px; }
+.one-of button { height: 38px; padding: 0 16px; overflow: hidden; text-overflow: ellipsis; background: var(--panel); border: 0; border-radius: 0; font-weight: 500; }
+.one-of button + button { border-left: 1px solid var(--ink); }
+.one-of button:hover { background: var(--raised); }
+.one-of button[aria-pressed=true] { background: var(--ink); color: var(--on-main); }
+
+#which-labels { margin: 16px 0 0 28px; }  /* below the words of the tick it belongs to */
+.group { display: grid; grid-template-columns: 132px minmax(0, 1fr); gap: 16px; margin-top: 16px; line-height: 32px; overflow-wrap: anywhere; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip { display: flex; max-width: 100%; padding-left: 12px; border: 1px solid var(--line); border-radius: 2px; line-height: 30px; }
+.chip button { width: 28px; height: 30px; padding: 0; background: none; border: 0; color: var(--quiet); }
+.chip button:hover:not(:disabled) { background: var(--raised); color: var(--ink); }
+.chips input { width: 192px; height: 32px; padding: 0 12px; background: var(--panel); border-color: #8a8a8a; }
+.chips input:focus { outline: 2px solid var(--ink); outline-offset: -1px; }
+.below-list { display: flex; gap: 24px; margin-top: 16px; }
+#which-labels .tick { margin-top: 16px; }
 
 #groups { margin-top: 16px; }
 #groups fieldset { display: grid; grid-template-columns: 160px minmax(0, 1fr); gap: 16px; margin: 0; padding: 16px 0; border: 0; border-top: 1px solid var(--line); }
@@ -77,4 +88,7 @@ body.plain { display: block; height: auto; min-height: 100vh; overflow: auto; ba
   .place input { flex-basis: 100%; }
   #step section > h2 { padding-top: 0; }
   #groups fieldset { grid-template-columns: 1fr; gap: 8px; }
+  .one-of { flex-wrap: wrap; }
+  #which-labels { margin-left: 0; }
+  .group { grid-template-columns: 1fr; gap: 0; }
 }

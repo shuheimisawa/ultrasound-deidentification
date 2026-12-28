@@ -6,96 +6,133 @@
 <title>De-identification</title>
 <link rel="icon" href="icon.svg">
 <link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="review.css">
 <link rel="stylesheet" href="grid.css">
 <script type="module" src="clean.js"></script>
 <script defer src="unsupported.js"></script>
 </head>
-<body>
+<body class="review">
 <noscript class="no-scripts">This page does not work in this browser. It needs JavaScript and a current version of Chrome, Edge, Firefox or Safari.</noscript>
 <svg width="0" height="0" class="aside" aria-hidden="true"><filter id="faint-text" color-interpolation-filters="sRGB"><feComponentTransfer><feFuncR type="gamma" exponent="0.4"/><feFuncG type="gamma" exponent="0.4"/><feFuncB type="gamma" exponent="0.4"/></feComponentTransfer></filter></svg>
 
 <header>
   <h1>De-identification</h1>
   <ol id="way" aria-label="Steps"></ol>
-  <div class="middle">
-    <button id="scan-before" class="icon" type="button" title="Previous file (Page up)" aria-label="Previous file"><svg class="icon"><use href="icons.svg#before"/></svg></button>
-    <span id="scan-name"></span>
-    <button id="scan-after" class="icon" type="button" title="Next file (Page down)" aria-label="Next file"><svg class="icon"><use href="icons.svg#after"/></svg></button>
+  <div class="end">
+    <span id="coming" class="quiet" role="status" hidden></span>
+    <span id="far" class="quiet" role="status"></span>
+    <button id="about-button" class="link" type="button" hidden></button>
+    <button id="help-button" class="link" type="button" title="Shortcuts (?)">Shortcuts</button>
+    <button id="save" type="button">Save copies</button>
   </div>
-  <span id="far" class="quiet" role="status"></span>
-  <button id="help-button" type="button" title="Shortcuts (?)">Shortcuts</button>
-  <button id="save" type="button">Save de-identified copies</button>
 </header>
 
-<nav id="scans" aria-label="Files"><div id="rest"></div></nav>
-
-<main>
-  <!-- Nothing lies on top of the image on this page: it could hide a name -->
-  <div id="bar">
-    <button id="fit-alone" class="icon" type="button" title="Fit image to window (0)" aria-label="Fit image to window"><svg class="icon"><use href="icons.svg#fit"/></svg></button>
-    <div id="views" class="choice" role="toolbar" aria-label="Display mode">
-      <button data-view="single" type="button" title="Single frames (V)">Frame</button>
-      <button data-view="brightest" type="button" title="Maximum intensity projection over all frames: shows bright text (V)">Max. projection</button>
-      <button data-view="darkest" type="button" title="Minimum intensity projection over all frames, local contrast enhanced: shows dark text (V)">Min. projection</button>
+<div id="bar">
+  <div class="start">
+    <div id="how-many" class="choice" role="toolbar" aria-label="Files per view">
+      <button id="one" type="button" title="One file per view (G)">One</button>
+      <button id="six" type="button" title="Six files per view (G)">Six</button>
+      <button id="all" type="button" title="Overview of all files (A)">All</button>
     </div>
     <div id="how-moving" class="choice" role="toolbar" aria-label="Display of cine loops" hidden>
       <button id="moving" type="button" title="Play cine loops (Space)">Play</button>
       <button id="still" type="button" title="Maximum intensity projection over all frames of a cine loop (Space)">Max. projection</button>
     </div>
-    <div id="how-many" class="choice" role="toolbar" aria-label="Files per view">
-      <button id="one" type="button" title="One file per view (G)"><svg class="icon"><use href="icons.svg#whole"/></svg>One</button>
-      <button id="six" type="button" title="Six files per view (G)"><svg class="icon"><use href="icons.svg#six"/></svg>Six</button>
-      <button id="all" type="button" title="Overview of all files (A)"><svg class="icon"><use href="icons.svg#all"/></svg>All</button>
+  </div>
+  <div class="turn">
+    <button id="scan-before" class="icon" type="button" title="Previous file (Page up)" aria-label="Previous file"><svg class="icon"><use href="icons.svg#before"/></svg></button>
+    <span id="scan-name"></span>
+    <button id="scan-after" class="icon" type="button" title="Next file (Page down)" aria-label="Next file"><svg class="icon"><use href="icons.svg#after"/></svg></button>
+  </div>
+  <div id="sides" class="choice" role="toolbar" aria-label="Original and result">
+    <button data-side="both" type="button" title="Original and result side by side (B)">Both</button>
+    <button data-side="original" type="button" title="Only the original (B)">Original</button>
+    <button data-side="result" type="button" title="Only the new file (B)">Result</button>
+  </div>
+</div>
+
+<main>
+  <!-- Nothing lies on top of the image on this page: it could hide a name -->
+  <div id="pair">
+    <div class="pane" id="before-pane">
+      <div class="title"><h2>Original</h2><button id="fit-alone" class="link" type="button" title="Fit image to window (0)">Fit</button></div>
+      <div id="stage" class="grab" tabindex="0" role="group" aria-label="Original image. Pixels outside the yellow line are removed."></div>
+    </div>
+    <div class="pane" id="after-pane">
+      <div class="title"><h2>Result</h2></div>
+      <div id="result" class="grab" role="img" aria-label="Image in the new file"></div>
     </div>
   </div>
-  <div id="stage" class="grab" tabindex="0" role="group" aria-label="Image. Pixels outside the yellow line are removed."></div>
-  <div id="several" tabindex="-1" role="group" aria-label="Several files. Pixels outside the yellow lines are removed."></div>
-  <div id="busy" hidden><div><span></span><progress></progress></div></div>
   <section id="film" class="quiet-tip" aria-label="Frames">
     <button id="play" class="icon" type="button" title="Play or pause (Space)" aria-label="Play or pause"><svg class="icon"><use href="icons.svg#play"/></svg></button>
     <div id="frame-now"><b></b><span class="quiet"></span></div>
     <canvas id="timeline" tabindex="0" role="slider" aria-label="Frame"></canvas>
     <select id="speed" aria-label="Playback speed"><option value="0.25">0.25x</option><option value="0.5">0.5x</option><option value="1" selected>1x</option><option value="2">2x</option></select>
+    <div id="views" class="choice" role="toolbar" aria-label="Display mode">
+      <button data-view="single" type="button" title="Single frames (V)">Frame</button>
+      <button data-view="brightest" type="button" title="Maximum intensity projection over all frames: shows bright text (V)">Max. projection</button>
+      <button data-view="darkest" type="button" title="Minimum intensity projection over all frames, local contrast enhanced: shows dark text (V)">Min. projection</button>
+    </div>
     <div id="tip" hidden></div>
   </section>
+  <div id="several" tabindex="-1" role="group" aria-label="Several files. Pixels outside the yellow lines are removed."></div>
+  <section id="metadata" tabindex="-1" aria-label="Metadata of the new file" hidden>
+    <div class="title"><h2>Metadata of the new file</h2><button id="show-originals" class="link" type="button">Show original values</button></div>
+    <p id="metadata-says" class="quiet"></p>
+    <table id="fields"></table>
+  </section>
+  <div id="busy" hidden><div><span></span><progress></progress></div></div>
 </main>
 
 <aside>
   <section id="decide">
-    <button id="approve" class="main" type="button" data-key="Enter" title="The retained region shows no identifiers (Enter)">Approve</button>
+    <button id="approve" class="main" type="button" title="The retained region shows no identifiers (Enter)">Approve</button>
     <div class="buttons even">
-      <button id="back" type="button" title="Revert the last decision (Backspace)"><svg class="icon"><use href="icons.svg#undo"/></svg>Back</button>
-      <button id="skip" type="button" data-key="S" title="Exclude this file (S)">Skip</button>
+      <button id="back" type="button" title="Revert the last decision (Backspace)">Undo</button>
+      <button id="skip" type="button" title="Exclude this file (S)">Skip</button>
     </div>
-  </section>
-  <section>
     <p id="state"></p>
   </section>
+  <section id="labels" class="of-one" hidden>
+    <h2>Labels</h2>
+    <div class="type"><input id="label-typed" type="text" maxlength="40" autocomplete="off" spellcheck="false" placeholder="Type a label" aria-label="Label" aria-describedby="label-hint"><kbd>L</kbd></div>
+    <div id="label-hint" hidden></div>
+    <div id="suggested" role="status"></div>
+    <div id="label-groups"></div>
+    <div id="forgotten" role="status"></div>
+  </section>
   <section class="of-one">
-    <h2>Retained region</h2>
-    <div id="shapes" class="choice" role="toolbar" aria-label="Shape of the retained region">
-      <button data-shape="Fan" type="button" title="Curvilinear: sector with a wide top, as from a convex transducer (F)"><svg class="icon"><use href="icons.svg#fan"/></svg>Curvilinear</button>
-      <button data-shape="Pointed fan" type="button" title="Sector with a single apex, as from a phased-array transducer (P)"><svg class="icon"><use href="icons.svg#pointed"/></svg>Sector</button>
-      <button data-shape="Rectangle" type="button" title="Rectangle (R)"><svg class="icon"><use href="icons.svg#box"/></svg>Rectangle</button>
-      <button data-shape="Whole image" type="button" title="Full image (W)" aria-label="Full image"><svg class="icon"><use href="icons.svg#whole"/></svg>Full</button>
-    </div>
-    <div id="layout" class="choice" role="toolbar" aria-label="Layout of the image">
-      <button id="upside-down" type="button" title="The transducer is at the lower end of the image (U)"><svg class="icon"><use href="icons.svg#turned"/></svg>Upside down</button>
-      <button id="two" type="button" title="Two images of the same size are displayed side by side (D)"><svg class="icon"><use href="icons.svg#two"/></svg>Two images</button>
-    </div>
+    <h2>Metadata<button id="inspect" class="link" type="button" aria-expanded="false" title="Every field of the new file (I)">Inspect</button></h2>
+    <p id="inspect-says" class="quiet">Every field of the new file, before it is saved.</p>
+  </section>
+  <section class="of-one">
+    <h2>Region<button id="region-edit" class="link" type="button" aria-expanded="false" aria-controls="region">Edit</button></h2>
     <p id="how" class="quiet"></p>
+    <div id="region" hidden>
+      <div id="shapes" class="choice" role="toolbar" aria-label="Shape of the retained region">
+        <button data-shape="Fan" type="button" title="Curvilinear: sector with a wide top, as from a convex transducer (F)"><svg class="icon"><use href="icons.svg#fan"/></svg>Curvilinear</button>
+        <button data-shape="Pointed fan" type="button" title="Sector with a single apex, as from a phased-array transducer (P)"><svg class="icon"><use href="icons.svg#pointed"/></svg>Sector</button>
+        <button data-shape="Rectangle" type="button" title="Rectangle (R)"><svg class="icon"><use href="icons.svg#box"/></svg>Rectangle</button>
+        <button data-shape="Whole image" type="button" title="Full image (W)" aria-label="Full image"><svg class="icon"><use href="icons.svg#whole"/></svg>Full</button>
+      </div>
+      <div id="layout" class="choice" role="toolbar" aria-label="Layout of the image">
+        <button id="upside-down" type="button" title="The transducer is at the lower end of the image (U)"><svg class="icon"><use href="icons.svg#turned"/></svg>Upside down</button>
+        <button id="two" type="button" title="Two images of the same size are displayed side by side (D)"><svg class="icon"><use href="icons.svg#two"/></svg>Two images</button>
+      </div>
+    </div>
   </section>
   <section class="of-one">
-    <h2>Burned-in text</h2>
-    <p id="text-how"></p>
-    <button id="all-text" type="button"></button>
-    <div id="notes" class="quiet"></div>
+    <h2>Text<button id="all-text" class="link" type="button"></button></h2>
+    <p id="text-how" class="quiet"></p>
+    <div id="notes"></div>
   </section>
-  <section>
-    <h2>View</h2>
-    <label class="slider">Brightness <input id="brightness" type="range" min="0.4" max="3" step="0.05" value="1"></label>
-    <label class="slider">Contrast <input id="contrast" type="range" min="0.4" max="3" step="0.05" value="1"></label>
-    <label class="check"><input id="faint" type="checkbox"> Enhance faint text</label>
+  <section class="of-one">
+    <h2>Brightness and contrast<button id="light-edit" class="link" type="button" aria-expanded="false" aria-controls="light">Adjust</button></h2>
+    <div id="light" hidden>
+      <label class="slider">Brightness <input id="brightness" type="range" min="0.4" max="3" step="0.05" value="1"></label>
+      <label class="slider">Contrast <input id="contrast" type="range" min="0.4" max="3" step="0.05" value="1"></label>
+      <label class="check"><input id="faint" type="checkbox"> Enhance faint text</label>
+    </div>
   </section>
 </aside>
 
@@ -108,6 +145,10 @@
     <dt>Enter</dt><dd>approve all displayed files and continue with the next ones</dd>
     <dt>1 to 6</dt><dd>open one of the six files individually for correction; Escape returns to the six files</dd>
     <dt>G</dt><dd>switch between six files and one file per view</dd>
+    <dt>B</dt><dd>original and result side by side, only the original, only the result</dd>
+    <dt>L</dt><dd>type a label; Enter gives it to the file</dd>
+    <dt>Y</dt><dd>use the labels that are suggested</dd>
+    <dt>I</dt><dd>inspect the metadata of the new file</dd>
     <dt>A</dt><dd>overview of all files with their retained regions; a click opens a file</dd>
     <dt>Backspace</dt><dd>revert the last decision and display its files again</dd>
     <dt>S</dt><dd>skip this file (excluded from the output)</dd>
@@ -124,21 +165,31 @@
   <form method="dialog"><button class="main">Close</button></form>
 </dialog>
 
+<dialog id="about-files">
+  <h2>Notes on this folder</h2>
+  <div id="rest"></div>
+  <form method="dialog"><button class="main">Close</button></form>
+</dialog>
+
 <dialog id="saving">
   <h2>Save de-identified copies</h2>
   <p id="saving-what"></p>
+  <p id="saving-to" class="folder"></p>
+  <p id="saving-not"></p>
   <p id="saving-setup"></p>
   <p id="saving-fields"></p>
+  <div id="saving-labels" hidden></div>
   <p class="quiet">Original files are never modified. A private linkage table, stored separately from the new files, maps the new names to the original ones.</p>
   <div class="buttons"><button id="saving-no" type="button">Cancel</button><button id="saving-yes" type="button" class="main" autofocus>Save</button></div>
 </dialog>
 
 <dialog id="saved-now" class="wide">
   <h2 id="saved-title"></h2>
+  <p id="saved-to" class="folder"></p>
   <pre id="saved-text"></pre>
   <pre id="last-search" role="status"></pre>
   <details><summary>Contents of the new DICOM files</summary><pre id="saved-fields"></pre></details>
-  <div class="buttons"><button id="go-back" type="button">Back to files</button></div>
+  <div class="buttons"><button id="go-back" type="button">Back to files</button><button id="open-folder" type="button" class="main">Open folder</button></div>
 </dialog>
 </body>
 </html>

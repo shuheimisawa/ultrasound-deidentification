@@ -1,0 +1,177 @@
+/* The page of the review: the pictures, and beside them what there is to decide. In the same style as the front page. */
+body.review {
+  display: grid; grid-template: 64px 56px minmax(0, 1fr) / minmax(0, 1fr) 328px;
+  grid-template-areas: "top top" "bar bar" "main side"; height: 100vh; overflow: hidden;
+  background: var(--panel); font-size: 15px; line-height: 24px;
+}
+.review button { height: 40px; padding: 0 16px; background: var(--panel); border-color: var(--ink); font-weight: 500; }
+.review button:hover:not(:disabled) { background: var(--raised); }
+.review button.main { background: var(--main); }
+.review button.main:hover:not(:disabled) { background: color-mix(in srgb, var(--main), #808080 20%); }
+.review button.icon { display: grid; place-items: center; flex: none; width: 32px; height: 32px; padding: 0; border-color: var(--line); }
+.review .link, .review .link:hover:not(:disabled) { height: auto; padding: 0; background: none; border: 0; font-weight: 400; text-decoration: underline; text-underline-offset: 4px; }
+.review h2 { display: flex; justify-content: space-between; margin: 0; font-size: 15px; color: var(--ink); }
+.review p { user-select: text; -webkit-user-select: text; }
+
+header .end { display: flex; align-items: center; justify-content: flex-end; gap: 24px; flex: 1; min-width: 0; white-space: nowrap; }
+#coming { display: flex; align-items: center; gap: 12px; }
+#coming progress { width: 64px; }
+
+/* A choice of a few beside each other, as on the front page: one is pressed */
+.review .choice { gap: 0; width: max-content; max-width: 100%; margin: 0; padding: 0; background: none; border: 1px solid var(--ink); }
+.review .choice button { height: 32px; padding: 0 12px; border: 0; border-radius: 0; }
+.review .choice button + button { border-left: 1px solid var(--ink); }
+.review .choice button[aria-pressed=true], .review .choice button[aria-pressed=true]:hover:not(:disabled) { background: var(--chosen); color: var(--on-chosen); }
+
+#bar { grid-area: bar; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 16px; padding: 0 24px; }
+#bar .start { display: flex; gap: 16px; }
+#sides { justify-self: end; }
+.turn { display: flex; align-items: center; gap: 12px; min-width: 0; }
+#scan-name { max-width: 46ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+main { grid-area: main; position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 0 24px 24px; }
+.title { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; padding-bottom: 8px; }
+
+/* The picture of the original, and beside it what the new file shows. Both have the shape of the picture, so that they
+   stand next to each other without empty space */
+#pair { flex: 0 1 auto; display: grid; grid-template-columns: 1fr 1fr; gap: 16px; min-height: 0; }
+.pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.pane .title { flex: none; height: 32px; }  /* the same for both, or one picture would be a little lower */
+#stage, #result { position: relative; flex: 0 1 auto; min-height: 0; aspect-ratio: var(--shape, 4 / 3); overflow: hidden; background: #000; touch-action: none; cursor: grab; }
+:is(#stage, #result).moving { cursor: grabbing; }
+:is(#stage, #result) canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+#stage.on-text { cursor: pointer; }
+#stage:focus-visible { outline-offset: -2px; }  /* inside, as the stage cuts off what is around it */
+#pair[data-side=original] #after-pane, #pair[data-side=result] #before-pane { display: none; }
+#pair:not([data-side=both]) { flex: 1; grid-template-columns: 1fr; }
+#pair:not([data-side=both]) :is(#stage, #result) { flex: 1; aspect-ratio: auto; }
+.review .corner { position: absolute; z-index: 1; left: -11px; top: -11px; width: 22px; height: 22px; padding: 0; border-radius: 50%; background: rgb(12 15 18 / 35%); border: 2.5px solid var(--keep); touch-action: none; cursor: grab; transition: none; }
+.review .corner:hover, .corner:focus-visible { background: rgb(255 216 77 / 45%) !important; }
+.review .corner:active { cursor: grabbing; }
+.faint #stage canvas:first-of-type, .faint #result canvas { filter: url(#faint-text) !important; }
+
+#film { --bad: #d3321d; position: relative; flex: none; display: flex; align-items: center; gap: 12px; height: 72px; padding-top: 8px; }
+#timeline { flex: 1; min-width: 0; height: 56px; cursor: pointer; touch-action: none; border-radius: 2px; }
+#frame-now { min-width: 6.5ch; font-variant-numeric: tabular-nums; text-align: right; font-size: 13px; line-height: 20px; }
+#frame-now b { font-size: 15px; font-weight: 600; display: block; }
+#speed { height: 32px; padding: 0 8px; background: var(--panel); border-color: var(--line); }
+#tip { position: absolute; z-index: 3; top: 0; translate: -50%; padding: 0 8px; background: var(--higher); border-radius: 2px; pointer-events: none; white-space: nowrap; font-size: 13px; line-height: 20px; font-variant-numeric: tabular-nums; }
+#tip p { display: flex; gap: 8px; align-items: center; margin: 0; }
+#tip i { width: 12px; height: 2px; border-radius: 1px; }
+
+aside { grid-area: side; overflow-y: auto; margin: 0 24px 24px 0; border-top: 1px solid var(--ink); }
+aside section { padding: 16px 0; border-bottom: 1px solid var(--line); }
+aside section:last-child { border: 0; }
+aside h2 + * { margin-top: 8px; }
+.review aside .choice { width: 100%; margin-top: 12px; }
+#shapes button { flex-direction: column; gap: 4px; height: 56px; padding: 0 4px; font-size: 13px; line-height: 16px; }
+#layout button { font-size: 13px; }
+.slider { grid-template-columns: 88px 1fr; min-height: 32px; }
+.check { gap: 12px; margin-top: 4px; }
+.check input { width: 16px; height: 16px; margin: 4px 0; }
+#notes:not(:empty) { display: grid; gap: 8px; margin-top: 12px; padding-left: 12px; border-left: 3px solid var(--ink); }
+/* These buttons never move: what is said stands below them */
+#decide { position: sticky; top: 0; z-index: 2; background: var(--panel); }
+#decide .main { width: 100%; height: 48px; font-size: 17px; font-weight: 500; }
+#decide .buttons { gap: 8px; margin-top: 8px; }
+#state:not(:empty) { margin-top: 12px; }
+
+/* Labels */
+.type { position: relative; }
+.review .type input { width: 100%; height: 40px; padding: 0 48px 0 12px; background: var(--panel); border-color: #8a8a8a; }
+.type input:focus { outline: 2px solid var(--ink); outline-offset: -1px; }
+kbd { padding: 0 8px; border-radius: 2px; background: var(--higher); color: var(--quiet); font: 13px/22px system-ui, sans-serif; }
+.type kbd { position: absolute; right: 8px; top: 9px; }
+#label-hint { border: 1px solid var(--ink); border-top: 0; }
+#label-hint p { padding: 8px 12px 0; font-size: 13px; }
+.review #label-hint button { display: flex; justify-content: space-between; gap: 12px; width: 100%; height: 36px; border: 0; border-radius: 0; font-size: 13px; }
+.review #label-hint button[aria-selected=true] { background: var(--higher); }
+#label-hint button span { color: var(--quiet); font-weight: 400; }
+.suggestion { display: grid; grid-template-columns: 88px minmax(0, 1fr) auto auto; align-items: center; gap: 12px; margin-top: 12px; }
+.suggestion img { display: block; width: 88px; height: 40px; object-fit: contain; background: #000; }
+.review .suggestion button { height: 32px; padding: 0 12px; }
+#label-groups h3 { margin: 16px 0 4px; font-size: 13px; line-height: 20px; font-weight: 400; color: var(--quiet); }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.review .chips button { height: 32px; padding: 0 10px; border-color: var(--line); font-size: 13px; font-weight: 400; }
+.review .chips button[aria-pressed=true], .review .chips button[aria-pressed=true]:hover { background: var(--ink); border-color: var(--ink); color: var(--on-main); font-weight: 500; }
+.review .chips .suggested { border: 1px dashed var(--ink); }
+.review .chips :is(.plus, .unclear) { color: var(--quiet); }
+#forgotten:not(:empty) { margin-top: 16px; padding-left: 12px; border-left: 3px solid var(--ink); font-size: 13px; line-height: 20px; }
+
+/* The header of the new file, in place of the pictures */
+#metadata { position: absolute; inset: 0; z-index: 1; overflow: auto; padding: 0 24px 24px; background: var(--panel); outline: none; }
+#metadata .title { position: sticky; top: 0; background: var(--panel); }
+#fields { width: 100%; margin-top: 16px; border-collapse: collapse; table-layout: fixed; }
+#fields :is(th, td) { padding: 8px 16px 8px 0; border-top: 1px solid var(--line); text-align: left; vertical-align: top; overflow-wrap: anywhere; user-select: text; }
+#fields thead th { border: 0; font-size: 13px; line-height: 20px; font-weight: 500; color: var(--quiet); }
+#fields tbody th { padding-top: 24px; border-top-color: var(--ink); font-weight: 400; }
+#fields tbody th b { margin-right: 8px; font-weight: 600; }
+
+/* Several files at once: the pictures get the whole width, and the buttons stand below them */
+#several { display: none; }
+.review.several { grid-template: 64px 56px minmax(0, 1fr) 72px / minmax(0, 1fr); grid-template-areas: "top" "bar" "main" "side"; }
+.several :is(#pair, #film, #metadata, .of-one) { display: none; }
+.several main { padding-bottom: 16px; }
+.several #several { flex: 1; min-height: 0; display: grid; gap: 16px 24px; grid-template: repeat(var(--rows), minmax(0, 1fr)) / repeat(var(--columns), minmax(0, 1fr)); outline: none; }
+.several aside { margin: 0; padding: 0 24px; border-color: var(--ink); overflow: visible; }
+.several #decide { position: static; border: 0; display: flex; align-items: center; justify-content: flex-end; gap: 8px; height: 71px; padding: 0; }
+.several #decide .main { order: 3; width: auto; min-width: 176px; height: 40px; font-size: 15px; }
+.several #decide .buttons { order: 2; margin: 0; }
+.several #skip { display: none; }
+.several #state { order: 1; flex: 1; margin: 0; }
+.tile { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.review .tile .picture { flex: 1; min-height: 0; height: auto; padding: 0; border: 0; border-radius: 0; background: #000 !important; cursor: zoom-in; }
+.tile canvas { display: block; width: 100%; height: 100%; filter: var(--light, none); }
+.tile .picture:focus-visible { outline-offset: -2px; }
+.tile .note { margin-top: 4px; font-size: 13px; line-height: 20px; }
+.tile .about { display: flex; align-items: center; gap: 12px; min-height: 32px; padding-top: 4px; }
+.tile .name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.tile .far { display: flex; align-items: center; gap: 4px; flex: 1 0 auto; color: var(--quiet); }
+.tile .far .icon { width: 16px; height: 16px; color: var(--good); stroke-width: 2.4; }
+.tile .label { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 8px; border: 1px solid var(--ink); border-radius: 2px; font-size: 13px; line-height: 20px; font-weight: 500; }
+.tile .label:empty { display: none; }
+.tile kbd { flex: none; line-height: 20px; }
+.tile:is([data-status=approved], [data-status=skipped]) canvas { opacity: 0.45; }
+.faint .tile canvas { filter: url(#faint-text) !important; }
+body:not(.several) #how-moving { display: none; }
+
+#rest { display: grid; gap: 16px; max-height: 60vh; margin-bottom: 16px; overflow-y: auto; user-select: text; }
+#rest .about { display: grid; gap: 4px; }
+#saving-labels { margin-bottom: 12px; padding: 12px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+#saving-labels p { margin: 0; }
+#saving-labels p + p { margin-top: 4px; }
+.review dialog { padding: 24px; }
+.review dialog .check { margin: 0; }
+.review dialog .folder { margin: 8px 0 12px; padding: 8px 12px; background: var(--raised); overflow-wrap: anywhere; }
+
+@media (max-width: 1200px) {
+  .review:not(.several) { grid-template-columns: minmax(0, 1fr) 288px; }
+  header .end { gap: 16px; }
+  .tile .about { flex-wrap: wrap; gap: 0 12px; }
+}
+/* A small window, or a large one at 200 %: the pictures stand below each other, and the buttons need the room */
+@media (max-width: 960px) and (min-height: 400px) {
+  #far, #coming, #help-button { display: none; }
+  #about-button { overflow: hidden; text-overflow: ellipsis; }
+  #bar { gap: 8px; }
+  #how-moving { display: none; }
+  .review .choice button { padding: 0 8px; }
+  main { padding-bottom: 16px; }
+  .review:not(.several) { grid-template-columns: minmax(0, 1fr) 256px; }
+
+  #pair[data-side=both] { grid-template-columns: 1fr; overflow-y: auto; }
+  aside .choice { flex-wrap: wrap; }
+  #film { flex-wrap: wrap; height: auto; }
+  .several #several { gap: 8px 16px; }
+}
+/* A low window: everything else gets smaller before the pictures do */
+@media (max-height: 420px) {
+  .review.several { grid-template-rows: 48px 40px minmax(0, 1fr) 48px; }
+  header { height: 48px; }
+  .several main { padding-bottom: 4px; }
+  .several #several { gap: 4px 16px; }
+  .several #decide { height: 47px; }
+  .several #decide button { height: 32px; }
+  .tile .about { flex-wrap: nowrap; min-height: 24px; padding: 0; }
+  .tile :is(.label, .far, .note) { display: none; }
+}

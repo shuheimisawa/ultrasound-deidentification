@@ -15,6 +15,7 @@ from ultrasound_deidentification.app import folder_window
 from ultrasound_deidentification.app.folder_window import (  # `ask` as it is, before conftest.py replaces it
     FolderWindow,
     ask,
+    show,
 )
 from ultrasound_deidentification.app.folders import existing_folder, look_at
 from ultrasound_deidentification.app.start import StartPage
@@ -240,3 +241,30 @@ def test_no_window_stays_open_when_the_page_ends(page):
     assert first.wait(20) != 0 and second.poll() is None
     page.close()
     assert second.wait(20) != 0
+
+
+def file_manager(folder: Path, code: str) -> None:
+    """A made-up program that stands for the file manager of a system with Linux."""
+    program = folder / "xdg-open"
+    program.write_text(f"#!{sys.executable}\n{code}\n")
+    program.chmod(0o755)
+
+
+@pytest.mark.skipif(sys.platform in ("win32", "darwin"), reason="These have a file manager of their own")
+def test_the_folder_with_the_copies_is_shown(monkeypatch, tmp_path):
+    monkeypatch.setenv("DISPLAY", ":0")
+    monkeypatch.setenv("PATH", str(tmp_path))
+    folder = tmp_path / "Ärzte & Bilder; ls"
+    folder.mkdir()
+    assert not show(folder)  # this computer has no file manager
+    file_manager(tmp_path, "import sys, pathlib; pathlib.Path(__file__).with_name('said').write_text(sys.argv[1])")
+    assert show(folder) and (tmp_path / "said").read_text() == str(folder)
+    assert not show(tmp_path / "gone")
+    file_manager(tmp_path, "import sys; sys.exit(3)")
+    assert not show(folder)
+    monkeypatch.setattr(folder_window, "SHOWN", 0.2)
+    file_manager(tmp_path, "import time; time.sleep(1)")
+    assert show(folder)  # it is still open
+    monkeypatch.delenv("DISPLAY")
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    assert not show(folder)

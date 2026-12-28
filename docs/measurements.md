@@ -269,6 +269,34 @@ uv run python scripts/measure_text_search.py FOLDER
 | Red | 300 | 2 |
 | No text | 400 images | 0 detections |
 
+## Suggestion of labels
+
+Optional, and only a suggestion: a person accepts or ignores it. The network and its rules were final before the test,
+which was performed once, on 2026-12-28. It was the second one: the first showed that the numbers 12, 14 and 16 of a
+depth scale were taken for L2, L4 and L6, after which the network was trained again.
+
+| Final test | Goal | Outside the scan | On the scan |
+|---|---:|---:|---:|
+| Synthetic screens: labels found | 95% | 95.6% of 1,068 | 95.5% of 355 |
+| Synthetic screens: suggestions that are right | 98% | 99.6% of 1,025 | 100% of 339 |
+| Real images: labels found | 90% | 76 of 76 | 18 of 20 |
+| Real images: suggestions that are right | 98% | 81 of 81 | 18 of 18 |
+
+| Final test | Goal | Result |
+|---|---:|---:|
+| Usual spelling, such as R1: found / wrong label | 95% / 0.5% | 99.2% / 0 of 1,304 |
+| Other spelling, such as r 1 or R-1: found / wrong label | 90% / 0.5% | 94.0% / 0 of 1,291 |
+| Similar text and names of persons: suggested as a label | 1% | 0 of 1,046 |
+| Synthetic screens with a wrong suggestion | 2% | 0.6% of 700 |
+| Additional time, of that of the text detection | 10% | 9.8% of all files together; still images alone 15.9%, **above the goal** |
+| Additional time for a typical file, two processor threads | 100 ms | 9 ms; 95% of the files below 21 ms |
+
+The real images are few, so they do not prove 98%. The labels of the synthetic screens stand where sonographers type
+them, among settings, depth scales, measurements and names. `l1` with a small L is not suggested for L1, because it looks
+like 11 in many typefaces (1 of 49 found). A setting that is spelled like a label, such as R5, is suggested as one. The
+real texts were transcribed by eye before the network was applied to them; they come from case reports and the DICOM
+files of the University of Iowa named below, which were used for no training.
+
 ## Processing time and memory
 
 **De-identification** of a cine loop of 200 frames with 1024 x 768 pixels, uncompressed, on the CPU only: 20 ms per
@@ -342,7 +370,7 @@ with all of them in one view.
 ## Data
 
 All datasets are public. The [model card](../src/ultrasound_deidentification/_models/README.md) lists the training
-images of the two networks.
+images of the networks.
 
 | Used as | Source | License |
 |---|---|---|

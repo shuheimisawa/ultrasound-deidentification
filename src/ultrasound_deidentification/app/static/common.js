@@ -144,9 +144,6 @@ export const setIcon = (button, name) => button.querySelector("use").setAttribut
 /** The element with an id. */
 export const get = id => document.getElementById(id);
 
-/** A window or a cover lies over the picture, or the browser shows another tab: it is not visible. */
-export const covered = () => document.querySelector("dialog[open]") || !get("busy").hidden || document.hidden;
-
 /**
  * A new element: make("button", { className: "icon", onclick }, "text or elements", ...). Text is never read as HTML.
  */

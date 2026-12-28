@@ -66,12 +66,26 @@
     <section>
       <h2>Keep in DICOM metadata</h2>
       <div>
-        <div id="presets" role="toolbar" aria-label="Metadata to keep"></div>
+        <div id="presets" class="one-of" role="toolbar" aria-label="Metadata to keep"></div>
         <p id="preset-says"></p>
         <p class="quiet">Everything else is removed. Patient name, patient ID and birth date can never be kept. A selected field is also removed if its value could identify someone.</p>
         <div id="groups"></div>
         <p id="field-count" role="status"></p>
         <details id="see" hidden><summary>See what happens to every field</summary><div id="fates"></div></details>
+      </div>
+    </section>
+    <section>
+      <h2 class="over-ticks">Labels</h2>
+      <div class="choices">
+        <label class="tick"><input id="labelling" type="checkbox"><span>Add labels during the review<span class="quiet">Zones, views or findings, which you choose for each file. They are saved in labels.csv, in the output folder.</span></span></label>
+        <div id="which-labels" hidden>
+          <div id="lists" class="one-of" role="toolbar" aria-label="List of labels"></div>
+          <div id="in-list"></div>
+          <div class="below-list"><button id="add-group" class="link" type="button">Add a group</button><button id="reset-list" class="link" type="button" hidden>Reset this list</button><button id="import-list" class="link" type="button" title="A CSV file with the columns category and label, as SlicerUltrasound uses it">Import a list</button></div>
+          <p class="quiet">Your changes are kept for the next time. You can also add labels during the review.</p>
+          <input id="list-file" type="file" accept=".csv,.tsv,.txt,text/csv" aria-label="List of labels as a CSV file" hidden>
+          <label class="tick"><input id="suggest" type="checkbox"><span>Suggest labels from the text on the image<span id="suggest-says" class="quiet"></span></span></label>
+        </div>
       </div>
     </section>
     <div class="go"><p class="quiet">Everything runs on this computer.</p><button id="begin" type="submit" class="main">Start</button></div>

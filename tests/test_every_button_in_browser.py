@@ -61,10 +61,10 @@ def frame(page):
     return int(page.locator("#frame-now b").text_content())
 
 
-def frames_in_a_second(page):
-    """How many frames the video goes on while it plays. It starts again after the last one."""
+def frames_in_a_while(page):
+    """How many frames the video goes on in half a second. It starts again after the last one."""
     before = frame(page)
-    page.wait_for_timeout(1000)
+    page.wait_for_timeout(500)  # at double speed, less than the whole video
     return (frame(page) - before) % 32
 
 
@@ -81,9 +81,9 @@ def test_frames_and_views_of_a_video_in_the_deidentification(visit, session):
     now, sign = page.locator("#frame-now b"), page.locator("#play use")
     expect(sign).to_have_attribute("href", "icons.svg#pause")
     page.locator("#speed").select_option("0.25")
-    slow = frames_in_a_second(page)
+    slow = frames_in_a_while(page)
     page.locator("#speed").select_option("2")
-    assert frames_in_a_second(page) > 2 * slow > 0
+    assert frames_in_a_while(page) > 2 * slow > 0
     page.locator("#play").click()
     expect(sign).to_have_attribute("href", "icons.svg#play")
     page.wait_for_timeout(100)  # the last frame is still on its way to the screen
@@ -117,6 +117,9 @@ def test_frames_and_views_of_a_video_in_the_deidentification(visit, session):
 def test_shapes_and_light_and_zoom_in_the_deidentification(visit, session):
     page, item = one_by_one(visit, session), session.items[0]
     on_file(page, 0)
+    for what in ("#region", "#light"):
+        expect(page.locator(what)).to_be_hidden()
+        page.locator(f"{what}-edit").click()
     for shape in (POINTED, RECTANGLE, WHOLE, FAN):
         page.locator(f"#shapes [data-shape='{shape}']").click()
         until(page, lambda shape=shape: item.area_shape == shape)

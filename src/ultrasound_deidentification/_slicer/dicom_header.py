@@ -265,13 +265,26 @@ def write_clean_dicom(
     Returns False if the source gives sizes in mm, but not clearly which one belongs to the kept area, so that none was
     written; and the chosen fields left out because they looked personal.
     """
+    ds, is_clear, refused = clean_header(source, frames.shape, keep, fps, copy)
+    _add_pixels(ds, frames)
+    ds.save_as(path, enforce_file_format=True)
+    return is_clear, refused
+
+
+def clean_header(
+    source: Dataset, shape: tuple[int, ...], keep: np.ndarray, fps: float | None, copy: Copy
+) -> tuple[Dataset, bool, list[str]]:
+    """The whole new header but what the compression of the pixels adds, and the same two answers as above.
+
+    A person can inspect it before anything is written, so it must be the one that is written. `shape`: of the frames.
+    """
     ds = Dataset()
     for keyword in EMPTY_FIELDS:
         setattr(ds, keyword, "")
     refused = _describe_patient(ds, source, copy)
     _describe_exam(ds, source, copy)
     is_clear = _describe_scale(ds, source, keep, PIXEL_SIZE in copy.options)
-    _add_pictures(ds, frames, source, keep, fps)
+    _describe_pictures(ds, shape, source, keep, fps)
     # The same picture gets the same UID in every export, and another one if anything about it was decided differently
     decided = f"{hashlib.sha256(np.packbits(keep)).hexdigest()} {sorted(copy.options)} {QUALITY}"
     ds.SOPInstanceUID = new_uid(f"{copy.patient} {copy.original} {decided}", copy.secret)
@@ -279,8 +292,7 @@ def write_clean_dicom(
     ds.file_meta.TransferSyntaxUID = JPEGBaseline8Bit
     ds.file_meta.ImplementationClassUID = IMPLEMENTATION
     ds.file_meta.ImplementationVersionName = NAME[:16]
-    ds.save_as(path, enforce_file_format=True)
-    return is_clear, refused
+    return ds, is_clear, refused
 
 
 def _describe_patient(ds: Dataset, source: Dataset, copy: Copy) -> list[str]:
@@ -367,9 +379,11 @@ def _describe_scale(ds: Dataset, source: Dataset, keep: np.ndarray, with_size: b
     return is_clear or not with_size
 
 
-def _add_pictures(ds: Dataset, frames: np.ndarray, source: Dataset, keep: np.ndarray, fps: float | None) -> None:
-    count, height, width = frames.shape[:3]
-    colour = frames.ndim == 4
+def _describe_pictures(
+    ds: Dataset, shape: tuple[int, ...], source: Dataset, keep: np.ndarray, fps: float | None
+) -> None:
+    count, height, width = shape[:3]
+    colour = len(shape) == 4
     says = [WHOLE_PICTURE if keep.all() else AREA_ONLY]
     ds.SOPClassUID = UltrasoundMultiFrameImageStorage if count > 1 else UltrasoundImageStorage
     if count > 1:
@@ -384,16 +398,19 @@ def _add_pictures(ds: Dataset, frames: np.ndarray, source: Dataset, keep: np.nda
         ds.PlanarConfiguration = 0
     ds.BitsAllocated = ds.BitsStored = 8
     ds.HighBit, ds.PixelRepresentation = 7, 0
+    ds.LossyImageCompression = "01"
+    ds.LossyImageCompressionMethod = "ISO_10918_1"
+    ds.DerivationDescription = " ".join(says + [LOSS_BEFORE] * is_lossy(source))
+
+
+def _add_pixels(ds: Dataset, frames: np.ndarray) -> None:
     with ThreadPoolExecutor(AT_ONCE) as pool:
         pictures = list(pool.map(_jpeg, frames))
     ds.PixelData = encapsulate(pictures)
     ds["PixelData"].VR = "OB"
     ratio = frames.nbytes / sum(map(len, pictures))
-    ds.LossyImageCompression = "01"
-    ds.LossyImageCompressionMethod = "ISO_10918_1"
     ds.LossyImageCompressionRatio = f"{ratio:.1f}"
-    says += [LOSS_BEFORE] * is_lossy(source) + [COMPRESSION.format(round(ratio))]
-    ds.DerivationDescription = " ".join(says)
+    ds.DerivationDescription += f" {COMPRESSION.format(round(ratio))}"
 
 
 def scanner_names(source: Dataset) -> tuple[dict[str, str], list[str]]:

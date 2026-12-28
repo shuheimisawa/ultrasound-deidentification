@@ -498,7 +498,11 @@ def test_a_file_that_was_damaged_after_loading_is_not_named(gone, cleaning, capf
             status, _, answer = page.raw("GET", page.path + address.format(i))
             assert status == 400 and b"This file cannot be displayed" in answer
             assert not any(word in answer.decode() for word in (item.source.name, str(item.source.parent), SECRET))
-        assert page.raw("GET", f"{page.path}preview/{i}")[0] == 200  # made while the file was open
+        assert page.raw("GET", f"{page.path}glance/{i}")[0] == 200  # made while the file was open
+        for address in ("metadata", "originals") if item.kind == "DICOM" else ():
+            status, _, answer = page.raw("GET", f"{page.path}{address}/{i}")
+            assert status == 400
+            assert not any(word in answer.decode() for word in (item.source.name, str(item.source.parent), SECRET))
     printed = "".join(capfd.readouterr())
     assert not any(word in printed for word in ("Anna", "Testcase", "TESTCASE"))
 
@@ -532,7 +536,8 @@ def test_no_warning_of_a_library_quotes_a_header(tmp_path, recwarn, caplog):
     session = load_files(tmp_path / "scans")
     assert len(session.items) == 1
     with Server(CleanPage(session)) as here:
-        Browser(here).get("preview/0")
+        Browser(here).raw("GET", Browser(here).path + "glance/0")
+        Browser(here).get("metadata/0")
     assert not any("Testcase" in str(warning.message) for warning in recwarn) and "Testcase" not in caplog.text
 
 

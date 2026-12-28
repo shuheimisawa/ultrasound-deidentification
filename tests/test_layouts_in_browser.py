@@ -22,6 +22,7 @@ def test_the_layout_is_shown_and_can_be_changed(visit, tmp_path):
     on_file(page, 0)
     handle = page.get_by_label(HANDLE)
     assert pressed(page) == LAYOUTS["plain"]
+    page.locator("#region-edit").click()
     expect(handle).to_be_hidden()
     for change, layout in (
         (lambda: page.locator("#two").click(), "two"),
@@ -80,4 +81,4 @@ def test_corners_are_named_as_a_person_sees_them(visit, tmp_path):
     lower = page.get_by_label("Lower left corner").bounding_box()
     assert left["x"] < right["x"] and left["y"] < lower["y"]
     page.keyboard.press("p")
-    expect(page.locator("#how")).to_have_text(re.compile("^Drag the apex or an upper corner"))
+    expect(page.locator("#how")).to_have_text(re.compile("^Sector. Drag the apex or an upper corner"))

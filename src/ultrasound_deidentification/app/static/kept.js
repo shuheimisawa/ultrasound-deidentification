@@ -1,5 +1,5 @@
-// How the part of a picture that is kept is drawn, for one large picture and for several small ones. What is removed is
-// shown as it is: people want to see where the picture is cut off, and that nothing is missing.
+// How the part of a picture that is kept is drawn, for one large picture and for several small ones. In the original, what
+// is removed is shown as it is: people want to see where the picture is cut off, and that nothing is missing.
 
 const YELLOW = getComputedStyle(document.documentElement).getPropertyValue("--keep").trim();
 
@@ -39,6 +39,18 @@ export function drawKept(context, scale, { shape, text }, area, pointedAt = unde
         context.lineTo(across, down);
       context.stroke();
     }
+}
+
+/** Draws what the new file shows: black, and the kept part `area` of a picture with this width and height. */
+export function drawResult(context, picture, { shape, width, height }, area) {
+  context.save();
+  context.fillStyle = "#000";
+  context.fillRect(0, 0, width, height);
+  if (shape) {
+    context.clip(area, "evenodd"); // the text that is removed is a hole in the area
+    context.drawImage(picture, 0, 0, width, height);
+  }
+  context.restore();
 }
 
 /** Closed lines, each a list of points [x, y], as something a canvas can stroke. */

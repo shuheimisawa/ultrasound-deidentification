@@ -26,9 +26,10 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from functools import partial
 from pathlib import Path
 
+import cv2
 import numpy as np
 
-from ultrasound_deidentification import find_area, search, text_search
+from ultrasound_deidentification import find_area, label_reader, search, text_search
 from ultrasound_deidentification._slicer.annotation_file import read_area
 from ultrasound_deidentification._slicer.dicom_header import is_rendered, place_of, scanner_names
 from ultrasound_deidentification._slicer.image_area import Corners, area_pixels
@@ -40,7 +41,6 @@ from ultrasound_deidentification.item import (
     BRIGHTEST,
     FAN,
     FANS,
-    IN_LIST,
     OFF,
     POINTED,
     RECTANGLE,
@@ -49,6 +49,7 @@ from ultrasound_deidentification.item import (
     TO_REVIEW,
     WHOLE,
     Item,
+    Read,
     at_a_glance,
     overview,
 )
@@ -157,6 +158,7 @@ def load_files(
     progress: Callable[[int, int], None] | None = None,
     remove_outside: bool = True,
     remove_text: bool = True,
+    suggest_labels: bool = False,
 ) -> Session:
     """Open every DICOM file, photo and video in a folder and propose what to keep of each.
 
@@ -166,15 +168,20 @@ def load_files(
     names, because they are often called after patients, see `Session.export`. `remove_outside` and `remove_text`:
     whether the proposal removes everything around the scan, and text; one of them has to. Without `remove_text`, nobody
     searches for text, and all of it stays inside the region. A `patients.csv` (columns file and patient) in the folder
-    says who is who where the files do not. `progress(done, total)` is called after each file.
+    says who is who where the files do not. `progress(done, total)` is called after each file. `suggest_labels`: look
+    which of the labels in `Session.labels` are typed on the images, for `Session.suggested`; not without `remove_text`.
     """
-    opening = _Opening(folder, keep_folders, remove_outside, remove_text)
+    opening = _Opening(folder, keep_folders, remove_outside, remove_text, suggest_labels)
     opening.run(progress or (lambda done, total: None))
     return opening.session
 
 
 def load_in_background(
-    folder: str | Path, keep_folders: Iterable[str] = (), remove_outside: bool = True, remove_text: bool = True
+    folder: str | Path,
+    keep_folders: Iterable[str] = (),
+    remove_outside: bool = True,
+    remove_text: bool = True,
+    suggest_labels: bool = False,
 ) -> Session:
     """The same, but the session is there at once, and its first files can be reviewed while the others arrive.
 
@@ -185,7 +192,7 @@ def load_in_background(
     The next AHEAD files are opened first, so that the next pictures are there without a wait. Then the files on the
     screen are searched and those that follow, and at last those that were passed already.
     """
-    opening = _Opening(folder, keep_folders, remove_outside, remove_text)
+    opening = _Opening(folder, keep_folders, remove_outside, remove_text, suggest_labels)
     session = opening.session
 
     def run() -> None:
@@ -228,7 +235,12 @@ class _Opening:
     """Opens the files of one folder for a session: which files, in which order, and within which limits."""
 
     def __init__(
-        self, folder: str | Path, keep_folders: Iterable[str], remove_outside: bool = True, remove_text: bool = True
+        self,
+        folder: str | Path,
+        keep_folders: Iterable[str],
+        remove_outside: bool = True,
+        remove_text: bool = True,
+        suggest_labels: bool = False,
     ):
         if not remove_outside and not remove_text:
             raise DataError(NOTHING_REMOVED)
@@ -236,6 +248,8 @@ class _Opening:
         self.root = Path(folder).resolve()
         self.classes = {folded(name): name for name in keep_folders}
         self.keeps = {"keeps_outside": not remove_outside, "keeps_text": not remove_text}
+        # Where nobody searches for text, nobody reads any either
+        self.suggests = suggest_labels and remove_text and label_reader.is_usable()
         self.listing = look_into(self.root)
         # Segmentation masks are no scans: they are counted for a note, and not opened
         self.outlines = {path for path in self.listing.files if self._belongs(path) and is_outline(self._inside(path))}
@@ -328,7 +342,8 @@ class _Opening:
                 raise FileProblem("it is a link to a missing file" if path.is_symlink() else "it is not a regular file")
             if not (kind := kind_of(path)):
                 raise FileProblem("this file format is not supported. Export the examination as DICOM, PNG or MP4")
-            _open(path, kind, number, session, self.found_before, partial(self._arrive, number, arrives), self.keeps)
+            here = partial(self._arrive, number, arrives)
+            _open(path, kind, number, session, self.found_before, here, self.keeps, self.suggests)
         except Exception as error:  # noqa: BLE001 - damaged files fail in many ways; every one is listed
             if not arrives.done():
                 arrives.set_result(Finding(label(path, number), reason(error), path=path))
@@ -359,6 +374,7 @@ def _open(
     found_before: dict[str, Found],
     here: Callable[[Item], None],
     keeps: dict[str, bool],
+    suggests: bool,
 ) -> None:
     """The path of one file, from its bytes to a proposal that a person reviews.
 
@@ -374,6 +390,9 @@ def _open(
 
     If text stays (`keeps_text`), it is never searched for: step 5 is left out, and in step 3 the rules go without the
     places with text, unless an earlier session has found them.
+
+    With `suggests`, a third network looks at the places with text at the end of step 5 (`label_reader.py`). Its answers
+    are compared with the labels of the list and never become text themselves.
 
     Steps 1 to 3 and every part of step 5 wait for one of the search threads (`text_search.networks`), which take first
     what a person needs first. What an earlier session found in the same file (`found_before`) is not searched again.
@@ -419,8 +438,12 @@ def _open(
             if text is None and corners is None:  # it may be a screen full of text, so a person has to decide
                 is_proposed = False
         item = _item(path, kind, picture, brightest, digest, corners, is_proposed)
-        item._stamp, item._in_list = before, at_a_glance(picture.frames[len(picture.frames) // 2], IN_LIST)
-        item._glance, item.keeps_outside, item.keeps_text = glance, keeps["keeps_outside"], keeps["keeps_text"]
+        item._stamp, item._glance, item.keeps_outside, item.keeps_text = (
+            before,
+            glance,
+            keeps["keeps_outside"],
+            keeps["keeps_text"],
+        )
         if item.keeps_outside:  # the scan was found all the same, in case a person wants to cut it out
             item.corners, item.undecided = None, False
         item._found_is_saved = found is not None and (item.keeps_text or found.text is not None)
@@ -433,7 +456,10 @@ def _open(
             item._open = weakref.ref(picture.frames)
             here(item)
             text, marked = text_there(in_turn)
-    dark = [box for box in text if is_dark(brightest, box)]
+        dark = [box for box in text if is_dark(brightest, box)]
+        if suggests:  # as long as the file is open
+            seen = {box: shown_in for box, shown_in in text.items() if box not in dark}
+            item._read = networks.do(in_turn, lambda: _read(picture.frames, seen))
     item._found = Found(text, area, marked)
     session.searched(
         item,
@@ -443,6 +469,19 @@ def _open(
     )
     if not is_shown:
         here(item)
+
+
+def _read(frames: np.ndarray, text: dict[Box, list[int]]) -> list[Read]:
+    """What the label reader sees at each place, in the first frame that shows it.
+
+    A suggestion is a help only, so whatever goes wrong here must not stop the text from being removed.
+    """
+    try:
+        crops = [label_reader.crop_of(frames[shown_in[0]], box) for box, shown_in in text.items()]
+        cuts = [cv2.imencode(".png", crop)[1].tobytes() for crop in crops]
+        return [Read(*each) for each in zip(cuts, label_reader.read(crops))]
+    except Exception:  # then nothing is suggested, and the person labels the file without that
+        return []
 
 
 def _item(
@@ -470,6 +509,7 @@ def _item(
         fps=picture.fps,
         undecided=not is_proposed,
         _digest=digest,
+        _colour=picture.frames.ndim == 4,
         _notes=[picture.warning] * bool(picture.warning) + [NO_RATE] * (not picture.fps_known),
     )
     item._notes += [ALMOST_BLACK] * int(brightest.max() < DARK)

@@ -7,7 +7,7 @@ import sys
 import numpy as np
 import pytest
 
-from in_browser import choose, expect, on_file, one_by_one, slower, until
+from in_browser import choose, expect, on_file, one_by_one, open_file, slower, until
 from test_trouble import needs_rights
 from ultrasound_deidentification.app import folder_window
 from ultrasound_deidentification.app.clean import CleanPage
@@ -44,7 +44,7 @@ def test_a_file_is_not_approved_before_its_picture_is_there(visit, folder, monke
     page = one_by_one(visit, session)
     on_file(page, 0)
     slower(monkeypatch, CleanPage, "frame", 1.5)
-    page.locator("#scans button").nth(1).click()
+    open_file(page, 1)
     expect(page.locator("#scan-name")).to_contain_text("2 of 4")
     for name in ("#approve", "#approve", "#skip"):
         page.locator(name).click()
@@ -58,7 +58,7 @@ def test_nothing_goes_wrong_in_buttons_that_are_pressed_while_a_file_opens(visit
     page = one_by_one(visit, session)
     on_file(page, 0)
     slower(monkeypatch, CleanPage, "open", 0.8)
-    page.locator("#scans button").nth(1).click()
+    open_file(page, 1)
     page.evaluate("""() => {
       for (const button of document.querySelectorAll("#all-text, #views button, #shapes button, #layout button, #play"))
         button.click();
@@ -316,7 +316,7 @@ def test_an_original_that_has_gone_can_be_skipped(visit, many):
     page.locator("#skip").click()
     until(page, lambda: session.items[1].status == SKIPPED)
     on_file(page, 2)
-    page.locator("#scans button").nth(1).click()
+    open_file(page, 1)
     expect(page.locator("#skip")).to_be_disabled()
     page.keyboard.press("PageDown")  # the keys go on to work
     on_file(page, 2)
@@ -378,7 +378,7 @@ def test_a_frame_that_cannot_be_opened_is_told(visit, folder, monkeypatch):
     monkeypatch.setattr(CleanPage, "frame", damaged)
     page = one_by_one(visit, session)
     video = next(i for i, item in enumerate(session.items) if item.n_frames > 1)
-    page.locator("#scans button").nth(video).click()
+    open_file(page, video)
     message = page.locator("#message")
     expect(message).to_contain_text("This frame is damaged.")
     message.get_by_role("button", name="Close").click()
@@ -454,7 +454,7 @@ def test_a_small_window_leaves_room_for_names_and_pictures(visit, many):
     page.keyboard.press("g")
     on_file(page, 0)
     assert page.locator("aside").evaluate("side => side.scrollWidth <= side.clientWidth")
-    page.locator("#all").focus()
+    page.locator("#fit-alone").focus()
     page.keyboard.press("Tab")
     assert page.evaluate("document.activeElement.id") == "stage"
     assert page.locator("#stage").evaluate("stage => getComputedStyle(stage).outlineStyle") == "solid"

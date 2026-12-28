@@ -19,6 +19,7 @@ from in_browser import (
     on_file,
     on_screen,
     one_by_one,
+    open_file,
     press_until,
     until,
 )
@@ -82,7 +83,7 @@ def test_from_the_front_page_to_the_files_and_back(visit, raw_scans, tmp_path, m
     page.wait_for_timeout(900)
     page.keyboard.press("Enter")
     page.locator("#save:enabled").click()
-    expect(page.locator("#saving-what")).to_contain_text(str(tmp_path / "study" / "clean_files"))
+    expect(page.locator("#saving-to")).to_have_text(str(tmp_path / "study" / "clean_files"))
     page.locator("#saving-yes").click()
     page.locator("#go-back").click()
 
@@ -161,8 +162,6 @@ def test_one_key_goes_through_all_files(visit, raw_scans, tmp_path):
         page.locator("aside").evaluate("each => each.scrollTo(0, 400)")
         places.add(tuple(large.bounding_box().values()))
         expect(page.locator("#scan-name")).to_contain_text(f"{i + 1} of 4")
-        expect(page.locator("#scans button[aria-current=true]")).to_have_count(1)
-        expect(page.locator("#scans button").nth(i)).to_have_attribute("aria-current", "true")
         if item.n_frames > 1:  # it plays without being asked
             expect(page.locator("#play use")).to_have_attribute("href", "icons.svg#pause")
             expect(page.locator("#frame-now b")).not_to_have_text("1")
@@ -185,7 +184,7 @@ def test_one_key_goes_through_all_files(visit, raw_scans, tmp_path):
     assert [item.status for item in items] == [APPROVED, APPROVED, SKIPPED, APPROVED]
 
     # The same key saves at the end
-    expect(large).to_have_text("Save de-identified copies")
+    expect(large).to_have_text("Save copies")
     assert tuple(large.bounding_box().values()) in places
     page.wait_for_timeout(250)
     page.keyboard.press("Enter")
@@ -193,7 +192,7 @@ def test_one_key_goes_through_all_files(visit, raw_scans, tmp_path):
     page.keyboard.press("Enter")
     expect(page.locator("#saved-text")).to_contain_text("3 approved files")
     expect(page.locator("#last-search")).to_contain_text("Residual-identifier check of the new files:")
-    expect(page.locator("#saved-now button")).to_have_text(["Back to files"])
+    expect(page.locator("#saved-now button")).to_have_text(["Back to files", "Open folder"])
 
 
 def test_a_key_that_is_held_down_decides_about_one_file(visit, raw_scans, tmp_path):
@@ -245,13 +244,12 @@ def test_a_click_in_a_long_list_opens_that_file(visit, tmp_path):
             str(tmp_path / "scans" / f"scan_{n:02}.png"), np.random.default_rng(n).integers(0, 200, (90, 120), np.uint8)
         )
     page = one_by_one(visit, load_files(tmp_path / "scans"))
-    page.locator("#scans > button").nth(1).click()
+    open_file(page, 1)
     on_file(page, 1)
     expect(page.locator("#scan-name")).to_contain_text("2 of 13")
     page.keyboard.press("PageDown")
     on_file(page, 2)
     expect(page.locator("#scan-name")).to_contain_text("3 of 13")
-    expect(page.locator("#scans button[aria-current=true]")).to_have_count(1)
     # What there is to know about the folder stands below the list, and covers no button
     expect(page.locator("#rest")).to_contain_text("13 files without a patient name")
     expect(page.locator("#message")).not_to_have_class("visible")
@@ -308,7 +306,7 @@ def test_the_page_shows_what_a_click_on_text_would_keep_and_that_it_stays_in_all
     x, y = int(columns.mean()), int(rows.mean())
     item.text[x - 60, y - 10, x + 60, y + 10] = [item.n_frames - 1]  # and yet it is black in all frames
     page = one_by_one(visit, session)
-    page.locator("#scans button").nth(i).click()
+    open_file(page, i)
     page.wait_for_selector(f"body[data-scan='{i}']")
     page.wait_for_timeout(500)
     (on_text, beside) = on_screen(page, [(x, y), (x, y + 60)])
@@ -335,7 +333,7 @@ def test_a_click_hits_the_text_of_the_frame_on_the_screen_first(visit, raw_scans
     first, last = (x - 60, y - 10, x + 60, y + 10), (x - 20, y - 9, x + 20, y + 9)
     item.text.update({first: [0], last: [item.n_frames - 1]})
     page = one_by_one(visit, session)
-    page.locator("#scans button").nth(i).click()
+    open_file(page, i)
     page.wait_for_selector(f"body[data-scan='{i}']")
     page.wait_for_timeout(500)
     (on_text,) = on_screen(page, [(x, y)])
@@ -353,7 +351,7 @@ def test_no_text_is_pointed_at_any_more_after_the_zoom_moved_it_away_from_the_mo
     x, y = int(columns.mean()), int(rows.mean())
     session.items[i].text[x - 60, y - 10, x + 60, y + 10] = [0]
     page = one_by_one(visit, session)
-    page.locator("#scans button").nth(i).click()
+    open_file(page, i)
     page.wait_for_selector(f"body[data-scan='{i}']")
     page.wait_for_timeout(500)
     page.mouse.move(*on_screen(page, [(x - 50, y)])[0])
@@ -373,7 +371,7 @@ def test_a_click_on_text_keeps_it_and_another_one_makes_it_black(visit, raw_scan
     left, right = (x - 60, y - 10, x - 10, y + 10), (x + 10, y - 10, x + 60, y + 10)
     item.text.update({left: [0], right: [0]})
     page = one_by_one(visit, session)
-    page.locator("#scans button").nth(i).click()
+    open_file(page, i)
     page.wait_for_selector(f"body[data-scan='{i}']")
     how, both = page.locator("#text-how"), page.locator("#all-text")
     expect(how).to_contain_text("2 text regions")
@@ -390,7 +388,7 @@ def test_a_click_on_text_keeps_it_and_another_one_makes_it_black(visit, raw_scan
     page.keyboard.press("Enter")
     until(page, lambda: item.status == APPROVED)
 
-    page.locator("#scans button").nth(i).click()
+    open_file(page, i)
     page.wait_for_selector(f"body[data-scan='{i}']")
     page.wait_for_timeout(500)
     page.mouse.click(*beside)  # there is no text
@@ -402,10 +400,10 @@ def test_a_click_on_text_keeps_it_and_another_one_makes_it_black(visit, raw_scan
     expect(how).to_contain_text("2 text regions")
     assert not item.text_that_stays() and item.status == TO_REVIEW
     both.click()
-    expect(both).to_have_text("Redact all text")
+    expect(both).to_have_text("Redact all")
     assert item.text_that_stays() == [left, right]
     both.click()
-    expect(both).to_have_text("Retain all text")
+    expect(both).to_have_text("Retain all")
     assert not item.text_that_stays()
 
 
@@ -418,7 +416,7 @@ def test_only_text_that_stays_has_brackets_and_a_click_hits_the_smaller_of_two_p
     large, small = (x - 60, y - 40, x + 60, y + 40), (x - 20, y - 10, x + 20, y + 10)
     item.text.update({large: [0], small: [0]})
     page = one_by_one(visit, session)
-    page.locator("#scans button").nth(i).click()
+    open_file(page, i)
     page.wait_for_selector(f"body[data-scan='{i}']")
     expect(page.locator("#text-how")).to_contain_text("2 text regions")
     page.wait_for_timeout(500)  # until the picture is painted
@@ -433,7 +431,7 @@ def test_a_pointed_fan_has_three_corners_and_its_tip_moves_as_one(visit, raw_sca
     session = load_files(shutil.copytree(raw_scans, tmp_path / "scans"))
     page = one_by_one(visit, session)
     i = next(i for i, item in enumerate(session.items) if item.area_shape == POINTED)
-    page.locator("#scans button").nth(i).click()
+    open_file(page, i)
     page.wait_for_selector(f"body[data-scan='{i}']")
     item, corners, tip = session.items[i], page.locator(".corner:visible"), page.get_by_label("Apex of the sector")
 
@@ -497,7 +495,7 @@ def test_a_late_answer_does_not_move_the_line_back(visit, raw_scans, tmp_path, m
     session = load_files(shutil.copytree(raw_scans, tmp_path / "scans"))
     page = one_by_one(visit, session)
     i = next(i for i, item in enumerate(session.items) if item.area_shape == POINTED)
-    page.locator("#scans button").nth(i).click()
+    open_file(page, i)
     page.wait_for_selector(f"body[data-scan='{i}']")
     box = page.get_by_label("Apex of the sector").bounding_box()
     x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
@@ -514,7 +512,7 @@ def test_a_fan_that_the_scanner_has_cut_off(visit, raw_scans, tmp_path):
     left, right = round(0.4 * width), round(0.6 * width)
     session.set_corners(i, item.corners | {"window_upper_left": (left, 0), "window_lower_right": (right, height - 1)})
     page = one_by_one(visit, session)
-    page.locator("#scans button").nth(i).click()
+    open_file(page, i)
     page.wait_for_selector(f"body[data-scan='{i}']")
     expect(page.locator("#how")).to_contain_text("truncates this sector")
     page.get_by_label("Apex of the sector").focus()
@@ -558,7 +556,7 @@ def test_nothing_covers_the_picture_and_only_painted_frames_count(visit, raw_sca
     session = load_files(shutil.copytree(raw_scans, tmp_path / "scans"))
     page = one_by_one(visit, session)
     i = next(i for i, item in enumerate(session.items) if item.n_frames > 1)
-    page.locator("#scans button").nth(i).click()
+    open_file(page, i)
     on_file(page, i)
     now = page.locator("#frame-now b")
     page.keyboard.press("Home")  # also stops the video, or the next key would start from a later frame
@@ -619,22 +617,31 @@ def test_six_files_at_once_and_one_of_them_alone(visit, raw_scans, tmp_path):
     expect(tiles).to_have_count(6)
     expect(large).to_have_text("Approve all 5")
     expect(tiles.nth(1)).to_contain_text("region required")
-    drawn = page.evaluate("""() => [...document.querySelectorAll(".tile canvas")].map(canvas => {
-      const all = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data;
+    yellow = """() => [...document.querySelectorAll(".tile canvas")].map(canvas => {
+      const copy = document.createElement("canvas");
+      [copy.width, copy.height] = [canvas.width, canvas.height];
+      const context = copy.getContext("2d");
+      context.drawImage(canvas, 0, 0);
+      const all = context.getImageData(0, 0, copy.width, copy.height).data;
       let yellow = 0;
       for (let k = 0; k < all.length; k += 4) if (all[k] > 200 && all[k + 1] > 150 && all[k + 2] < 120) yellow++;
       return yellow;
-    })""")
+    })"""
+    assert not any(page.evaluate(yellow))  # the new files have no line
+    page.keyboard.press("b")  # and beside them the originals
+    until(page, lambda: any(page.evaluate(yellow)))
+    drawn = page.evaluate(yellow)
     assert drawn[1] == 0 and min(drawn[:1] + drawn[2:]) > 100  # the line around the part that is kept
+    page.locator("#sides [data-side=result]").click()
+    until(page, lambda: not any(page.evaluate(yellow)))
 
     # One of them needs a correction: it is opened alone, and afterwards the six are there again
     page.keyboard.press("3")
     page.wait_for_selector("body:not(.several)[data-scan='2']")
     page.wait_for_timeout(300)
-    places.add(tuple(large.bounding_box().values()))
     page.keyboard.press("Escape")
     shows(0, 1, 2, 3, 4, 5)
-    tiles.nth(2).get_by_label("Open individually", exact=True).click()
+    tiles.nth(2).get_by_text("Open", exact=True).click()
     page.wait_for_selector("body:not(.several)")
     page.wait_for_timeout(300)
     page.keyboard.press("r")
@@ -672,8 +679,7 @@ def test_six_files_at_once_and_one_of_them_alone(visit, raw_scans, tmp_path):
     page.keyboard.press("Enter")
     until(page, lambda: session.items[1].status == APPROVED)
     expect(state).to_contain_text("All files are reviewed")
-    expect(large).to_have_text("Save de-identified copies")
-    places.add(tuple(large.bounding_box().values()))
+    expect(large).to_have_text("Save copies")
     assert len(places) == 1, "the button has moved"
 
 
@@ -794,7 +800,7 @@ def test_the_last_copy_can_be_taken_away_again(visit, raw_scans, tmp_path):
     page.locator("#skip").click()
     expect(page.locator("#state")).to_contain_text("A copy saved earlier remains in the output folder")
     page.locator("#save").click()
-    expect(page.locator("#saving-what")).to_contain_text("removed from the output folder: 1 earlier copy")
+    expect(page.locator("#saving-not")).to_contain_text("removed from the output folder: 1 earlier copy")
     page.locator("#saving-yes").click()
     expect(page.locator("#saved-text")).to_contain_text("1 file of an earlier export was removed")
     page.locator("#go-back").click()
@@ -822,7 +828,6 @@ def test_looking_at_the_first_file_while_the_others_are_opened(visit, raw_scans,
     page.keyboard.press("g")
     page.wait_for_selector("body[data-scan='0']")
     session = page_of_app.server.page.session
-    expect(page.locator("#scans > button")).to_have_count(1)
     expect(page.locator("#coming")).to_contain_text(f"{many - 1} files pending")
     expect(page.locator("#scan-name")).to_contain_text(f"1 of {many}")
     expect(page.locator("#scan-after")).to_be_disabled()
@@ -857,15 +862,15 @@ def test_looking_at_the_first_file_while_the_others_are_opened(visit, raw_scans,
     search.release(many)
     expect(page.locator("#text-how")).not_to_contain_text("Text detection in progress")
     assert page.locator("#approve").bounding_box() == approve_at  # nothing moves under the mouse
-    expect(page.locator("#coming")).to_have_count(0)
-    expect(page.locator("#scans > button")).to_have_count(len(session.items))
+    expect(page.locator("#coming")).to_be_hidden()
+    expect(page.locator("#scan-name")).to_contain_text(f"of {len(session.items)}")
     for i, item in enumerate(session.items[1:], 1):
         on_file(page, i)
         page.keyboard.press("s")
         until(page, lambda item=item: item.status == SKIPPED)
     expect(page.locator("#state")).to_contain_text("All files are reviewed")
     expect(page.locator("#far")).to_have_text("all reviewed")
-    expect(page.locator("#approve")).to_have_text("Save de-identified copies")
+    expect(page.locator("#approve")).to_have_text("Save copies")
 
 
 def test_a_warning_is_there_also_among_several_files(visit, tmp_path):
@@ -1116,7 +1121,7 @@ def test_all_files_of_the_deidentification_at_once(visit, raw_scans, tmp_path):
     session = load_files(folder)
     page = visit(CleanPage(session))
     page.wait_for_selector("body[data-group='0 1 2 3']")
-    until(page, lambda: page.locator("#coming").count() == 0)
+    until(page, lambda: page.locator("#coming").is_hidden())
     page.keyboard.press("a")
     tiles = page.locator("#images-there button")
     expect(tiles).to_have_count(4)

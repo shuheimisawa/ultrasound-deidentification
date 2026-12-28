@@ -7,17 +7,19 @@ import functools
 import json
 import math
 import os
+import re
 import stat
 import threading
 import time
 import zlib
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable
 from pathlib import Path
+from typing import NamedTuple
 
 import numpy as np
 
-from ultrasound_deidentification import clean_copies, search
+from ultrasound_deidentification import clean_copies, label_reader, search
 from ultrasound_deidentification._slicer.dicom_header import OPTION_OF, STANDARD
 from ultrasound_deidentification._slicer.image_area import (
     SECOND,
@@ -51,6 +53,7 @@ from ultrasound_deidentification.item import (
     brightest_of,
     small_video,
 )
+from ultrasound_deidentification.labels import Groups, Labels, is_standard, look_through, why_not
 from ultrasound_deidentification.originals import Finding, is_hidden, look_into, quiet, unchanged
 from ultrasound_deidentification.output_folders import RENAMED
 from ultrasound_deidentification.reel import Reel
@@ -106,6 +109,8 @@ class Session:
         self.kept_folders: dict[str, str] = {}  # names of folders that stay, by their `names.folded` form
         self.folder_numbers: dict[str, int] = {}  # of folders that were numbered before the first export
         self.shifts: dict[str, int] = {}  # original patient -> days by which kept dates move
+        self.labels: Labels | None = None  # None: nobody wants any
+        self._suggested: dict[int, tuple[tuple, list[Suggestion]]] = {}  # see `suggested`
         self._shown: tuple[int, Reel] | None = None
         self._unseen: set[int] = set()  # numbers of the files that could not be opened as a whole the last time
         self._decisions: Path | None = None
@@ -349,6 +354,8 @@ class Session:
                 ) from error
         self._decisions = decisions  # not before: `stop` would save over them
         self._save_decisions()
+        if self.labels:
+            self.labels.remember(decisions.parent)
         return sum(item.status != TO_REVIEW for item in self.items)
 
     @_one_at_a_time
@@ -410,6 +417,89 @@ class Session:
         return name
 
     @_one_at_a_time
+    def label(self, i: int, group: str, label: str, on: bool = True, also: bool = False) -> None:
+        """Give a file a label of the list, or take it away. This does not touch its approval: the picture that a person
+        has approved stays the same. See `labels.Labels.choose`."""
+        if on is True and (reason := self._names_someone(group, label)):  # the list was made without knowing the folder
+            raise DataError(reason)
+        self.labels.choose(self.items[i]._digest, group, label, on, also)
+
+    @_one_at_a_time
+    def new_label(self, group: str, label: str) -> tuple[str, str]:
+        """Add a label to the list, see `labels.Labels.add`. It must not name a patient of this folder."""
+        self.labels.known = self._people()
+        return self.labels.add(group, label)
+
+    def _people(self) -> tuple[str, ...]:
+        """Names and numbers of the patients of this folder."""
+        return tuple(
+            {f"{item._person} {re.sub('^DICOM patient (ID|name) ', '', item._patient)}" for item in self.items}
+        )
+
+    def _names_someone(self, group: str, label: str) -> str:
+        # A word of the lists of this program names nobody, also if a patient is called Long or Rest
+        reasons = (why_not(each, self._people()) for each in (group, label) if not is_standard(each))
+        return next(filter(None, reasons), "")
+
+    @_one_at_a_time
+    def use_labels(self, groups: Groups | None) -> None:
+        """Label the files with this list from now on, or not at all. What was chosen already stays."""
+        before, self.labels = self.labels, None
+        self._suggested.clear()
+        if groups is not None:
+            self.labels = Labels({group: [*labels] for group, labels in groups.items()})
+            if before:
+                self.labels.chosen, self.labels._when = before.chosen, before._when
+            if self._decisions:
+                self.labels.remember(self._decisions.parent)
+
+    def labels_of(self, i: int) -> Groups:
+        """The labels that a person has given to a file."""
+        return self.labels.of(self.items[i]._digest) if self.labels else {}
+
+    @_one_at_a_time
+    def suggested(self, i: int) -> list[Suggestion]:
+        """The labels of the list that seem to be typed on the image. A person has to confirm each, because the text can
+        be misread, or be that of the image before. A group for which something was chosen has none any more."""
+        item = self.items[i]
+        if not self.labels or not item._read:
+            return []
+        group_of = {}
+        for group, labels in self.labels.groups.items():
+            for label in labels:
+                group_of.setdefault(label, group)
+        names = tuple(group_of)
+        if self._suggested.get(i, ((),))[0] != names:
+            places: dict[str, int] = {}  # of each label the first one
+            for place, found in enumerate(label_reader.labels_in([each.scores for each in item._read], list(names))):
+                for name in found:
+                    places.setdefault(name, place)
+            self._suggested[i] = (
+                names,
+                [Suggestion(group_of[name], name, places[name]) for name in names if name in places],
+            )
+        chosen = self.labels_of(i)
+        return [each for each in self._suggested[i][1] if each.group not in chosen]
+
+    @_one_at_a_time
+    def exams(self) -> list[list[int]]:
+        """The numbers of the files of each exam: of one study, or of one patient, or of one folder."""
+        exams: dict[tuple, list[int]] = defaultdict(list)
+        for i, item in enumerate(self.items):
+            study = item._place.study if item._place else ""
+            nobody = item._patient.startswith("file ")
+            exams[item._patient * (not nobody), study, str(item.source.parent) * (nobody and not study)].append(i)
+        return [*exams.values()]
+
+    @_one_at_a_time
+    def look_through(self, files: Iterable[int]) -> list[str]:
+        """What looks forgotten among the labels of these files. Skipped files do not count."""
+        if not self.labels:
+            return []
+        counts = {self.items[i].number: self.labels_of(i) for i in files if self.items[i].status != SKIPPED}
+        return look_through(self.labels.groups, counts)
+
+    @_one_at_a_time
     def scanners_to_keep(self, options: Iterable[str]) -> list[str]:
         """Maker and model of the scanners of the approved files, as an export with these `options` keeps them."""
         approved, options = [item for item in self.items if item.status == APPROVED], set(options)
@@ -462,8 +552,8 @@ class Session:
         Copies from an earlier export go if their file is no longer approved, has another area or gets another name.
         The others stay until the new ones are there: if the disk is full, or an original cannot be read, none is lost.
         DICOM stays DICOM, photos become PNG and videos AVI, all at their original size. `patients.csv` says which files
-        belong to the same patient, and `fans.csv` where the beams of each file start and end. The private table of old
-        names keeps the new names the same in later exports.
+        belong to the same patient, `fans.csv` where the beams of each file start and end, and `labels.csv` which labels
+        a person gave them. The private table of old names keeps the new names the same in later exports.
 
         `out_dir`: by default the folder clean_files next to the originals, or the one used for them before. `keys_dir`:
         by default the folder PRIVATE_do_not_share inside the originals. `progress(done, total)` is called after each
@@ -593,6 +683,14 @@ class Session:
             still_mine = stat.S_IMODE(folder.stat().st_mode) & 0o777 == stat.S_IRWXU  # nobody has changed it since
             if self.items and still_mine and _is_for_the_group(self.folder, folder):
                 folder.chmod(stat.S_IRWXU | self.folder.stat().st_mode & (stat.S_IRWXG | stat.S_ISGID))
+
+
+class Suggestion(NamedTuple):
+    """A label of the list that seems to be on an image."""
+
+    group: str
+    label: str
+    place: int  # in `Item._read`
 
 
 def _is_for_the_group(originals: Path, private: Path) -> bool:

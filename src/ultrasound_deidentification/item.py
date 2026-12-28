@@ -7,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 import cv2
 import numpy as np
@@ -52,9 +52,16 @@ TEXT_STAYS = (
     "identifies anyone."
 )
 GLANCE = 800  # pixels: the longer side of a picture for looking at several files at once
-IN_LIST = 176  # the same for the list of files
 MOVING = 640  # the same for a video that plays there
 SMOOTH = 15  # about how many pictures it shows per second
+
+
+class Read(NamedTuple):
+    """One place with text as the label reader has seen it. Nothing here is text: `Session.suggested` compares it with
+    the labels of the list, and with nothing else."""
+
+    cut: bytes  # the place in the original picture, as PNG
+    scores: np.ndarray
 
 
 @dataclass
@@ -91,7 +98,6 @@ class Item:
     # a second time
     _open: Callable[[], np.ndarray | None] = field(default=lambda: None, repr=False)
     _glance: bytes = field(default=b"", repr=False)  # see `at_a_glance`
-    _in_list: bytes = field(default=b"", repr=False)  # the same of the middle frame, for the list of files
     _stamp: tuple[int, ...] = field(default=(), repr=False)  # of the source, see `originals.stamp`
     _fan: Corners | None = field(default=None, repr=False)  # the last one, in case another shape is tried first
     _found: Found | None = field(default=None, repr=False)
@@ -99,6 +105,8 @@ class Item:
     _notes: list[str] = field(default_factory=list, repr=False)
     _decided: float = field(default=0.0, repr=False)  # when, in seconds, so that the newer of two decisions counts
     _was_black: str = field(default="", repr=False)  # `black_text` when it was approved, `packed`
+    _colour: bool = field(default=False, repr=False)  # whether its frames are RGB
+    _read: list[Read] = field(default_factory=list, repr=False)  # its places with text, if labels are suggested
 
     @property
     def notes(self) -> list[str]:

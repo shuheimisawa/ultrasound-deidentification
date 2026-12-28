@@ -56,6 +56,12 @@ def press_until(page, key, happened):
     pytest.fail(f"{key} did nothing")
 
 
+def open_file(page, i):
+    """Opens file i from the overview of all files."""
+    page.locator("#all").click()
+    page.locator("#images-there .images > button").nth(i).click()
+
+
 def on_file(page, i):
     """Waits until file i is on the screen, and for so long that a decision counts, see DOUBLE in clean.js."""
     page.wait_for_selector(f"body[data-scan='{i}']")

@@ -18,6 +18,14 @@ graphics.turn_off("these are tests")  # the tests do the same on every computer.
 def no_real_windows(monkeypatch: pytest.MonkeyPatch) -> None:
     """The folder window of the system would open on the screen of whoever runs the tests, and wait for them."""
     monkeypatch.setattr("ultrasound_deidentification.app.folder_window.ask", lambda title, folder: None)
+    monkeypatch.setattr("ultrasound_deidentification.app.folder_window.show", lambda folder: False)
+
+
+@pytest.fixture(autouse=True)
+def no_real_settings(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The lists of labels of whoever runs the tests stay as they are."""
+    place = tmp_path_factory.mktemp("settings") / "labels.json"
+    monkeypatch.setattr("ultrasound_deidentification.app.label_lists.settings_file", lambda: place)
 
 
 @pytest.fixture(scope="session")

@@ -22,10 +22,12 @@ export class Viewer {
   /**
    * paint(context, scale): draw on top of the picture, in its pixels; `scale` is the zoom.
    * shown(t): frame t was painted, not only asked for. played(playing): it started or stopped. failed(error): a frame
-   * that nobody waits for, as while it plays, could not be opened.
+   * that nobody waits for, as while it plays, could not be opened. `twin`: a second stage with the same frame and zoom,
+   * where paintTwin(context, picture) draws it. Either stage can be hidden.
    */
-  constructor(stage, { paint, shown, played, failed }) {
-    Object.assign(this, { stage, paint, onShown: shown, onPlayed: played, onFailed: failed });
+  constructor(stage, { paint, shown, played, failed, twin, paintTwin }) {
+    Object.assign(this, { stage, twin, paint, paintTwin, onShown: shown, onPlayed: played, onFailed: failed });
+    this.copy = twin?.appendChild(document.createElement("canvas"));
     this.picture = stage.appendChild(document.createElement("canvas"));
     this.overlay = stage.appendChild(document.createElement("canvas"));
     this.view = { scale: 1, x: 0, y: 0 }; // place on the screen = place in the picture * scale + (x, y)
@@ -36,8 +38,11 @@ export class Viewer {
     this.playing = false;
     this.fitted = true;
     this.touches = new Map();
-    new ResizeObserver(() => this.resize()).observe(stage);
-    this.listen();
+    const sizes = new ResizeObserver(() => this.resize());
+    for (const each of [stage, twin].filter(Boolean)) {
+      sizes.observe(each);
+      this.listen(each);
+    }
   }
 
   /**
@@ -184,12 +189,18 @@ export class Viewer {
 
   /** Brightness and contrast of the screen, 1 = as in the file. The picture itself is not changed. */
   light(brightness, contrast) {
-    this.picture.style.filter = `brightness(${brightness}) contrast(${contrast})`;
+    for (const canvas of [this.picture, this.copy])
+      if (canvas) canvas.style.filter = `brightness(${brightness}) contrast(${contrast})`;
+  }
+
+  /** The stage that is on the screen. If both are, they have the same size. */
+  get face() {
+    return this.stage.clientWidth || !this.twin ? this.stage : this.twin;
   }
 
   resize() {
-    const { width, height } = this.stage.getBoundingClientRect();
-    for (const canvas of [this.picture, this.overlay]) {
+    const { width, height } = this.face.getBoundingClientRect();
+    for (const canvas of [this.picture, this.overlay, this.copy].filter(Boolean)) {
       canvas.width = Math.max(1, Math.round(width * devicePixelRatio));
       canvas.height = Math.max(1, Math.round(height * devicePixelRatio));
     }
@@ -198,7 +209,7 @@ export class Viewer {
 
   /** The zoom at which so many pixels of the picture fill the stage. */
   filling(wide, high) {
-    const { width, height } = this.stage.getBoundingClientRect(),
+    const { width, height } = this.face.getBoundingClientRect(),
       edge = 16;
     return Math.max(0.01, Math.min((width - 2 * edge) / wide, (height - 2 * edge) / high));
   }
@@ -212,7 +223,7 @@ export class Viewer {
   /** Show the picture as large as possible. */
   fit() {
     if (!this.count) return;
-    const { width, height } = this.stage.getBoundingClientRect(),
+    const { width, height } = this.face.getBoundingClientRect(),
       [left, top, right, bottom] = this.box,
       scale = this.whole;
     this.view = { scale, x: (width - scale * (left + right)) / 2, y: (height - scale * (top + bottom)) / 2 };
@@ -222,7 +233,7 @@ export class Viewer {
   }
 
   /** Zoom by a factor. The point of the picture under (x, y), in screen pixels of the stage, stays where it is. */
-  zoom(factor, x = this.stage.clientWidth / 2, y = this.stage.clientHeight / 2) {
+  zoom(factor, x = this.face.clientWidth / 2, y = this.face.clientHeight / 2) {
     if (!this.count) return;
     const scale = Math.min(CLOSEST, Math.max(this.smallest, this.view.scale * factor)),
       change = scale / this.view.scale;
@@ -232,7 +243,7 @@ export class Viewer {
   }
 
   move(dx, dy) {
-    const { width, height } = this.stage.getBoundingClientRect(),
+    const { width, height } = this.face.getBoundingClientRect(),
       keep = 60; // so much always stays on the screen
     this.view.x = Math.min(width - keep, Math.max(keep - this.view.scale * this.width, this.view.x + dx));
     this.view.y = Math.min(height - keep, Math.max(keep - this.view.scale * this.height, this.view.y + dy));
@@ -242,7 +253,7 @@ export class Viewer {
 
   /** Where in the picture the mouse is, [x, y]. */
   place(event) {
-    const box = this.stage.getBoundingClientRect();
+    const box = this.face.getBoundingClientRect();
     return [
       (event.clientX - box.left - this.view.x) / this.view.scale,
       (event.clientY - box.top - this.view.y) / this.view.scale,
@@ -257,7 +268,7 @@ export class Viewer {
     if (this.due) cancelAnimationFrame(this.due);
     this.due = null;
     const { scale, x, y } = this.view,
-      [below, above] = [this.picture, this.overlay].map(canvas => {
+      [below, above, beside] = [this.picture, this.overlay, this.copy].filter(Boolean).map(canvas => {
         const context = canvas.getContext("2d");
         context.setTransform(1, 0, 0, 1, 0, 0);
         context.clearRect(0, 0, canvas.width, canvas.height);
@@ -272,9 +283,12 @@ export class Viewer {
         return context;
       });
     if (this.t < 0 || !this.bitmap) return;
-    below.imageSmoothingEnabled = scale * devicePixelRatio < SHARP;
-    below.imageSmoothingQuality = "high";
+    for (const context of [below, beside].filter(Boolean)) {
+      context.imageSmoothingEnabled = scale * devicePixelRatio < SHARP;
+      context.imageSmoothingQuality = "high";
+    }
     below.drawImage(this.bitmap, 0, 0);
+    if (beside) this.paintTwin(beside, this.bitmap);
     this.onScreen = this.other ? -1 : this.t;
     this.paint(above, scale);
     if (!this.fresh) return;
@@ -282,8 +296,7 @@ export class Viewer {
     this.onShown(this.t); // not in `put`: with a fast wheel, frames come and go between two pictures of the screen
   }
 
-  listen() {
-    const { stage } = this;
+  listen(stage) {
     stage.addEventListener(
       "wheel",
       event => {
@@ -348,7 +361,7 @@ export class Viewer {
     const before = [...this.touches.values()];
     this.touches.set(event.pointerId, [event.clientX, event.clientY]);
     const now = [...this.touches.values()],
-      box = this.stage.getBoundingClientRect(),
+      box = event.currentTarget.getBoundingClientRect(),
       [x, y] = middle(now),
       [x0, y0] = middle(before);
     this.zoom(apart(now) / Math.max(1, apart(before)), x - box.left, y - box.top);

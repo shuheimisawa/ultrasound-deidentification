@@ -13,14 +13,15 @@ a copy written.
 
 *The Setup page. All names in this picture are made up.*
 
-![The Review page: four files at once, each with the area that is kept outlined in yellow](docs/pictures/review.png)
+![The Review page: the original with the area that is kept outlined in yellow, the result beside it, and labels](docs/pictures/review.png)
 
-*The Review page. Everything outside the yellow outline is removed. All scans, names and numbers are made up.*
+*The Review page. Left the original, right what the new file shows. All scans, names and numbers are made up.*
 
 | Location of identifiers | Performed by the program | Decided by a person |
 |---|---|---|
 | Burned-in text | Detects the scan region and the text in it; sets everything outside the region and every detected text to black | Approval of every file; correction of the region; a click retains a text |
-| DICOM header | Writes a new header from an allowlist, with random identifiers | Selection of the fields to retain: *Standard* (exam and pixel size), *Research* (also age, sex, scanner and shifted dates) or *Custom* |
+| DICOM header | Writes a new header from an allowlist, with random identifiers | Selection of the fields to retain: *Standard* (exam and pixel size), *Research* (also age, sex, scanner and shifted dates) or *Custom*. The new header of every file can be inspected before it is saved |
+| Labels such as zone, view or maneuver, optional | Can suggest a label of your list that is typed on the image | Every label of every file |
 | File names, hidden parts of a file | New names; the copy is created from the pixels alone | |
 | After writing | Searches the copies for residual identifiers | Review of the result before sharing |
 
@@ -62,12 +63,14 @@ other options, for example for a browser on another computer.
 The copies are written to `clean_files` next to the folder with the originals, or to a folder of your choice. Original
 files are never modified. The folder structure is kept, and folders receive neutral names such as `folder_01`, because
 their names are often those of patients. The Setup page offers the original names, or one folder for all files, instead.
+After saving, *Open folder* shows the new files.
 
 | Written | Content |
 |---|---|
 | A copy of each approved file | DICOM remains DICOM; single images become PNG; videos become AVI. All at the original resolution (an AVI gets one black row or column if a side is odd) and with 8 bits per channel, with names such as `patient482913_1f0c9a7e.dcm` |
 | `patients.csv` | Which copies belong to the same patient, by random patient names |
 | `fans.csv` | For each copy with a sector or curvilinear region: apex and radii in pixels, angles in degrees |
+| `labels.csv` | The labels of each copy, one column for each group such as `Zone`. Only with labels |
 | `fields_report.csv` | What the new files contain, field by field |
 | `PRIVATE_do_not_share/`, inside the folder with the originals | The tables that link copies and folders to originals, and the decisions of the review. It keeps the new names the same in a later run. Never share it |
 
@@ -75,6 +78,14 @@ their names are often those of patients. The Setup page offers the original name
 birth date. For other files, it is taken from a file or folder name such as `patient012`. A file without any of these
 counts as a patient of its own. A table `patients.csv` with the columns `file` and `patient` in the input folder takes
 precedence.
+
+**Labels.** Zones, views and maneuvers are often typed on the image, and are removed with all other text. With *Add
+labels during the review* on the Setup page, a person chooses them anew for each file while looking at the original. The
+list is made on the Setup page, one label at a time, or begins with one that comes with the program (lung, heart, leg
+veins, breast). It is kept for the next folder, and can grow during the review. No file has to be prepared; a list in the
+CSV form of SlicerUltrasound can be imported. *Suggest labels from the text on the image* compares that text with
+the list, so that `r 1` is suggested as `R1`. A suggestion counts only after a person has accepted it: the text can be
+misread, or be that of the image before. Names, dates and long numbers are refused as labels.
 
 **Opening a folder again.** The Setup page says how many files of an earlier review are approved, and offers to continue
 with the others, including files added since, or to start over. Patients and files keep their new names either way.

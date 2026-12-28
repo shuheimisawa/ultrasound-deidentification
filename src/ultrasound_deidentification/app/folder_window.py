@@ -2,7 +2,8 @@
 
 A page in a browser may not learn the path of a chosen folder, so the program opens the dialog itself, in a separate
 process: the app continues meanwhile, and the page can close the dialog. Where a system has none, such as a computer
-that is accessed over the network, `ask` returns None, and a person enters the path on the page.
+that is accessed over the network, `ask` returns None, and a person enters the path on the page. `show` opens the file
+manager with a folder that was written.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ import threading
 import time
 from pathlib import Path
 
+SHOWN = 3  # seconds after which a file manager that still runs has opened
 SOON = 0.6  # seconds; no person closes a window faster, so it was never there
 CANCELLED_ON_A_MAC = b"-128"  # the number of this answer; any other error means that there was no window
 ON_A_MAC = (
@@ -88,6 +90,30 @@ def ask(title: str, folder: Path) -> FolderWindow | None:
         return FolderWindow(command) if command else None
     except OSError:
         return None
+
+
+def show(folder: Path) -> bool:
+    """Show what is in a folder, in the file manager of the system. False if this computer has none."""
+    if not folder.is_dir():
+        return False
+    try:
+        if sys.platform == "win32":
+            os.startfile(folder)
+            return True
+        if sys.platform != "darwin" and not has_screen():
+            return False
+        opener = subprocess.Popen(
+            ["open" if sys.platform == "darwin" else "xdg-open", str(folder)],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,  # it stays open after the program has ended
+        )
+        return opener.wait(SHOWN) == 0
+    except subprocess.TimeoutExpired:
+        return True  # some file managers run until their window is closed
+    except OSError:
+        return False
 
 
 def _command(title: str, folder: Path) -> list[str] | None:

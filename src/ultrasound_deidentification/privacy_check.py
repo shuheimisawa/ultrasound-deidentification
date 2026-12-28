@@ -54,6 +54,7 @@ from ultrasound_deidentification.files import (
 )
 from ultrasound_deidentification.geometry import FAN_COLUMNS, FANS_FILE, read_fans
 from ultrasound_deidentification.hidden_parts import dicom_parts, listed, nifti_parts, photo_parts, video_parts
+from ultrasound_deidentification.labels import BETWEEN, LABELS_FILE, why_not
 from ultrasound_deidentification.names import (
     NEW_FILE,
     NEW_PATIENT,
@@ -312,6 +313,15 @@ def _details(path: Path, search_text: bool) -> Iterator[tuple[str, str]]:
             yield f"{FANS_FILE} contains more than the shape of each image", ""
         yield from _table_details(path, header, rows)
         return
+    if path.name == LABELS_FILE:
+        header, rows = read_rows(path)
+        if header[:2] != ["file", "patient"] or not all(NEW_PATIENT.fullmatch(row["patient"]) for row in rows):
+            yield f"{LABELS_FILE} contains more than labels", ""
+        texts = [*header[2:], *(each for row in rows for group in header[2:] for each in row[group].split(BETWEEN))]
+        if any(why_not(text) for text in texts if text):
+            yield f"{LABELS_FILE} contains labels that may identify a patient", ""
+        yield from _table_details(path, header, rows)
+        return
     if path.suffix.lower() == ".json" and (texts := texts_in(path)) is not None:
         if not _name_passes(path.stem):
             yield "file names with words or numbers that may identify a patient", ""
@@ -365,6 +375,8 @@ def _private_list(path: Path) -> str:
         return "THE PRIVATE TABLE OF FOLDERS with the original names. Never share it"
     if b'"sha256"' in start and b'"status"' in start and b'"corners"' in start:
         return "THE PRIVATE LIST OF REVIEW DECISIONS with the original file names. Never share it"
+    if start.startswith(b'{"groups"') and b'"files"' in path.read_bytes():
+        return "THE PRIVATE LIST OF LABELS with checksums of the original files. Never share it"
     if b'"search"' in start and b'"found"' in start:
         return "THE PRIVATE LIST OF DETECTION RESULTS for the originals. Never share it"
     if start.startswith(UID_KEY_TEXT[:40].encode()):
@@ -635,7 +647,7 @@ def _contents(root: Path) -> Contents:
     per_row, pictures, other_files, scanners = Counter(), Counter(), Counter(), []
     dicom = 0
     for path in list_files(root):
-        if path.name in (PATIENTS_FILE, REPORT_FILE, FANS_FILE) or is_hidden(path.relative_to(root)):
+        if path.name in (PATIENTS_FILE, REPORT_FILE, FANS_FILE, LABELS_FILE) or is_hidden(path.relative_to(root)):
             continue
         if kind_of(path) != "DICOM":
             other_files[{".png": "PNG", ".avi": "video"}.get(file_type(path), "other")] += 1

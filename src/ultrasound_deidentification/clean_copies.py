@@ -28,16 +28,19 @@ from typing import IO, TYPE_CHECKING
 
 import cv2
 import numpy as np
+from pydicom.dataset import Dataset
 
-from ultrasound_deidentification._slicer.dicom_header import OPTIONS, Copy, count_anew, write_clean_dicom
+from ultrasound_deidentification._slicer.dicom_header import OPTIONS, Copy, clean_header, count_anew, write_clean_dicom
 from ultrasound_deidentification.files import AT_ONCE, DEFAULT_FPS, DataError, file_stem, read_pixels
 from ultrasound_deidentification.geometry import FANS_FILE, read_fans, write_fans
 from ultrasound_deidentification.item import APPROVED, SKIPPED, TO_REVIEW, Item
+from ultrasound_deidentification.labels import LABELS_FILE, read_labels, write_labels
 from ultrasound_deidentification.names import label, new_ending, shown_name
 from ultrasound_deidentification.originals import (
     WORKERS,
     FileProblem,
     Finding,
+    header_of,
     list_files,
     quiet,
     reason,
@@ -290,7 +293,10 @@ def _replace_copies(
     write_patients(out_dir, copies_in(here, rows), others)
     for old in out_dir.glob(f"{UNFINISHED}_*"):  # from a run that was cut short
         shutil.rmtree(old, ignore_errors=True)
-    tables = [out_dir / name for name in (PATIENTS_FILE, FANS_FILE, REPORT_FILE)] + [key_file, keys_dir / FOLDERS_FILE]
+    tables = [out_dir / name for name in (PATIENTS_FILE, FANS_FILE, LABELS_FILE, REPORT_FILE)] + [
+        key_file,
+        keys_dir / FOLDERS_FILE,
+    ]
     for table in tables:
         for old in table.parent.glob(f"{table.name}.{'[0-9a-f]' * 8}.tmp"):  # the same, see `whole_or_nothing`
             with contextlib.suppress(OSError):
@@ -322,6 +328,7 @@ def _replace_copies(
         shutil.rmtree(staging, ignore_errors=True)
     write_patients(out_dir, copies_in(here, rows), others)
     _write_fans(out_dir, [item for item, _ in written])
+    _write_labels(session, out_dir, [item for item, _ in written])
     fields = field_report(out_dir, removed)
 
     notes = [*session.notes, *_export_notes([item for item, _ in written], unclear, folders)]
@@ -405,6 +412,7 @@ def _notes_on_the_folder(
         PATIENTS_FILE,
         REPORT_FILE,
         FANS_FILE,
+        LABELS_FILE,
         OUTPUT_LOCK,
         *others,
         *(row["new_file"] for row in copies),
@@ -547,6 +555,43 @@ def _original_names(session: Session) -> dict[Path, tuple[str, str]]:
     return {source: (folder, stem if same[alike[source]] == 1 else "") for source, (folder, stem) in names.items()}
 
 
+def _name_patients(session: Session, rows: list[dict], others: set[str]) -> None:
+    """Give all files of a patient the new name of earlier exports, and the same shift of dates."""
+    new_name = {}
+    for row in rows:
+        new_name[as_compared(row["original_patient"])] = row["patient"]
+        if row.get("date_shift_days"):
+            session.shifts[as_compared(row["original_patient"])] = int(row["date_shift_days"])
+    taken = set(new_name.values()) | others
+    for item in session.items:
+        patient = as_compared(item._patient)
+        if patient not in new_name:
+            new_name[patient] = new_patient(taken, is_known(patient)) if item.patient in taken else item.patient
+            taken.add(new_name[patient])
+        # Drawn even if dates are not kept: a later export that keeps them must move them the same for this patient
+        session.shifts.setdefault(patient, new_shift())
+        item.name = f"{new_name[patient]}_{item.name.split('_')[1]}"
+
+
+def new_header(session: Session, item: Item, out_dir: Path | None, options: frozenset[str]) -> tuple[Dataset, Dataset]:
+    """The header of a DICOM file, and the one that its copy would get now. Nothing is written but the key for UIDs.
+
+    It comes from the same functions as in an export, with the same names, UIDs and dates, so that a person inspects
+    what will be saved. Only the size of the compressed pixels is not known yet.
+    """
+    keys_dir = session.folder / PRIVATE_FOLDER
+    session.make_private(keys_dir)  # nobody may have decided anything yet
+    rows = read_keys(keys_dir / KEY_FILE)
+    out_dir = Path(out_dir).resolve() if out_dir else usual_folder(session.folder, rows)
+    _name_patients(session, rows, {*_listed_by_others(out_dir, as_recorded(out_dir, session.folder), rows).values()})
+    copy = _dicom_copies(session, [item], uid_key(keys_dir), options)[item.source]
+    with quiet:
+        source = header_of(item.source)
+        shape = (item.n_frames, *item.shape, *([3] * item._colour))
+        fps = None if NO_RATE in item._notes else item.fps
+        return source, clean_header(source, shape, item.keep, fps, copy)[0]
+
+
 def _choose_names(
     session: Session,
     approved: list[Item],
@@ -559,22 +604,11 @@ def _choose_names(
 ) -> None:
     # The same patient keeps the new name of earlier exports, and so does the same file. `replaceable`: copies of this
     # program that make room for new ones.
-    new_name, endings = {}, defaultdict(list)
+    _name_patients(session, rows, others)
+    endings = defaultdict(list)
     for row in rows:
-        new_name[as_compared(row["original_patient"])] = row["patient"]
-        if row.get("date_shift_days"):
-            session.shifts[as_compared(row["original_patient"])] = int(row["date_shift_days"])
         if (stem := Path(row["new_file"]).stem).startswith(f"{row['patient']}_"):
             endings[row["sha256"]].append(stem.split("_")[-1])
-    taken = set(new_name.values()) | others
-    for item in session.items:
-        patient = as_compared(item._patient)
-        if patient not in new_name:
-            new_name[patient] = new_patient(taken, is_known(patient)) if item.patient in taken else item.patient
-            taken.add(new_name[patient])
-        # Drawn even if dates are not kept: a later export that keeps them must move them the same for this patient
-        session.shifts.setdefault(patient, new_shift())
-        item.name = f"{new_name[patient]}_{item.name.split('_')[1]}"
     originals = _original_names(session) if folders == ORIGINAL else {}
     # Beside the folder a.png, the copy of a.jpg cannot be called a.png
     inside = {PurePosixPath(folder) for folder, _ in originals.values()}
@@ -754,6 +788,20 @@ def _write_fans(out_dir: Path, written: list[Item]) -> None:
     fans = {name: fan for name, fan in (earlier | now).items() if fan}
     if fans or (out_dir / FANS_FILE).exists():
         write_fans(out_dir / FANS_FILE, fans)
+
+
+def _write_labels(session: Session, out_dir: Path, written: list[Item]) -> None:
+    # Copies that this review does not know keep the labels that they have
+    groups, files = read_labels(out_dir)
+    files = {name: each for name, each in files.items() if (out_dir / name).is_file()}
+    if session.labels:
+        for group in session.labels.groups:
+            groups.setdefault(group, [])
+        at = {id(item): i for i, item in enumerate(session.items)}
+        files |= {item.new_file: (item.patient, session.labels_of(at[id(item)])) for item in written}
+    # No column without a label: its name has not been compared with those of the patients
+    groups = {group: [] for group in groups if any(labels.get(group) for _, labels in files.values())}
+    write_labels(out_dir, groups, files)
 
 
 def _export_notes(written: list[Item], unclear: int, folders: str) -> list[str]:

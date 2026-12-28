@@ -135,7 +135,7 @@ class Review:
                 self._sees(screen, i, page.facts)
             elif action == "watch":
                 page.frame(i, rng.randrange(self.session.items[i].n_frames))
-                rng.choice([page.brightest, page.darkest, page.moving, page.glance, page.preview])(i)
+                rng.choice([page.brightest, page.darkest, page.moving, page.glance])(i)
                 page.small(i, 0)
                 page.news(rng.randrange(n))
                 page.before_saving()

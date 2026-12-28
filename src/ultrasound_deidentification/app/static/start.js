@@ -3,6 +3,7 @@ import { askJson, attempt, count, followLastSearch, get, hush, moveOn, tell, wai
 import { kept, readFields, showChoices } from "./fields.js";
 import { showGallery } from "./gallery.js";
 import { output, removesSomething, showOutput, showTree, suited } from "./output.js";
+import { labelling, listsSaved, showLists, showSuggesting } from "./lists.js";
 import { inside, last, parent, pickFolder } from "./picker.js";
 import { leadTo } from "./steps.js";
 
@@ -106,10 +107,11 @@ async function pick(which) {
 // ----
 
 const begin = (from, to, more = {}) =>
-  moveOn(STEP, { folder: from, to, keep: kept(), ...output(), anew: isAnew(), ...more });
+  moveOn(STEP, { folder: from, to, keep: kept(), ...output(), ...labelling(), anew: isAnew(), ...more });
 
 /** Whoever types a folder and presses Enter does not wait for the output folder that belongs to it. */
-const beginWhenKnown = more => looking.catch(() => {}).then(() => begin(get("from").value, get("to").value, more));
+const beginWhenKnown = more =>
+  Promise.allSettled([looking, listsSaved()]).then(() => begin(get("from").value, get("to").value, more));
 
 /** Back to the review that is still open. If something is different by now, it is opened anew with that. */
 async function goBack() {
@@ -150,7 +152,9 @@ showOutput(state, () => {
   suit();
   showEnds();
   check();
+  showSuggesting();
 });
+showLists(state);
 show(state.folders);
 if (state.begin) await attempt(() => waitFor(["Opening files"], begin(...state.folders)));
 document.body.dataset.ready = "yes";

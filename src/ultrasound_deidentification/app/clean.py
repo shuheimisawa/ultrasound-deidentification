@@ -15,15 +15,18 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+from pydicom.dataset import Dataset
 
 from ultrasound_deidentification._slicer.dicom_header import OPTIONS, PRESETS, STANDARD
 from ultrasound_deidentification._slicer.image_area import CORNERS, SECOND, Corners, area_pixels, resized
+from ultrasound_deidentification.app import folder_window, inspection
 from ultrasound_deidentification.app.last_search import LastSearch
 from ultrasound_deidentification.app.server import File, Page, changes, picture, reads
-from ultrasound_deidentification.clean_copies import NO_RATE, withdrawn_copies
+from ultrasound_deidentification.clean_copies import NO_RATE, new_header, usual_folder, withdrawn_copies
 from ultrasound_deidentification.deidentify import APPROVED, SKIPPED, TO_REVIEW, UNEVEN_RATE, Session
 from ultrasound_deidentification.files import DataError
 from ultrasound_deidentification.item import BRIGHTEST, DARKEST, SHAPES, Item, borders, overview
+from ultrasound_deidentification.labels import UNCLEAR, in_words, takes_one
 from ultrasound_deidentification.names import label
 from ultrasound_deidentification.originals import reason
 from ultrasound_deidentification.output_folders import RENAMED
@@ -54,6 +57,7 @@ class CleanPage(Page):
     ):
         super().__init__()
         self.session, self.out_dir = session, out_dir  # `out_dir`: for the clean copies, None for the usual place
+        self._saved_in: Path | None = None  # where the copies were written last
         self.options, self.folders = frozenset(options), folders
         # The session holds the pictures of one file, and an approval is about the area as it was when it was checked
         self._one_at_a_time = session.lock
@@ -77,7 +81,8 @@ class CleanPage(Page):
     @reads
     def state(self) -> dict:
         """Everything but the pictures."""
-        return self.news(0) | {"shapes": SHAPES}
+        with self._one_at_a_time:
+            return self.news(0) | {"shapes": SHAPES, "groups": self._groups()}
 
     @reads
     def news(self, known: int) -> dict:
@@ -126,11 +131,6 @@ class CleanPage(Page):
     def darkest(self, i: int) -> File:
         """The same for dark letters."""
         return self._overview(i, DARKEST)
-
-    @reads
-    def preview(self, i: int) -> File:
-        """A small picture for the list."""
-        return File(self._known(i)._in_list, "image/jpeg")
 
     @reads
     def glance(self, i: int) -> File:
@@ -203,6 +203,49 @@ class CleanPage(Page):
             return self._file(i)
 
     @changes
+    def label(self, i: int, group: str, label: str, on: bool, also: bool = False) -> dict:
+        """Give a file a label, or take it away."""
+        self._known(i)
+        self._with_labels()
+        with self._one_at_a_time:
+            self.session.label(i, group, label, on is True, also is True)
+            return self._labelled(i)
+
+    @changes
+    def new_label(self, i: int, group: str, label: str) -> dict:
+        """Add a label to the list, and give it to this file."""
+        self._known(i)
+        self._with_labels()
+        if not isinstance(group, str) or not isinstance(label, str):
+            raise LookupError
+        with self._one_at_a_time:
+            group, label = self.session.new_label(group, label)
+            self.session.label(i, group, label)
+            if self.front:
+                self.front.learned(group, label)
+            return self._labelled(i) | {"groups": self._groups()}
+
+    @reads
+    def cut(self, i: int, place: int) -> File:
+        """The place on the original image where a suggested label stands."""
+        read = self._known(i)._read
+        if not 0 <= place < len(read):
+            raise LookupError
+        return File(read[place].cut, "image/png")
+
+    @reads
+    def metadata(self, i: int) -> dict:
+        """What would be in the header of the copy, and what is gone. The original values come only with `originals`."""
+        if self._known(i).kind != "DICOM":
+            return {"rows": [], "kind": self._known(i).kind}
+        return {"rows": inspection.compared(*self._headers(i)), "kind": "DICOM"}
+
+    @reads
+    def originals(self, i: int) -> dict:
+        """The values in the original header, for a person who wants to see them on this computer."""
+        return inspection.originals(self._headers(i)[0]) if self._known(i).kind == "DICOM" else {}
+
+    @changes
     def approve(self, i: int, corners: dict | None, stays: list) -> dict:
         """A person reviewed the file and found no identifiers in the region with these corners.
 
@@ -245,7 +288,7 @@ class CleanPage(Page):
                 "waiting": states[TO_REVIEW],
                 "problems": len(self.session.problems),
                 "withdrawn": withdrawn,
-                "to": self.out_dir and str(self.out_dir),
+                "to": str(self.out_dir or usual_folder(self.session.folder, folders=self.folders)),
                 "folders": self.folders,
                 "keeps_text": any(item.keeps_text for item in self.session.items),
                 "keeps_outside": any(item.keeps_outside for item in self.session.items),
@@ -253,7 +296,31 @@ class CleanPage(Page):
                 "preset": next((name for name, kept in PRESETS.items() if self.options == {*kept}), "Custom"),
                 "fields": [option.label for name, option in OPTIONS.items() if name in self.options],
                 "dicom": any(item.kind == "DICOM" and item.status == APPROVED for item in self.session.items),
+                "labels": self._labels_to_save(),
             }
+
+    def _labels_to_save(self) -> dict | None:
+        # Every label that will be in the table, because a person has typed some of them, and what looks forgotten
+        session = self.session
+        if session.labels is None:
+            return None
+        approved = [i for i, item in enumerate(session.items) if item.status == APPROVED]
+        mine = [session.labels_of(i) for i in approved]
+        used = Counter((group, label) for each in mine for group, labels in each.items() for label in labels)
+        counts = {
+            group: [[label, used[group, label]] for label in [*labels, UNCLEAR] if used[group, label]]
+            for group, labels in session.labels.groups.items()
+        }
+        return {
+            "files": sum(map(bool, mine)),
+            "used": [{"group": group, "labels": labels} for group, labels in counts.items() if labels],
+            "without": len(mine) - sum(map(bool, mine)),
+            "forgotten": [
+                text
+                for exam in session.exams()
+                for text in session.look_through(i for i in exam if i in approved and session.labels_of(i))
+            ],
+        }
 
     @changes
     def save(self) -> dict:
@@ -265,6 +332,7 @@ class CleanPage(Page):
             summary = self.session.export(
                 self.out_dir, progress=self.report, options=self.options, folders=self.folders
             )
+            self._saved_in = summary.out_dir
             self.last_search = LastSearch(
                 summary.out_dir, search_text=not any(item.keeps_text for item in self.session.items)
             )
@@ -275,6 +343,13 @@ class CleanPage(Page):
             "folder": str(summary.out_dir),
             "table": str(summary.key_file),
         }
+
+    @changes
+    def show_folder(self) -> dict:
+        """Open the folder with the new files in the file manager. `opens`: False if this computer has none."""
+        if self._saved_in is None:
+            raise LookupError
+        return {"opens": folder_window.show(self._saved_in)}
 
     def _approve(self, files: dict[int, dict]) -> dict[int, dict]:
         with self._one_at_a_time:
@@ -295,6 +370,31 @@ class CleanPage(Page):
             self.session.approve(*files)
             self.session.now = self.session.items[max(files)].number + 1  # what is looked at next is searched first
             return {i: self._decided(i) for i in files}
+
+    def _headers(self, i: int) -> tuple[Dataset, Dataset]:
+        with self._one_at_a_time, _in_our_words("The metadata of this file cannot be shown: {}."):
+            return new_header(self.session, self.session.items[i], self.out_dir, self.options)
+
+    def _with_labels(self) -> None:
+        if self.session.labels is None:
+            raise LookupError
+
+    def _groups(self) -> list[dict] | None:
+        labels = self.session.labels
+        return labels and [
+            {"name": name, "labels": [*there, UNCLEAR], "one": takes_one(name)} for name, there in labels.groups.items()
+        ]
+
+    def _labelled(self, i: int) -> dict:
+        # What a label changes: nothing about the picture, so the approval of the file stays
+        exam = next((each for each in self.session.exams() if i in each), [i])
+        return {
+            "labels": self.session.labels_of(i),
+            "in_words": in_words(self.session.labels_of(i)),
+            "suggested": [each._asdict() for each in self.session.suggested(i)],
+            "forgotten": self.session.look_through(exam) if len(exam) > 1 else [],
+            "unsaved": self.session.unsaved or self.session.labels.unsaved,
+        }
 
     def _known(self, i: int) -> Item:
         if not 0 <= i < len(self.session.items):
@@ -349,32 +449,39 @@ class CleanPage(Page):
             "shape": item.area_shape,
             # Another number for every other area, as a part of the address of `small`: a browser keeps what it has seen
             "drawn": zlib.crc32(repr(item.corners).encode()) % 10**9,
+            "in_words": in_words(self.session.labels_of(i)),  # its labels
         }
 
     def _decided(self, i: int) -> dict:
         # After a decision or a change. `unsaved`: it could not be written into the private folder, so the page says so:
         # otherwise a person learns only from the summary of an export that the review of hours ends with the program
-        return self._short(i) | {"unsaved": self.session.unsaved}
+        labels = self.session.labels
+        return self._short(i) | {"unsaved": self.session.unsaved or labels is not None and labels.unsaved}
 
     def _file(self, i: int) -> dict:
         item = self.session.items[i]
         inside, staying = set(item.text_inside()), set(item.text_that_stays())
-        return self._decided(i) | {
-            "height": item.shape[0],
-            "width": item.shape[1],
-            "corners": _plain(item.corners),
-            "upside_down": item.upside_down,
-            "two": item.has_two,
-            "area": _lines(item.keep),
-            "notes": item.notes,
-            # Among several files, only what bears on the decision about them
-            "warnings": [note for note in item.notes if note not in (NO_RATE, UNEVEN_RATE)],
-            "fps": _pace(item),
-            "text": [
-                {"box": box, "frames": frames, "inside": box in inside, "stays": box in staying}
-                for box, frames in item.text.items()
-            ],
-        }
+        labels = self._labelled(i) if self.session.labels else {}
+        return (
+            self._decided(i)
+            | labels
+            | {
+                "height": item.shape[0],
+                "width": item.shape[1],
+                "corners": _plain(item.corners),
+                "upside_down": item.upside_down,
+                "two": item.has_two,
+                "area": _lines(item.keep),
+                "notes": item.notes,
+                # Among several files, only what bears on the decision about them
+                "warnings": [note for note in item.notes if note not in (NO_RATE, UNEVEN_RATE)],
+                "fps": _pace(item),
+                "text": [
+                    {"box": box, "frames": frames, "inside": box in inside, "stays": box in staying}
+                    for box, frames in item.text.items()
+                ],
+            }
+        )
 
 
 def _pace(item: Item) -> float:
@@ -382,12 +489,12 @@ def _pace(item: Item) -> float:
 
 
 @contextmanager
-def _in_our_words() -> Iterator[None]:
+def _in_our_words(text: str = "This file cannot be displayed: {}. It cannot be approved at present.") -> Iterator[None]:
     # The text of an error could quote the file or its name, so only `reason` speaks of it
     try:
         yield
     except Exception as error:  # noqa: BLE001 - damaged files fail in many ways
-        raise DataError(f"This file cannot be displayed: {reason(error)}. It cannot be approved at present.") from None
+        raise DataError(text.format(reason(error))) from None
 
 
 def _plain(corners: Corners | None) -> dict[str, list[float]] | None:

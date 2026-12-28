@@ -1,11 +1,11 @@
 // Several files at once, each as a small picture: what is fine is approved with one key, and what is not is opened
 // alone.
 import { askJson, count, get, icon, make } from "./common.js";
-import { asPath, drawKept } from "./kept.js";
+import { asPath, drawKept, drawResult } from "./kept.js";
 import { fetchPicture, fetchVideo } from "./viewer.js";
 
 export const TOGETHER = 6;
-const EDGE = 6; // screen pixels around a picture
+const GAP = 4; // screen pixels between the original and the result
 // a video waits at least this many times as long as its last picture took: a slow computer has other things to do
 const REST = 3;
 
@@ -30,6 +30,7 @@ export class Several {
       tiles: new Map(),
       round: 0,
     });
+    this.side = "result"; // or "original", or "both" beside each other
     this.moves = !matchMedia("(prefers-reduced-motion: reduce)").matches; // whether videos play here
     new ResizeObserver(() => {
       for (const n of this.numbers) this.draw(n);
@@ -54,9 +55,8 @@ export class Several {
    * `coming`: the files that are probably wanted next.
    */
   async show(numbers, room, coming = []) {
-    this.numbers = numbers;
-    this.place.style.setProperty("--columns", room <= 2 ? room : room <= 4 ? 2 : 3);
-    this.place.style.setProperty("--rows", room <= 2 ? 1 : 2);
+    [this.numbers, this.room] = [numbers, room];
+    this.arrange();
     this.pause();
     for (const [n, { moving }] of this.tiles)
       if (!numbers.includes(n)) {
@@ -88,6 +88,26 @@ export class Several {
     Promise.allSettled(coming.map(n => this.load(n))).then(() => {
       if (this.numbers === numbers) this.play();
     });
+  }
+
+  /** As many columns as suit the pictures: a pair is twice as wide. */
+  arrange() {
+    const { room, side } = this,
+      columns = room <= 2 ? (side === "both" ? 1 : room) : room <= 4 || side === "both" ? 2 : 3;
+    this.place.style.setProperty("--columns", columns);
+    this.place.style.setProperty("--rows", Math.ceil(room / columns));
+  }
+
+  /** Show the original, the result, or both. */
+  turnTo(side) {
+    this.side = side;
+    if (!this.numbers.length) return;
+    this.arrange();
+    for (const n of this.numbers) {
+      const tile = this.tiles.get(n);
+      if (tile?.picture) tile.since = performance.now(); // it has to be seen first
+      this.draw(n);
+    }
   }
 
   hasVideo() {
@@ -165,20 +185,12 @@ export class Several {
       const key = make("kbd"),
         canvas = make("canvas"),
         name = make("span", { className: "name" }),
+        label = make("span", { className: "label" }),
         state = make("span", { className: "far" });
       const picture = make("button", { type: "button", className: "picture", onclick: () => this.open(n) }, canvas);
-      const larger = make(
-        "button",
-        {
-          type: "button",
-          className: "icon",
-          title: "Open individually for correction",
-          ariaLabel: "Open individually",
-          onclick: () => this.open(n),
-        },
-        icon("closer"),
-      );
-      const skip = make("button", { type: "button", title: "Exclude this file", onclick: () => this.skip(n) }, "Skip");
+      const link = (text, title, onclick) => make("button", { type: "button", className: "link", title, onclick }, text),
+        larger = link("Open", "Open individually for correction", () => this.open(n)),
+        skip = link("Skip", "Exclude this file", () => this.skip(n));
       const note = make("p", { className: "note", hidden: true });
       this.tiles.set(n, {
         element: make(
@@ -186,12 +198,13 @@ export class Several {
           { className: "tile" },
           picture,
           note,
-          make("div", { className: "about" }, key, name, state, skip, larger),
+          make("div", { className: "about" }, key, name, label, state, skip, larger),
         ),
         key,
         canvas,
         note,
         name,
+        label,
         state,
         skip,
         button: picture,
@@ -221,7 +234,9 @@ export class Several {
     const { canvas, picture, moving, file, area } = this.tiles.get(n) ?? {};
     if (!picture) return;
     const { width, height } = canvas.getBoundingClientRect(),
-      scale = Math.min((width - 2 * EDGE) / file.width, (height - 2 * EDGE) / file.height);
+      sides = this.side === "both" ? ["original", "result"] : [this.side],
+      gaps = GAP * (sides.length - 1),
+      scale = Math.min((width - gaps) / sides.length / file.width, height / file.height);
     if (scale <= 0) return; // it is not on the screen now
     const across = Math.round(width * devicePixelRatio),
       down = Math.round(height * devicePixelRatio);
@@ -230,26 +245,26 @@ export class Several {
       real = scale * devicePixelRatio;
     context.setTransform(1, 0, 0, 1, 0, 0);
     context.clearRect(0, 0, across, down);
-    context.setTransform(
-      real,
-      0,
-      0,
-      real,
-      (canvas.width - real * file.width) / 2,
-      (canvas.height - real * file.height) / 2,
-    );
-    context.imageSmoothingQuality = "high";
-    context.drawImage(moving ?? picture, 0, 0, file.width, file.height);
-    drawKept(context, scale, file, area);
+    const wide = real * file.width,
+      gap = GAP * devicePixelRatio,
+      left = (canvas.width - sides.length * wide - (sides.length - 1) * gap) / 2;
+    sides.forEach((side, at) => {
+      context.setTransform(real, 0, 0, real, left + at * (wide + gap), (canvas.height - real * file.height) / 2);
+      context.imageSmoothingQuality = "high";
+      if (side === "result") return drawResult(context, moving ?? picture, file, area);
+      context.drawImage(moving ?? picture, 0, 0, file.width, file.height);
+      drawKept(context, scale, file, area);
+    });
   }
 
   tell(n) {
-    const { element, note, name, state, skip, button, file } = this.tiles.get(n),
-      { status, shape, search, frames, old, warnings } = file;
+    const { element, note, name, label, state, skip, button, file } = this.tiles.get(n),
+      { status, shape, search, frames, old, warnings, in_words: labels } = file;
     element.dataset.status = status;
     note.textContent = warnings.join(" "); // what is invisible in the picture must be known before it is approved here
     note.hidden = !shape || !warnings.length;
     name.textContent = name.title = old;
+    label.textContent = label.title = labels;
     button.setAttribute("aria-label", `Open ${old} individually`);
     skip.hidden = status !== "to review";
     state.replaceChildren(

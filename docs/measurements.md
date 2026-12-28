@@ -284,12 +284,41 @@ depth scale were taken for L2, L4 and L6, after which the network was trained ag
 
 | Final test | Goal | Result |
 |---|---:|---:|
-| Usual spelling, such as R1: found / wrong label | 95% / 0.5% | 99.2% / 0 of 1,304 |
-| Other spelling, such as r 1 or R-1: found / wrong label | 90% / 0.5% | 94.0% / 0 of 1,291 |
-| Similar text and names of persons: suggested as a label | 1% | 0 of 1,046 |
+| Usual spelling, such as R1: found / wrong label | 95% / 0.5% | 99.2% / 1 of 1,304 |
+| Other spelling, such as r 1 or R-1: found / wrong label | 90% / 0.5% | 94.0% / 1 of 1,291 |
+| Similar text and names of persons: a label suggested that does not stand there | 1% | 0 of 1,046 |
 | Synthetic screens with a wrong suggestion | 2% | 0.6% of 700 |
 | Additional time, of that of the text detection | 10% | 9.8% of all files together; still images alone 15.9%, **above the goal** |
 | Additional time for a typical file, two processor threads | 100 ms | 9 ms; 95% of the files below 21 ms |
+
+A label is also suggested if it is one word of another text. This was so in 60 of the 1,046 similar texts and names, such
+as Trans in "Trans 2" or Long in "LONG, ANNA". Two rules were added after this test: other forms of a word, such as TRV
+for TRANS, and no suggestion of "Compression" if the word before it was not understood. The test was repeated with them,
+and its results stayed the same.
+
+The lists that come with the program were tested separately, with labels typed onto public images without text, one or
+several in a line, in usual and in other spellings, and with other text in between:
+
+| List | Labels found | Suggestions that are right |
+|---|---:|---:|
+| Lung, 8 zones | 97.2% of 144 | 100.0% of 140 |
+| Lung, 12 zones | 99.3% of 134 | 100.0% of 133 |
+| Heart | 99.1% of 113 | 96.6% of 116 |
+| eFAST | 100.0% of 122 | 100.0% of 122 |
+| Abdomen | 98.4% of 129 | 100.0% of 127 |
+| Kidneys | 96.1% of 129 | 99.2% of 125 |
+| Aorta | 99.2% of 126 | 100.0% of 125 |
+| Leg veins | 92.8% of 138 | 100.0% of 128 |
+| Carotid | 99.2% of 132 | 100.0% of 131 |
+| Thyroid | 97.9% of 143 | 100.0% of 140 |
+| Breast | 98.5% of 134 | 99.2% of 133 |
+| Pelvis | 96.6% of 147 | 100.0% of 142 |
+| Obstetrics | 97.4% of 116 | 100.0% of 113 |
+| Scrotum | 97.9% of 143 | 100.0% of 140 |
+| Joints | 98.6% of 138 | 99.3% of 137 |
+| **All** | 97.8% of 1,988 | 99.6% of 1,952 |
+
+Of the 1,920 texts of this test, 7 led to a wrong suggestion, 4 of them PSAX for "PSAX TV".
 
 The real images are few, so they do not prove 98%. The labels of the synthetic screens stand where sonographers type
 them, among settings, depth scales, measurements and names. `l1` with a small L is not suggested for L1, because it looks

@@ -1,7 +1,7 @@
 # How it works
 
 The way of one file through the program, for a reader of the code. What the program removes, and what it cannot
-detect, is described in [safety.md](safety.md); how well the two networks perform, in
+detect, is described in [safety.md](safety.md); how well the networks perform, in
 [measurements.md](measurements.md).
 
 Terms: an *original* is a file in the folder that the user chose; a *copy* is the de-identified file that the program

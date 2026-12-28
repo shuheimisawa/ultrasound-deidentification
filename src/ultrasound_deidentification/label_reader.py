@@ -136,6 +136,13 @@ def tidy(text: str) -> str:
 
 _SIDES = {"R": "R", "RT": "R", "RIGHT": "R", "L": "L", "LT": "L", "LEFT": "L"}
 _FULL = {"RIGHT": "RT", "LEFT": "LT"}
+_SAME = [  # words that sonographers type for one another. TX and SUPN are left out: they mean something else as well
+    *(("TRANS", "TRV", "TRAN", "TRANSVERSE"), ("SAG", "SAGITTAL"), ("COR", "CORO", "CORONAL"), ("OBL", "OBLIQUE")),
+    *(("LONG", "LONGITUDINAL"), ("ANT", "ANTERIOR"), ("POST", "POSTERIOR"), ("MED", "MEDIAL"), ("LAT", "LATERAL")),
+    *(("SUP", "SUPR", "SUPERIOR"), ("INF", "INFERIOR"), ("PROX", "PROXIMAL"), ("DIST", "DISTAL")),
+    *(("GB", "GALLBLADDER"), ("SUBX", "SUBXIPHOID")),
+]
+_ALSO = {word: [each for each in words if each != word] for words in _SAME for word in words}
 
 
 def _words(text: str) -> list[str]:
@@ -159,6 +166,16 @@ def _spellings(label: str) -> list[list[str]]:
     return [words]
 
 
+def _others(label: str) -> list[list[str]]:
+    """The same with one word in another common form, such as TRV for TRANS."""
+    return [
+        [*words[:i], other, *words[i + 1 :]]
+        for words in _spellings(label)
+        for i, word in enumerate(words)
+        for other in _ALSO.get(word, ())
+    ]
+
+
 def best_match(readings: list[np.ndarray], labels: list[str]) -> list[str | None]:
     """For each place, the label that is all of its text, or None. Of two spellings of one label, the first counts."""
     known = _Known(labels)
@@ -169,9 +186,10 @@ def best_match(readings: list[np.ndarray], labels: list[str]) -> list[str | None
 def labels_in(readings: list[np.ndarray], labels: list[str]) -> list[list[str]]:
     """For each place, all labels in its text, from left to right: Right, Long and Liver in "Right Long Liver".
 
-    A label must be one or more whole words. Of labels that share a word, the longest counts.
+    A label must be one or more whole words. Of labels that share a word, the longest counts. If the list has both
+    "Free fluid" and "No free fluid", the short one must not follow a word that was not understood: it could be the No.
     """
-    known = _Known(labels)
+    known, ends_another = _Known(labels), _ends_of_others(labels)
     spans = [(k, *span) for k, reading in enumerate(readings) for span in _spans(reading, known.most_words)]
     chosen = known.compare(spans, readings)
     result: list[list[str]] = []
@@ -182,8 +200,24 @@ def labels_in(readings: list[np.ndarray], labels: list[str]) -> list[list[str]]:
         ):
             if all(end <= first or start >= last for first, last, _ in taken):
                 taken.append((start, end, label))
-        result.append(list(dict.fromkeys(label for *_, label in sorted(taken))))
+        letters = np.flatnonzero(readings[k].argmax(axis=1) >= FIRST) if len(readings[k]) else []
+        result.append([])
+        for start, _, label in sorted(taken):
+            before = max((step for step in letters if step < start), default=None)
+            is_clear = before is None or any(first <= before < last for first, last, _ in taken)
+            if label not in result[-1] and (is_clear or label not in ends_another):
+                result[-1].append(label)
     return result
+
+
+def _ends_of_others(labels: list[str]) -> set[str]:
+    """Labels that are the last words of a longer one."""
+    words = {label: _words(label) for label in labels}
+    return {
+        label
+        for label, mine in words.items()
+        if mine and any(len(other) > len(mine) and other[-len(mine) :] == mine for other in words.values())
+    }
 
 
 def _spans(reading: np.ndarray, most_words: int) -> list[tuple[int, int, float]]:
@@ -242,8 +276,9 @@ class _Known:
         self.labels, self.of, rows, seen_before = labels, [], [], set()
         self.are_short = np.array([len(tidy(label)) < 3 for label in labels], bool)
         self.most_words = 1
-        for number, label in enumerate(labels):
-            for words in _spellings(label):
+        # The labels themselves come first: if the list has Trans and Transverse, these are two labels
+        for number, forms in [*enumerate(map(_spellings, labels)), *enumerate(map(_others, labels))]:
+            for words in forms:
                 letters = "".join(words)
                 if not letters or letters in seen_before or any(letter not in LETTERS for letter in letters):
                     continue

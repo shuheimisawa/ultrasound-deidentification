@@ -148,7 +148,8 @@ def test_a_list_is_made_once_and_is_there_the_next_time():
     assert (
         again.last == "Heart" and again.get("Heart") == {"View": ["PLAX"]} and again.get(OWN) == {"Label": ["R1", "L2"]}
     )
-    assert [each["undo"] for each in again.as_shown()] == ["", "", "reset", "", "", ""]
+    assert {each["name"]: each["undo"] for each in again.as_shown() if each["undo"]} == {"Heart": "reset"}
+    assert [each["name"] for each in again.as_shown() if each["own"]] == [OWN]
     again.change("Heart", None)
     assert LabelLists().get("Heart") == STARTERS["Heart"]
 

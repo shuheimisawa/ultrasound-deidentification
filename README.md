@@ -81,11 +81,12 @@ precedence.
 
 **Labels.** Zones, views and maneuvers are often typed on the image, and are removed with all other text. With *Add
 labels during the review* on the Setup page, a person chooses them anew for each file while looking at the original. The
-list is made on the Setup page, one label at a time, or begins with one that comes with the program (lung, heart, leg
-veins, breast). It is kept for the next folder, and can grow during the review. No file has to be prepared; a list in the
-CSV form of SlicerUltrasound can be imported. *Suggest labels from the text on the image* compares that text with
-the list, so that `r 1` is suggested as `R1`. A suggestion counts only after a person has accepted it: the text can be
-misread, or be that of the image before. Names, dates and long numbers are refused as labels.
+list is made on the Setup page, one label at a time, or begins with one of the 15 that come with the program: lung with 8
+or 12 zones, heart, eFAST, abdomen, kidneys, aorta, leg veins, carotid, thyroid, breast, pelvis, obstetrics, scrotum and
+joints. It is kept for the next folder, and can grow during the review. No file has to be prepared; a list in the CSV form
+of SlicerUltrasound can be imported. *Suggest labels from the text on the image* compares that text with the list, so
+that `r 1` is suggested as `R1`. A suggestion counts only after a person has accepted it: the text can be misread, or be
+that of the image before. Names, dates and long numbers are refused as labels.
 
 **Opening a folder again.** The Setup page says how many files of an earlier review are approved, and offers to continue
 with the others, including files added since, or to start over. Patients and files keep their new names either way.
@@ -141,8 +142,8 @@ print(summary, summary.fields)
 
 [Apache License 2.0](LICENSE). `src/ultrasound_deidentification/_slicer/` is adapted from
 [SlicerUltrasound](https://github.com/SlicerUltrasound/SlicerUltrasound)
-([MIT](src/ultrasound_deidentification/_slicer/LICENSE)), with a stricter DICOM header. The networks for text and region
-detection were trained for this project; [their model card](src/ultrasound_deidentification/_models/README.md) lists the
+([MIT](src/ultrasound_deidentification/_slicer/LICENSE)), with a stricter DICOM header. The three networks, for text, region
+and labels, were trained for this project; [their model card](src/ultrasound_deidentification/_models/README.md) lists the
 public training images and their authors. They are included in the program, and also available
 on [Hugging Face](https://huggingface.co/shuheimisawa/ultrasound-deidentification).
 

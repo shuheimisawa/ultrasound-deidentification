@@ -39,7 +39,10 @@ _LUNG = {
     "Finding": ["Normal", "B-lines", "Consolidation", "Effusion", "Pneumothorax"],
     "Maneuver": ["Rest", "Deep breath", "Sniff"],
 }
-# To begin with. The name of a lung group says how many zones there are, because R3 is another place in every scheme
+_SIDE = ["Right", "Left"]
+# To begin with. The abbreviations are those of the AIUM (Standard Presentation and Labeling of Ultrasound Images, 6th
+# edition) and of hospital protocols, as short as they are typed on images. The name of a lung group says how many zones
+# there are, because R3 is another place in every scheme
 STARTERS: dict[str, Groups] = {
     "Lung, 8 zones": {"Zone (8)": _zones(4), **_LUNG},
     "Lung, 12 zones": {"Zone (12)": _zones(6), **_LUNG},
@@ -47,22 +50,85 @@ STARTERS: dict[str, Groups] = {
         "View": ["PLAX", "PSAX", "A4C", "A2C", "A3C", "A5C", "Subcostal", "SSN", "IVC"],
         "Maneuver": ["Rest", "Sniff", "Valsalva", "Stress"],
     },
+    "eFAST": {
+        "View": ["RUQ", "LUQ", "Subxiphoid", "PSL", "Pelvis SAG", "Pelvis TRANS", "Right lung", "Left lung"],
+        "Finding": ["No free fluid", "Free fluid", "Pericardial effusion", "Pleural effusion", "Pneumothorax"],
+    },
+    "Abdomen": {
+        "Structure": [
+            *("Liver", "GB", "CBD", "Pancreas", "Spleen", "RT kidney", "LT kidney", "Aorta", "IVC", "Bladder"),
+            "Appendix",
+        ],
+        "Region": ["RUQ", "LUQ", "RLQ", "LLQ"],
+        "Plane": ["SAG", "TRANS", "COR", "LONG", "OBL"],
+        "Position": ["Supine", "LLD", "RLD"],
+    },
+    "Kidneys": {
+        "Side": _SIDE,
+        "Structure": ["Kidney", "Renal artery", "Ureter", "Bladder"],
+        "Region": ["SUP", "MID", "INF"],
+        "Plane": ["SAG", "TRANS", "COR", "LONG"],
+    },
+    "Aorta": {
+        "Region": ["Prox", "Mid", "Dist", "Bifurcation", "RT iliac", "LT iliac"],
+        "Plane": ["LONG", "TRANS"],
+    },
     "Leg veins": {
-        "Side": ["Right", "Left"],
+        "Side": _SIDE,
         "Vein": ["CFV", "SFJ", "FV prox", "FV mid", "FV dist", "POP", "PTV", "GSV"],
         "Maneuver": ["No compression", "Compression", "Augmentation", "Valsalva"],
     },
+    "Carotid": {
+        "Side": _SIDE,
+        "Vessel": ["CCA", "Bulb", "ICA", "ECA", "VERT"],
+        "Region": ["Prox", "Mid", "Dist"],
+        "Plane": ["LONG", "TRANS"],
+    },
+    "Thyroid": {
+        "Side": [*_SIDE, "Isthmus"],
+        "Region": ["SUP", "MID", "INF", "MED", "LAT"],
+        "Plane": ["SAG", "TRANS"],
+        "Structure": ["Nodule", "Lymph node", "Parathyroid area"],
+    },
     "Breast": {
-        "Side": ["Right", "Left"],
+        "Side": _SIDE,
         "Clock position": [f"{hour}:00" for hour in range(1, 13)],
         "Direction": ["TRANS", "LONG", "RAD", "ARAD"],
+    },
+    "Pelvis": {
+        "Structure": ["Uterus", "Endometrium", "Cervix", "RT ovary", "LT ovary", "Adnexa", "Cul-de-sac", "Bladder"],
+        "Approach": ["TA", "TV"],
+        "Plane": ["SAG", "TRANS", "COR"],
+    },
+    "Obstetrics": {
+        "Structure": [
+            *("Head", "Face", "Profile", "Heart", "Stomach", "Kidneys", "Bladder", "Spine", "Cord insertion", "Arm"),
+            *("Leg", "Placenta", "Cervix", "Fluid"),
+        ],
+        "Measurement": ["CRL", "BPD", "HC", "AC", "FL"],
+    },
+    "Scrotum": {
+        "Side": _SIDE,
+        "Structure": ["Testis", "Epididymis", "Spermatic cord"],
+        "Region": ["SUP", "MID", "INF"],
+        "Plane": ["SAG", "TRANS"],
+        "Maneuver": ["Rest", "Valsalva"],
+    },
+    "Joints": {
+        "Side": _SIDE,
+        "Joint": ["Shoulder", "Elbow", "Wrist", "Hand", "Hip", "Knee", "Ankle", "Foot"],
+        "Aspect": ["ANT", "POST", "MED", "LAT"],
+        "Plane": ["LONG", "TRANS"],
     },
 }
 # Of these groups, a picture has one label as a rule, so another one takes its place
 ONE_OF = re.compile(
-    r"\b(zone|view|side|laterality|vein|vessel|position|direction|orientation|plane|quality|diagnosis|site|region)s?\b",
+    r"\b(zone|view|side|laterality|vein|vessel|position|direction|orientation|plane|quality|diagnosis|site|region|joint"
+    r"|aspect|approach)s?\b",
     re.IGNORECASE,
 )
+# Of these, an exam shows each label as a rule. That no image is coronal says nothing
+ALL_OF = re.compile(r"\b(zone|view|vein|vessel)s?\b", re.IGNORECASE)
 
 
 def tidy(text: str) -> str:
@@ -274,7 +340,7 @@ def look_through(groups: Groups, files: dict[int, Groups]) -> list[str]:
                 f"{_files(n for n, labels in files.items() if label in labels.get(group, []))}."
                 for label in twice
             ]
-        if missing and 2 * len(missing) <= len(there):
+        if ALL_OF.search(group) and missing and 2 * len(missing) <= len(there):
             says.append(f"No file has {_and(missing)}.")
     return says
 

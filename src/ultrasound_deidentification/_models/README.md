@@ -212,7 +212,7 @@ It only suggests labels of that list; a person decides. What it sees is never wr
 | Architecture | Convolutional network with 0.36 million parameters (1.5 MB), designed for this task. Input: one line of text, 32 pixels high. Output, for every second column: one of 37 letters and digits, a space, a sign, another letter, or nothing. The program then looks for the label that explains the output best, and suggests none if another text explains it clearly better |
 | Authors | This project |
 | Training data | Synthetic text only, on 11,936 sections without text from the public ultrasound images below. No text of a patient, no label of a real image |
-| Performance | Second sealed test: 99.2% of neatly typed labels found and none wrong; on 700 synthetic screens 96% found, 4 screens with a wrong suggestion; on real images 94 of 96 labels found and none of 99 suggestions wrong |
+| Performance | Second sealed test: 99.2% of neatly typed labels found and 1 of 1,304 wrong; on 700 synthetic screens 96% found, 4 screens with a wrong suggestion; on real images 94 of 96 labels found and none of 99 suggestions wrong |
 | SHA-256 | `62aec018abad2b126c7c42dee6fde65c90e8ac3a7a52f9f06e174b14e9670b29` |
 | License | Apache 2.0, as the rest of the project |
 

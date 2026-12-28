@@ -60,6 +60,7 @@ class LabelLists:
             {
                 "name": name,
                 "groups": as_list(self.get(name)),
+                "own": name not in STARTERS,
                 "undo": "" if name not in self._changed or name == OWN else "reset" if name in STARTERS else "remove",
             }
             for name in self.names()

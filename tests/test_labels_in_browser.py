@@ -163,7 +163,7 @@ def test_a_list_is_made_one_label_at_a_time(visit, folder, tmp_path):
     page.locator("#from").press("Tab")
     page.locator("#labelling").check()
     chips = page.locator("#in-list .chip")
-    expect(page.locator("#lists [aria-pressed=true]")).to_have_text("My list")
+    expect(page.locator("#lists")).to_have_value("My list")
     page.get_by_label("New label in Label").click()
     for n, text in enumerate(("R1", "l 1", "r2")):
         page.keyboard.type(text)
@@ -202,7 +202,7 @@ def test_a_list_is_made_one_label_at_a_time(visit, folder, tmp_path):
     page.locator("#way button").first.click()
     page.wait_for_selector("body.plain[data-ready]")
     expect(chips).to_have_text(["R1×", "L1×", "R2×", "L3×", "Effusion×", "Nodule×"])
-    page.locator("#lists").get_by_text("Heart").click()
+    page.locator("#lists").select_option("Heart")
     expect(page.locator("#reset-list")).to_be_hidden()
     page.get_by_label("Remove PLAX", exact=True).click()
     expect(page.locator("#in-list")).not_to_contain_text("PLAX")
@@ -217,11 +217,11 @@ def test_the_labels_of_the_front_page(visit, folder, tmp_path):
     page.locator("#from").press("Tab")
     expect(page.locator("#which-labels")).to_be_hidden()
     page.locator("#labelling").check()
-    page.locator("#lists").get_by_text("Heart").click()
+    page.locator("#lists").select_option("Heart")
     expect(page.locator("#in-list")).to_contain_text("PLAX")
     page.locator("#list-file").set_input_files(tmp_path / "Wörter.csv")
     expect(page.locator("#in-list")).to_contain_text("Erguß")
-    expect(page.locator("#lists [aria-pressed=true]")).to_have_text("Wörter")
+    expect(page.locator("#lists")).to_have_value("Wörter")
     expect(page.locator("#reset-list")).to_have_text("Remove this list")
 
     # Nothing is suggested without the search for text
@@ -239,7 +239,7 @@ def test_the_labels_of_the_front_page(visit, folder, tmp_path):
     for _ in range(2):
         page.locator("#way button").first.click()
         page.wait_for_selector("body.plain[data-ready]")
-        expect(page.locator("#lists [aria-pressed=true]")).to_have_text("Wörter")
+        expect(page.locator("#lists")).to_have_value("Wörter")
         assert page.locator("#labelling").is_checked() and page.locator("#suggest").is_checked()
         page.locator("#begin").click()
         page.wait_for_selector("body.review[data-ready]")

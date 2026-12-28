@@ -2,7 +2,7 @@
 // A person makes that list here, one label at a time. The server checks and keeps it.
 import { askJson, attempt, get, make } from "./common.js";
 
-let lists = [], // { name, groups: [{ name, labels }], undo }
+let lists = [], // { name, groups: [{ name, labels }], own, undo }
   chosen = "",
   saving = Promise.resolve(), // the last change, which is sent before the next one
   isNaming = false; // whether there is a field for the name of a new group
@@ -105,23 +105,18 @@ async function load() {
 
 function show() {
   get("which-labels").hidden = !get("labelling").checked;
-  get("lists").replaceChildren(
-    ...lists.map(({ name }) => {
-      const button = make(
-        "button",
-        {
-          type: "button",
-          onclick: () => {
-            [chosen, isNaming] = [name, false];
-            show();
-          },
-        },
-        name,
-      );
-      button.setAttribute("aria-pressed", name === chosen);
-      return button;
+  const picker = get("lists");
+  picker.replaceChildren(
+    ...[true, false].flatMap(isOwn => {
+      const some = lists.filter(({ own }) => own === isOwn).map(({ name }) => make("option", { value: name }, name));
+      return some.length ? [make("optgroup", { label: isOwn ? "Your lists" : "To begin with" }, ...some)] : [];
     }),
   );
+  picker.value = chosen;
+  picker.onchange = () => {
+    [chosen, isNaming] = [picker.value, false];
+    show();
+  };
   get("in-list").replaceChildren(...groups().map(row), ...(isNaming ? [newRow()] : []));
   get("add-group").hidden = isNaming;
   const { undo } = lists.find(({ name }) => name === chosen);

@@ -44,6 +44,26 @@ def test_only_labels_of_the_list_as_the_person_wrote_them():
     assert label_reader.best_match([], ZONES) == []
 
 
+def test_the_opposite_is_never_suggested():
+    """A label that ends another one says nothing if the word before it was not understood."""
+    labels = ["Free fluid", "No free fluid", "RUQ"]
+    places = [
+        typed(text) for text in ("No free fluid", "Free fluid", "RUQ free fluid", "N0t free fluid", "RUQ no free fluid")
+    ]
+    found = label_reader.labels_in(label_reader.read(places), labels)
+    assert found == [["No free fluid"], ["Free fluid"], ["RUQ", "Free fluid"], [], ["RUQ", "No free fluid"]]
+    assert label_reader.labels_in(label_reader.read(places[3:4]), ["Free fluid"]) == [["Free fluid"]]
+
+
+def test_common_other_forms_of_a_word():
+    labels = ["SAG", "TRANS", "GB", "FV prox"]
+    places = [typed(text) for text in ("GALLBLADDER TRV", "Sagittal", "FV proximal", "Transverse")]
+    found = label_reader.labels_in(label_reader.read(places), labels)
+    assert found == [["GB", "TRANS"], ["SAG"], ["FV prox"], ["TRANS"]]
+    # A form that is a label of its own stays one
+    assert label_reader.labels_in(label_reader.read(places[3:]), ["TRANS", "Transverse"]) == [["Transverse"]]
+
+
 def test_the_labels_within_a_line_and_in_several_lines():
     labels = ["Right", "Left", "Long", "Trans", "Liver", "Kidney", "Left kidney"]
     places = [typed("Right Long Liver"), typed("LT KIDNEY", "TRANS"), typed("Longer"), typed("A 7")]

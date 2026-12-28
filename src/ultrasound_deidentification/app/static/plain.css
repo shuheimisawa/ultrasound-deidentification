@@ -43,6 +43,7 @@ body.plain { display: block; height: auto; min-height: 100vh; overflow: auto; ba
 .one-of button[aria-pressed=true] { background: var(--ink); color: var(--on-main); }
 
 #which-labels { margin: 16px 0 0 28px; }  /* below the words of the tick it belongs to */
+#lists { width: min(280px, 100%); height: 40px; padding: 0 12px; background: var(--panel); border-color: var(--ink); }
 .group { display: grid; grid-template-columns: 132px minmax(0, 1fr); gap: 16px; margin-top: 16px; line-height: 32px; overflow-wrap: anywhere; }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .chip { display: flex; max-width: 100%; padding-left: 12px; border: 1px solid var(--line); border-radius: 2px; line-height: 30px; }

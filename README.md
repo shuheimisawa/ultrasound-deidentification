@@ -35,16 +35,17 @@ ultrasound-deidentification                      # opens in the browser
 ```
 
 **With an NVIDIA graphics card**, 40 test files were opened 4 times and checked 7 times as fast
-([measurements](docs/measurements.md#processing-time-and-memory)). This needs a current driver, Linux or Windows on a
-64-bit Intel or AMD processor, Python 3.11 or later, and additional packages of 2.3 GB:
+([measurements](docs/measurements.md#processing-time-and-memory)). This needs a GeForce GTX 16, RTX 20 or a later card,
+driver 580 or later, Linux or Windows on a 64-bit Intel or AMD processor, Python 3.11 or later, and additional packages
+of 2.3 GB:
 
 ```bash
 uv tool install "ultrasound-deidentification[gpu] @ https://github.com/shuheimisawa/ultrasound-deidentification/archive/main.zip"
 uv sync --extra gpu                              # instead, in a clone of the repository
 ```
 
-The app then uses the card by itself. If the card gives other results than the processor, or fails, the processor does
-the work.
+The app then uses the card by itself, and says so in the terminal. If the card gives other results than the processor,
+or fails, the processor does the work, and the terminal shows the reason.
 
 Two commands start with a folder:
 

@@ -5,6 +5,8 @@ All data stay on this computer. The command `ultrasound-deidentification` opens 
 
 from __future__ import annotations
 
+from functools import partial
+
 from ultrasound_deidentification import find_area, graphics
 from ultrasound_deidentification.app.server import Page, Server
 
@@ -25,6 +27,7 @@ def run(page: Page, open_browser: bool = True, port: int = 0) -> None:
         )
         if advice := graphics.advice():
             print(advice, flush=True)
+        graphics.tell(partial(print, flush=True))
         try:
             server.wait()
         except KeyboardInterrupt:

@@ -11,7 +11,9 @@ as the processor.
 
 from __future__ import annotations
 
+import re
 import shutil
+import subprocess
 import sys
 import threading
 from collections.abc import Callable
@@ -27,12 +29,34 @@ SETTINGS = {
     "cudnn_conv_algo_search": "HEURISTIC",  # does not try out every way first, for every new size of a picture
     "arena_extend_strategy": "kSameAsRequested",  # takes no more memory than it needs: the screen uses the card, too
 }
+# What the libraries of CUDA 13 need, which the optional packages bring: a driver of this version, and a card of the
+# series GeForce GTX 16 or RTX 20, or a later one. NVIDIA numbers the abilities of its cards, and those have 7.5
+DRIVER, ABILITIES = 580, 7.5
 LARGE = 10_000_000  # numbers in a picture. For more, the card would keep up to several GB until the app ends
 
 _lock = threading.Lock()
 _ready: dict[Path, object] = {}  # the networks that are on the card
 _begun: dict[Path, threading.Thread] = {}
 _is_off = False
+_said = ""  # whether the card is used, and if it is not, why
+_listener: Callable[[str], None] | None = None
+
+
+def tell(listener: Callable[[str], None]) -> None:
+    """Call `listener` with a sentence as soon as it is known whether the card is used, and if it is not, why."""
+    global _listener
+    with _lock:
+        _listener, known = listener, _said
+    if known:
+        listener(known)
+
+
+def _say(sentence: str) -> None:
+    global _said
+    with _lock:
+        _said, listener = sentence, _listener
+    if listener:
+        listener(sentence)
 
 
 def run(model: Path, picture: np.ndarray, example: Callable[[], np.ndarray]) -> np.ndarray | None:
@@ -49,9 +73,10 @@ def run(model: Path, picture: np.ndarray, example: Callable[[], np.ndarray]) -> 
         found = network.run(None, {network.get_inputs()[0].name: picture}, _options(picture.size > LARGE))[0]
         if np.isfinite(found).all():
             return found
-    except Exception:  # noqa: BLE001 - its memory is full, or the driver was updated
-        pass
-    turn_off()  # the processor does this picture and all others
+        why = "it gave a result that is not a number"
+    except Exception as error:  # noqa: BLE001 - its memory is full, or the driver was updated
+        why = f"it stopped working: {_in_short(error)}"
+    turn_off(why)  # the processor does this picture and all others
     return None
 
 
@@ -82,6 +107,12 @@ def advice() -> str:
     """What to install if there is a card that nothing uses, or ""."""
     if find_spec("onnxruntime") is not None or not shutil.which("nvidia-smi"):  # comes with the driver
         return ""
+    if sys.version_info < (3, 11):  # the installation passes over the packages then, without a word
+        return (
+            "This computer has an NVIDIA graphics card, which finds text several times as fast as the processor. The "
+            f"optional packages for it need Python 3.11 or later, and the app runs with Python {sys.version_info[0]}."
+            f"{sys.version_info[1]}."
+        )
     return (
         "This computer has an NVIDIA graphics card, which finds text several times as fast as the processor. To use "
         "it, install the optional packages: see the README, under Quick start."
@@ -98,26 +129,81 @@ def for_processor(model: Path) -> cv2.dnn.Net:
     return cv2.dnn.readNetFromONNX(content)
 
 
-def turn_off() -> None:
-    """Use only the processor from now on."""
+def turn_off(why: str) -> None:
+    """Use only the processor from now on, and say why."""
     global _is_off
-    _is_off = True
+    with _lock:
+        was_off, _is_off = _is_off, True
     _ready.clear()
+    if not was_off:  # several threads can notice it at once
+        _say(f"The graphics card is not used, because {why}. Text detection on the processor takes longer.")
+
+
+def _cards() -> list[tuple[str, str, str]]:
+    """Name, version of the driver and abilities of each NVIDIA card, as the driver says it."""
+    for fields in ("name,driver_version,compute_cap", "name,driver_version"):  # old drivers do not know the third one
+        try:
+            said = subprocess.run(
+                ["nvidia-smi", f"--query-gpu={fields}", "--format=csv,noheader"],
+                capture_output=True,
+                text=True,
+                errors="replace",
+                timeout=10,
+                stdin=subprocess.DEVNULL,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return []
+        if not said.returncode:
+            lines = ([word.strip() for word in line.split(",")] for line in said.stdout.splitlines() if line.strip())
+            return [(*words, "", "")[:3] for words in lines]
+    return []
+
+
+def _number(text: str) -> float:
+    """The first two parts of a version. Infinite if it is none: then it is not the reason."""
+    try:
+        return float(".".join(text.split(".")[:2]))
+    except ValueError:
+        return float("inf")
+
+
+def _why_not(otherwise: str) -> str:
+    """Why the card did not start: what a person can do something about, or `otherwise`."""
+    if not (cards := _cards()):
+        return "no driver for an NVIDIA card answers"
+    name, driver, _ = max(cards, key=lambda card: _number(card[2]))
+    if all(_number(abilities) < ABILITIES for *_, abilities in cards):
+        return f"the {name} is too old: the optional packages need a GeForce GTX 16, RTX 20 or a later card"
+    if _number(driver) < DRIVER:
+        return f"the driver of the {name} is too old: it has version {driver}, and {DRIVER} or later is needed"
+    return otherwise
+
+
+def _in_short(error: Exception) -> str:
+    """What an error says. Those of the package begin with a place in its own code, and the reason stands behind it."""
+    said = str(error).strip()
+    if reason := re.search(r"CUDA failure \d+: [^;\n]+", said):
+        said = reason[0]
+    return (said.splitlines() or [type(error).__name__])[0][:200].rstrip(" .")
 
 
 def _load(model: Path, picture: np.ndarray) -> None:
     try:
         if (network := _on_card(model)) is None:
-            return turn_off()
+            return turn_off(_why_not("its package, onnxruntime-gpu, is not complete or cannot find it"))
         found = network.run(None, {network.get_inputs()[0].name: picture})[0]
         by_processor = for_processor(model)
         by_processor.setInput(picture)
         if not np.abs(found - by_processor.forward().reshape(found.shape)).max() <= SAME:  # `not`: also for NaN
-            return turn_off()
-    except Exception:  # noqa: BLE001 - whatever is wrong with the card, the processor can do it
-        return turn_off()
+            return turn_off("its results differ from those of the processor")
+    except Exception as error:  # noqa: BLE001 - whatever is wrong with the card, the processor can do it
+        return turn_off(_why_not(f"it did not start: {_in_short(error)}"))
     if not _is_off:
-        _ready[model] = network
+        with _lock:  # both networks can be ready at the same moment
+            is_first = not _ready
+            _ready[model] = network
+        if is_first:
+            _say("The graphics card is used for text detection.")
 
 
 def _options(gives_memory_back: bool) -> object | None:

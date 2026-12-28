@@ -18,6 +18,8 @@ def anew(monkeypatch):
     monkeypatch.setattr(graphics, "_ready", {})
     monkeypatch.setattr(graphics, "_begun", {})
     monkeypatch.setattr(graphics, "_is_off", False)
+    monkeypatch.setattr(graphics, "_said", "")
+    monkeypatch.setattr(graphics, "_listener", None)
 
 
 class Network:
@@ -190,3 +192,109 @@ def test_the_advice_comes_only_if_it_helps(has_package, has_card, monkeypatch):
     monkeypatch.setattr(graphics, "find_spec", lambda name: has_package or None)
     monkeypatch.setattr(graphics.shutil, "which", lambda name: has_card or None)
     assert bool(graphics.advice()) == (has_card and not has_package)
+
+
+def test_the_advice_names_a_python_for_which_there_are_no_packages(monkeypatch):
+    monkeypatch.setattr(graphics, "find_spec", lambda name: None)
+    monkeypatch.setattr(graphics.shutil, "which", lambda name: name)
+    monkeypatch.setattr(graphics.sys, "version_info", (3, 10, 4))
+    assert "need Python 3.11 or later, and the app runs with Python 3.10." in graphics.advice()
+    monkeypatch.setattr(graphics.sys, "version_info", (3, 11, 0))
+    assert "install the optional packages" in graphics.advice()
+
+
+def driver(monkeypatch, *cards, knows_abilities=True):
+    """nvidia-smi says this about the cards of the computer."""
+
+    def run(command, **_):
+        asks_too_much = "compute_cap" in command[1] and not knows_abilities
+        return types.SimpleNamespace(
+            returncode=2 if asks_too_much else 0, stdout="".join(f"{card}\n" for card in cards)
+        )
+
+    monkeypatch.setattr(graphics.subprocess, "run", run)
+
+
+def test_it_says_once_that_the_card_is_used(card):
+    heard = []
+    graphics.tell(heard.append)
+    find_area.warm_up()
+    text_search.text_boxes(picture())
+    assert loaded(find_area.MODEL) and loaded(text_search.MODEL)
+    assert heard == ["The graphics card is used for text detection."]
+
+
+def test_who_asks_late_hears_it_as_well(card):
+    find_area.warm_up()
+    assert loaded(find_area.MODEL)
+    heard = []
+    graphics.tell(heard.append)
+    assert heard == ["The graphics card is used for text detection."]
+
+
+@pytest.mark.parametrize(
+    "cards, knows_abilities, why",
+    [
+        (["NVIDIA GeForce GTX 1060, 581.10, 6.1"], True, "the NVIDIA GeForce GTX 1060 is too old"),
+        (["NVIDIA GeForce RTX 3060, 566.36, 8.6"], True, "has version 566.36, and 580 or later is needed"),
+        (["NVIDIA GeForce RTX 3060, 471.11"], False, "has version 471.11, and 580 or later is needed"),
+        (
+            ["NVIDIA GeForce GTX 1060, 566.36, 6.1", "NVIDIA GeForce RTX 3060, 566.36, 8.6"],
+            True,
+            "of the NVIDIA GeForce R",
+        ),
+        (["NVIDIA GeForce RTX 3060, 620.73, 8.6"], True, "it did not start: Failed to allocate memory."),
+        (["NVIDIA GeForce RTX 3060, [N/A], [N/A]"], True, "it did not start: Failed to allocate memory."),
+        ([], True, "no driver for an NVIDIA card answers"),
+    ],
+)
+def test_it_says_why_the_card_does_not_start(cards, knows_abilities, why, card, monkeypatch):
+    driver(monkeypatch, *cards, knows_abilities=knows_abilities)
+    card.preload_dlls = lambda: _full(None)
+    heard = []
+    graphics.tell(heard.append)
+    text_search.text_boxes(picture())
+    assert not loaded(text_search.MODEL)
+    assert len(heard) == 1 and heard[0].startswith("The graphics card is not used, because ") and why in heard[0]
+
+
+def test_it_says_that_the_package_does_not_use_the_card(card, monkeypatch):
+    driver(monkeypatch, "NVIDIA GeForce RTX 3060, 620.73, 8.6")
+    card.get_available_providers = lambda: ["CPUExecutionProvider"]
+    find_area.warm_up()
+    assert not loaded(find_area.MODEL) and "onnxruntime-gpu, is not complete" in graphics._said
+
+
+@pytest.mark.parametrize("breaks", [OSError, graphics.subprocess.TimeoutExpired("nvidia-smi", 10)])
+def test_a_driver_that_does_not_answer(breaks, monkeypatch):
+    def run(*_, **__):
+        raise breaks
+
+    monkeypatch.setattr(graphics.subprocess, "run", run)
+    assert graphics._why_not("") == "no driver for an NVIDIA card answers"
+
+
+CUDA = "CUDA failure 100: no device is detected"
+
+
+@pytest.mark.parametrize(
+    "said, short",
+    [
+        ("/src/cuda_call.cc:154 CudaCall(int) " + CUDA + " ; GPU=-1 ; file=a.cc", CUDA),
+        ("Failed to allocate memory.\nmore", "Failed to allocate memory"),
+        ("", "ValueError"),
+    ],
+)
+def test_an_error_of_the_package_in_short(said, short):
+    assert graphics._in_short(ValueError(said)) == short
+
+
+def test_it_says_once_that_the_card_stopped_working(card, monkeypatch):
+    text_search.text_boxes(picture())
+    assert loaded(text_search.MODEL)
+    heard = []
+    graphics.tell(heard.append)
+    monkeypatch.setattr(Network, "changed", staticmethod(_full))
+    text_search.text_boxes(picture())
+    graphics.turn_off("of something else")
+    assert len(heard) == 2 and "it stopped working: Failed to allocate memory. Text detection" in heard[1]

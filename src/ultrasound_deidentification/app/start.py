@@ -19,7 +19,7 @@ from ultrasound_deidentification.app.folders import (
     typed,
 )
 from ultrasound_deidentification.app.header_fields import HeaderFields
-from ultrasound_deidentification.app.server import Page, changes, reads
+from ultrasound_deidentification.app.server import OldPage, Page, changes, reads
 from ultrasound_deidentification.clean_copies import check_new_folder, usual_folder
 from ultrasound_deidentification.deidentify import Session, check_folder, load_in_background
 from ultrasound_deidentification.files import DataError
@@ -39,7 +39,7 @@ from ultrasound_deidentification.who_is_who import PRIVATE_FOLDER
 
 
 class StartPage(FolderPage):
-    """Choose the folders for the de-identification. The page that follows leads back here.
+    """Choose the folders for the de-identification. The page that follows leads back here, and stays open meanwhile.
 
     `begin`: True to start at once with `folder`. `classes`: names of class folders to keep, as in `load_files`.
     """
@@ -61,6 +61,7 @@ class StartPage(FolderPage):
         if folder and begin:
             self._goes_on(existing_folder(str(folder)), None)
         self._opening: set[Session] = set()  # folders of which no file is there yet
+        self._review: tuple[CleanPage, tuple] | None = None  # the last one, while it is open, and what was asked for it
 
     def close(self) -> None:
         """These folders are no longer needed."""
@@ -69,6 +70,17 @@ class StartPage(FolderPage):
             self._fields.stop()
         for session in tuple(self._opening):  # a copy, because another thread may take one out
             session.stop()
+        if self._review and self._review[0] is not self.server.page:
+            self._close_review()
+
+    def keeps_open(self, page: Page) -> bool:
+        """The review stays open, so that the way back to it is short. Its search for text goes on."""
+        return self._review is not None and self._review[0] is page
+
+    def _close_review(self) -> None:
+        if self._review:
+            self._review[0].close()
+        self._review = None
 
     @reads
     def state(self) -> dict:
@@ -87,6 +99,7 @@ class StartPage(FolderPage):
             "mark": MARK,
             "classes": self.classes,
             "kept_folders": self.kept_folders,
+            "review": self._review is not None,
         }
 
     def begins_in(self) -> Path:
@@ -133,6 +146,13 @@ class StartPage(FolderPage):
         return self._fields.state()
 
     @changes
+    def resume(self) -> None:
+        """Back to the review that is still open."""
+        if self._review is None:
+            raise LookupError
+        self.hand_over(self._review[0])
+
+    @changes
     def clean(
         self,
         folder: str,
@@ -143,10 +163,12 @@ class StartPage(FolderPage):
         layout: str = RENAMED,
         kept_folders: Iterable[str] | None = None,
         anew: bool = False,
+        may_resume: bool = False,
     ) -> None:
         """Open the first file, and go on with the others during its review. `keep`: the DICOM fields that stay.
         `outside`, `text`: what is removed from the image. `layout`, `kept_folders`: see `Session.export`.
-        `anew`: see `Session.remember_decisions`."""
+        `anew`: see `Session.remember_decisions`. `may_resume`: go back to the review that is still open if it is about
+        the same."""
         names, classes = self.kept_folders if kept_folders is None else kept_folders, {*map(folded, self.classes)}
         if (
             not isinstance(keep, list | tuple)
@@ -162,6 +184,10 @@ class StartPage(FolderPage):
         out = _output(path, to, layout)
         warning = check_folder(path, out)
         check_new_folder(path, out, layout)
+        asked = path, out, {*self.keep}, layout, {*map(folded, self.kept_folders)}, self.outside, self.text
+        if may_resume is True and anew is not True and self._review and self._review[1] == asked:
+            return self.resume()
+        self._close_review()
         session = load_in_background(path, self.kept_folders, self.outside, self.text)
         if self._numbers[0] == path:
             session.folder_numbers = self._numbers[1]
@@ -183,7 +209,13 @@ class StartPage(FolderPage):
                 "This folder contains no image or video file that can be processed." + f"\n{problems}" * bool(problems)
             )
         self._goes_on(path, out)
-        self._leave_for(CleanPage(session, out, self.keep, layout))
+        page = CleanPage(session, out, self.keep, layout)
+        before, self._review = self._review, (page, asked)
+        try:
+            self._leave_for(page)
+        except OldPage:  # a second tab has opened a review in the meantime, and that one stays
+            self._review = before
+            raise
 
     def _leave_for(self, page: Page) -> None:
         self.begin = False  # on return, the same folder is not opened again

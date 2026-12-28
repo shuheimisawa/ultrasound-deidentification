@@ -4,6 +4,7 @@ import { kept, readFields, showChoices } from "./fields.js";
 import { showGallery } from "./gallery.js";
 import { output, removesSomething, showOutput, showTree, suited } from "./output.js";
 import { inside, last, parent, pickFolder } from "./picker.js";
+import { leadTo } from "./steps.js";
 
 const STEP = "clean";
 const TITLES = { from: "Input folder", to: "Output folder" };
@@ -104,7 +105,25 @@ async function pick(which) {
 
 // ----
 
-const begin = (from, to) => moveOn(STEP, { folder: from, to, keep: kept(), ...output(), anew: isAnew() });
+const begin = (from, to, more = {}) =>
+  moveOn(STEP, { folder: from, to, keep: kept(), ...output(), anew: isAnew(), ...more });
+
+/** Whoever types a folder and presses Enter does not wait for the output folder that belongs to it. */
+const beginWhenKnown = more => looking.catch(() => {}).then(() => begin(get("from").value, get("to").value, more));
+
+/** Back to the review that is still open. If something is different by now, it is opened anew with that. */
+async function goBack() {
+  hush();
+  if (!isTouched) return moveOn("resume");
+  const work = beginWhenKnown({ may_resume: true });
+  await Promise.race([work, new Promise(done => setTimeout(done, 300))]); // mostly, there is no wait to tell about
+  await waitFor(["Opening files"], work);
+}
+
+let isTouched = false; // whether something on this page may be different from what it was when it was opened
+for (const what of ["input", "change", "click"])
+  get("step").addEventListener(what, () => (isTouched = true), { capture: true });
+if (state.review) get("to-review").replaceChildren(leadTo("Review", "Back to the review", goBack));
 
 for (const button of document.querySelectorAll("[data-for]"))
   button.onclick = () => attempt(() => pick(button.dataset.for));
@@ -120,9 +139,7 @@ get("step").onsubmit = event => {
   event.preventDefault();
   if (!get("busy").hidden) return; // it begins already
   hush();
-  // Whoever types a folder and presses Enter does not wait for the output folder that belongs to it
-  const work = looking.catch(() => {}).then(() => begin(get("from").value, get("to").value));
-  attempt(() => waitFor(["Opening files"], work));
+  attempt(() => waitFor(["Opening files"], beginWhenKnown()));
 };
 
 followLastSearch(({ over, clean, found }) => {

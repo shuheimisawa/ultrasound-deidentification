@@ -32,7 +32,7 @@ from ultrasound_deidentification.app import folders, run, server, start
 from ultrasound_deidentification.app.clean import CleanPage
 from ultrasound_deidentification.app.folders import scans_in
 from ultrasound_deidentification.app.last_search import LastSearch
-from ultrasound_deidentification.app.server import Page, Server, changes, reads
+from ultrasound_deidentification.app.server import OldPage, Page, Server, changes, reads
 from ultrasound_deidentification.app.start import StartPage
 from ultrasound_deidentification.deidentify import (
     APPROVED,
@@ -763,6 +763,75 @@ def test_the_front_page_leads_to_the_files(raw_scans, tmp_path):
         assert page.get("steps") is True
         page.send("leave")
         assert server.page.folders == (scans, tmp_path / "clean_files")
+
+
+def test_the_review_stays_open_behind_the_front_page(raw_scans, tmp_path):
+    scans, front = shutil.copytree(raw_scans, tmp_path / "scans"), StartPage(tmp_path)
+    with Server(front) as server:
+        page = Browser(server)
+        assert page.get("state")["review"] is False
+        assert page.raw("POST", page.path + "resume", b"{}")[0] == 404
+        page.send("clean", folder=str(scans))
+        first = server.page
+
+        def back():
+            page.load()
+            page.send("leave")
+            page.load()
+            assert server.page is front and page.get("state")["review"] is True
+
+        back()
+        when(lambda: first.session.is_complete)  # it goes on
+        assert not first.session.stopped
+        page.send("resume")
+        assert server.page is first
+        back()
+        page.send("clean", folder=str(scans), to=str(tmp_path / "clean_files"), may_resume=True)
+        assert server.page is first
+        opened = [first]
+        for more in ({}, {"may_resume": True, "anew": True}, {"may_resume": True, "keep": ["sex"]}, {"to": "other"}):
+            back()
+            asked = {"folder": str(scans)} | more
+            if "to" in more:
+                asked |= {"to": str(tmp_path / "other"), "keep": ["sex"], "may_resume": True}
+            page.send("clean", **asked)
+            assert server.page not in opened and opened[-1].session.stopped and not server.page.session.stopped
+            opened.append(server.page)
+        back()
+        (tmp_path / "empty").mkdir()
+        assert "no image or video" in page.send("clean", folder=str(tmp_path / "empty"))["error"]
+        assert opened[-1].session.stopped and page.get("state")["review"] is False
+        page.send("clean", folder=str(scans), may_resume=True)
+        last = server.page
+        back()
+    assert last.session.stopped  # the app has ended
+
+
+def test_the_app_ends_during_a_review_that_was_left_once(raw_scans, tmp_path):
+    scans = shutil.copytree(raw_scans, tmp_path / "scans")
+    with Server(StartPage(tmp_path)) as server:
+        page = Browser(server)
+        page.send("clean", folder=str(scans))
+        review = server.page
+        for step in ("leave", "resume"):
+            page.load()
+            page.send(step)
+        assert server.page is review and not review.session.stopped
+    assert review.session.stopped
+
+
+def test_who_asks_twice_for_the_same_page_does_not_close_it(raw_scans, tmp_path):
+    scans, front = shutil.copytree(raw_scans, tmp_path / "scans"), StartPage(tmp_path)
+    with Server(front) as server:
+        Browser(server).send("clean", folder=str(scans))
+        review = server.page
+        review.leave()
+        with pytest.raises(OldPage):
+            review.leave()
+        front.resume()
+        with pytest.raises(OldPage):
+            front.resume()
+        assert server.page is review and not review.session.stopped
 
 
 @needs_rights

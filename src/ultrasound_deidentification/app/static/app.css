@@ -20,7 +20,7 @@ body { accent-color: var(--word); }
 * { box-sizing: border-box; margin: 0; }
 [hidden] { display: none !important; }
 body {
-  display: grid; grid-template: 48px minmax(0, 1fr) / 208px minmax(0, 1fr) 272px;
+  display: grid; grid-template: 64px minmax(0, 1fr) / 208px minmax(0, 1fr) 272px;
   grid-template-areas: "top top top" "scans main side"; height: 100vh; overflow: hidden;
   background: var(--ground); color: var(--ink); user-select: none; -webkit-user-select: none;
 }
@@ -43,14 +43,15 @@ button.icon { padding: 5px; background: none; width: auto; height: auto; }
 #stage:focus-visible { outline-offset: -2px; }  /* inside, as the stage cuts off what is around it */
 input[type=range] { width: 100%; cursor: pointer; height: 16px; }
 
-header { grid-area: top; display: flex; align-items: center; gap: 10px; padding: 0 12px; background: var(--panel); border-bottom: 1px solid var(--line); }
-/* Every page shows the steps, so that people can go back and forth */
-#steps { display: flex; align-items: stretch; align-self: stretch; gap: 2px; }
-#steps button { padding: 0 11px; background: none; border-radius: 0; color: var(--quiet); border-width: 3px 0; }
-#steps button:hover { color: var(--ink); background: var(--raised); }
-#steps [aria-current] { color: var(--ink); font-weight: 600; border-bottom-color: var(--main); }
-#steps:not(:empty) ~ :is(h1, img) { position: absolute; clip-path: inset(50%); }  /* the steps say it already */
-#steps img { display: block; }
+header { grid-area: top; display: flex; align-items: center; gap: 10px; height: 64px; padding: 0 24px; background: var(--panel); border-bottom: 1px solid var(--ink); }
+/* The left end is the same on every page and stays where it is, so that people can go back and forth between the steps */
+header > :is(b, h1) { margin-right: 22px; font-size: 15px; line-height: 24px; font-weight: 700; }
+#way { display: flex; gap: 24px; align-self: stretch; padding: 0; list-style: none; font-size: 15px; line-height: 24px; color: var(--quiet); }
+#way li { display: flex; align-items: center; }
+#way [aria-current] { color: var(--ink); font-weight: 500; box-shadow: inset 0 -3px var(--ink); }
+#way button, #way button:hover:not(:disabled) { height: 100%; padding: 0; background: none; border-width: 0; }
+#way button:hover { color: var(--ink); }
+#way button:disabled { opacity: 1; }
 header .middle { flex: 1; display: flex; align-items: center; justify-content: center; gap: 4px; min-width: 0; }
 #scan-name { max-width: 46ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
 
@@ -202,6 +203,9 @@ dialog h3 { font-size: 13px; font-weight: 600; margin-bottom: 9px; }
 /* A small window, or a large one at 200 %: the names of the files and all buttons need the room */
 @media (max-width: 800px) and (min-height: 400px) {
   #far { display: none; }
+  header { gap: 6px; padding: 0 12px; }
+  header > :is(b, h1) { margin-right: 10px; }
+  #way { gap: 16px; }
   .tile .about { column-gap: 4px; }
   .tile .name { flex-basis: calc(100% - 26px); font-size: 12px; }
   #bar { display: flex; flex-wrap: wrap; justify-content: space-between; height: auto; padding: 4px 10px; }

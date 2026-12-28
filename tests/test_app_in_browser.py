@@ -78,7 +78,7 @@ def test_from_the_front_page_to_the_files_and_back(visit, raw_scans, tmp_path, m
     page.get_by_role("button", name="Start").click()
 
     page.wait_for_selector("body[data-group='0 1 2 3']")
-    expect(page.locator("#steps [aria-current]")).to_have_text("De-identification")
+    expect(page.locator("#way [aria-current]")).to_have_text("Review")
     page.wait_for_timeout(900)
     page.keyboard.press("Enter")
     page.locator("#save:enabled").click()
@@ -87,13 +87,66 @@ def test_from_the_front_page_to_the_files_and_back(visit, raw_scans, tmp_path, m
     page.locator("#go-back").click()
 
     # Back to the folders, and to the files, which are still decided
-    page.get_by_role("button", name="De-identification").click()
+    page.get_by_role("button", name="Setup").click()
     expect(page.locator("#from")).to_have_value(str(tmp_path / "scans"))
     expect(page.locator("#to")).to_have_value(str(tmp_path / "study" / "clean_files"))
     page.get_by_role("button", name="Start").click()
     expect(page.locator("#far")).to_have_text("all reviewed")
-    page.get_by_title("Choose folder").click()
+    page.get_by_role("button", name="Setup").click()
     expect(page.locator("#from")).to_have_value(str(tmp_path / "scans"))
+
+
+TOP = """[...document.querySelectorAll('header > :is(b, h1), #way li')].map(each => {
+  const box = each.getBoundingClientRect(), style = getComputedStyle(each);
+  return [each.textContent, box.x, box.y, box.width, box.height, style.fontSize];
+})"""
+
+
+@pytest.mark.parametrize("size", [(1400, 900), (700, 560)])
+def test_setup_and_review_are_one_click_apart(visit, raw_scans, tmp_path, size):
+    scans = shutil.copytree(raw_scans, tmp_path / "scans")
+    front = start.StartPage(tmp_path)
+    page = visit(front, size)
+    setup, review = (page.get_by_role("button", name=name, exact=True) for name in ("Setup", "Review"))
+    expect(page.locator("#way")).to_have_text("SetupReview")
+    assert not review.count()  # there is none yet
+    choose(page, scans)
+    page.wait_for_selector("body[data-group]")
+    session, at_the_top = front.server.page.session, page.evaluate(TOP)
+    assert not page.locator("header img").count()
+    expect(page.locator("#scan-name")).to_have_text("1 to 4 of 4")
+    assert page.locator("#scan-name").evaluate("each => each.scrollWidth <= each.clientWidth")
+    session.approve(0)
+
+    # Nothing was changed: the same review is there again, and nothing at the top has moved
+    setup.click()
+    expect(page.locator("#from")).to_have_value(str(scans))
+    assert page.evaluate(TOP) == at_the_top
+    review.click()
+    page.wait_for_selector("body[data-group]")
+    assert front.server.page.session is session and not session.stopped
+    expect(page.locator("#far")).to_contain_text("3 of 4")
+
+    # Something was touched, but it is as before
+    setup.click()
+    expect(page.locator("#tree")).to_be_visible()
+    for _ in range(2):
+        page.locator("#text").click()
+    review.click()
+    page.wait_for_selector("body[data-group]")
+    assert front.server.page.session is session
+
+    # Now something is different, and the review begins with that. An approval stays if the picture is still the same
+    for change, left in (("[name=layout][value='one folder']", 3), ("#text", 4)):
+        setup.click()
+        page.locator(change).click()
+        review.click()
+        page.wait_for_selector("body[data-group]")
+        before, session = session, front.server.page.session
+        assert session is not before and before.stopped
+        until(page, lambda now=session: now.is_complete)
+        assert sum(item.status == "to review" for item in session.items) == left
+    assert front.layout == "one folder" and not front.text
 
 
 def test_one_key_goes_through_all_files(visit, raw_scans, tmp_path):
@@ -221,7 +274,7 @@ def test_the_result_of_the_last_search_comes_to_the_page_that_is_open(visit, raw
         )
         page.locator("#go-back").click()
         if goes_on == "front":
-            page.locator("#steps [aria-current]").click()
+            page.get_by_role("button", name="Setup").click()
             expect(page.locator("#begin")).to_be_visible()
             page.wait_for_selector("body[data-ready]")
         go_on.release(100)

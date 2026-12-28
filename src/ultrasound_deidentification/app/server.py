@@ -128,6 +128,10 @@ class Page:
         if self.front is not None and self.front is not self:
             self.front.end()
 
+    def keeps_open(self, page: Page) -> bool:
+        """Whether `page` stays open behind this one, which follows it."""
+        return False
+
     def hand_over(self, page: Page) -> None:
         """Another page takes over. If the last search still goes on, its result is told there."""
         page.front = page.front or self.front
@@ -203,10 +207,11 @@ class Server:
         page.server = self
         with self._changing:
             if after is not None and after is not self.page:
-                page.close()
+                if page is not self.page:  # asked twice for the same one, it is on the screen already
+                    page.close()
                 raise OldPage(ELSEWHERE)
             before, self.page, self._visit = getattr(self, "page", None), page, next(self._visits)
-        if before is not None:
+        if before is not None and not page.keeps_open(before):
             before.close()
 
     def load(self) -> File:

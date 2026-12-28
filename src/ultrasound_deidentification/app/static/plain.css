@@ -11,11 +11,6 @@ body.plain { display: block; height: auto; min-height: 100vh; overflow: auto; ba
 
 .problem { color: var(--bad); }
 
-.plain header { height: 64px; gap: 32px; padding: 0 24px; border-bottom-color: var(--ink); }
-#way { display: flex; gap: 24px; align-self: stretch; padding: 0; list-style: none; color: var(--quiet); }
-#way li { display: flex; align-items: center; }
-#way [aria-current] { color: var(--ink); font-weight: 500; box-shadow: inset 0 -3px var(--ink); }
-
 /* One row for each choice: its name on the left, and the choice beside it */
 #step h1 { margin: 0 0 32px; font-size: 32px; line-height: 40px; font-weight: 600; letter-spacing: -0.02em; }
 #step section { display: grid; grid-template-columns: 208px minmax(0, 1fr); gap: 32px; padding: 24px 0; border-top: 1px solid var(--line); }

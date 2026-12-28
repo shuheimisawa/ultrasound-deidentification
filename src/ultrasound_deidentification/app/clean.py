@@ -67,6 +67,13 @@ class CleanPage(Page):
             self.session.stop()
             self.session.forget_frames()
 
+    @changes
+    def leave(self) -> None:
+        """Back to the front page, which keeps this one open."""
+        with self._one_at_a_time:  # after a save that still goes on, or the last search that it begins would stay here
+            self.session.forget_frames()
+        super().leave()
+
     @reads
     def state(self) -> dict:
         """Everything but the pictures."""

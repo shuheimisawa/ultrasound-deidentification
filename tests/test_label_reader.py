@@ -5,6 +5,7 @@ import numpy as np
 import pytest
 
 from ultrasound_deidentification import label_reader
+from ultrasound_deidentification.labels import STARTERS
 
 ZONES = ["R1", "R2", "R3", "R4", "L1", "L2", "L3", "L4", "R4V", "Valsalva", "Rest", "Right kidney"]
 
@@ -18,7 +19,9 @@ def typed(*lines: str, height: int = 34, ink: int = 230) -> np.ndarray:
 
 
 def all_of(*texts: str, labels=ZONES) -> list:
-    return label_reader.best_match(label_reader.read([typed(text) for text in texts]), labels)
+    """The label of each text, if it holds one."""
+    found = label_reader.labels_in(label_reader.read([typed(text) for text in texts]), labels)
+    return [some[0] if some else None for some in found]
 
 
 def test_the_network_is_there():
@@ -31,9 +34,14 @@ def test_a_label_is_found_in_every_spelling(text):
     assert label_reader.tidy(text) == "R1"
 
 
-@pytest.mark.parametrize("text", ["R12", "R5", "R1.2", "Karl Rest", "1.4 cm", "11", "R1 R2", "JOHN DOE", "12 Dec 1961"])
+@pytest.mark.parametrize("text", ["R12", "R5", "R1.2", "Karl Rest", "1.4 cm", "11", "JOHN DOE", "12 Dec 1961"])
 def test_no_label_is_suggested_for_another_text(text):
     assert all_of(text) == [None]
+
+
+def test_two_zones_on_one_line_are_both_found():
+    """The page takes over neither of them, because nobody knows which is right."""
+    assert label_reader.labels_in(label_reader.read([typed("R1 R2")]), ZONES) == [["R1", "R2"]]
 
 
 def test_only_labels_of_the_list_as_the_person_wrote_them():
@@ -41,18 +49,19 @@ def test_only_labels_of_the_list_as_the_person_wrote_them():
     assert all_of("VALSALVA", labels=["valsalva"]) == ["valsalva"]
     assert all_of("R1", labels=[]) == [None]
     assert all_of("R1", labels=["", "  ", "肺", "?"]) == [None]
-    assert label_reader.best_match([], ZONES) == []
+    assert label_reader.labels_in([], ZONES) == []
 
 
 def test_the_opposite_is_never_suggested():
-    """A label that ends another one says nothing if the word before it was not understood."""
+    """A label says nothing beside a word that was not understood: it could be a No."""
     labels = ["Free fluid", "No free fluid", "RUQ"]
     places = [
         typed(text) for text in ("No free fluid", "Free fluid", "RUQ free fluid", "N0t free fluid", "RUQ no free fluid")
     ]
     found = label_reader.labels_in(label_reader.read(places), labels)
     assert found == [["No free fluid"], ["Free fluid"], ["RUQ", "Free fluid"], [], ["RUQ", "No free fluid"]]
-    assert label_reader.labels_in(label_reader.read(places[3:4]), ["Free fluid"]) == [["Free fluid"]]
+    assert label_reader.labels_in(label_reader.read([places[0], places[3]]), ["Free fluid"]) == [[], []]
+    assert label_reader.labels_in(label_reader.read([typed("No compression")]), ["Compression"]) == [[]]
 
 
 def test_common_other_forms_of_a_word():
@@ -77,9 +86,28 @@ def test_a_number_of_the_depth_scale_is_no_zone_and_a_small_l_looks_like_a_1(tex
     assert all_of("L2") == ["L2"]
 
 
-@pytest.mark.parametrize("line", ["LUNG R1", "RT ANT R1 SUP", "R1 DEEP BREATH", "R1  C5-1"])
-def test_a_label_is_found_as_a_word_of_a_longer_line(line):
+@pytest.mark.parametrize("line", ["LUNG R1", "RT ANT R1 SUP", "R1 DEEP BREATH", "R1          C5-1"])
+def test_a_label_is_found_beside_words_that_sonographers_type_and_far_from_others(line):
     assert label_reader.labels_in(label_reader.read([typed(line)]), ZONES) == [["R1"]]
+
+
+HEADERS = """
+    Dual Left|WF Med|Persist Med|Steer Right|Mode Long|Post Proc 3|Bed L3|RM R2|AC 25 mm|Heart Rate 72|LONG, ANNA
+    HEAD^NINA|Rest, Karl|Dr. Post|Lakewood Med Ctr|Bristol Heart Center|Hand and Foot Clinic|Long Beach Hospital
+    US Breast Left Ltd|US Kidneys Bladder Complete|Vas Ext Venous RT|Fetal Heart Program|Miami, FL 33101|Liver Institute
+"""
+
+
+@pytest.mark.parametrize("line", [each.strip() for each in HEADERS.replace("\n", "|").split("|") if each.strip()])
+def test_the_header_of_an_image_has_no_labels(line):
+    """Names, hospitals, exams and settings are full of words that are labels elsewhere."""
+    reading = label_reader.read([typed(line)])
+    for name, groups in STARTERS.items():
+        assert label_reader.labels_in(reading, [label for some in groups.values() for label in some]) == [[]], name
+
+
+def test_a_number_of_a_scale_is_no_time_of_the_clock():
+    assert all_of("1:00", "100", "10:00", "1000", labels=["1:00", "10:00"]) == ["1:00", None, "10:00", None]
 
 
 @pytest.mark.parametrize("line", ["L1 2.31 cm", "R12 SUP", "L12-3", "9L-D", "MI 1.2", "1 L 2.3 cm", "LONGER"])
@@ -94,7 +122,7 @@ def test_a_very_long_line_is_read_from_its_start():
 
 def test_dark_letters_and_empty_places():
     readings = label_reader.read([255 - typed("R3"), np.zeros((30, 60), np.uint8), np.zeros((3, 2), np.uint8)])
-    assert label_reader.best_match(readings, ZONES) == ["R3", None, None]
+    assert label_reader.labels_in(readings, ZONES) == [["R3"], [], []]
 
 
 def test_a_place_is_cut_out_of_a_frame_in_color():
@@ -102,7 +130,7 @@ def test_a_place_is_cut_out_of_a_frame_in_color():
     frame[20:54, 30:100, 1] = typed("R4")[:, :70]
     crop = label_reader.crop_of(frame, (30, 20, 100, 54))
     assert crop.shape == (34, 70) and crop.dtype == np.uint8 and crop.max() == 230
-    assert label_reader.best_match(label_reader.read([crop]), ZONES) == ["R4"]
+    assert label_reader.labels_in(label_reader.read([crop]), ZONES) == [["R4"]]
 
 
 @pytest.mark.parametrize(("one", "other"), [("10:00", "1000"), ("1.2", "12"), ("Comp +", "Comp"), ("R1", "L1")])

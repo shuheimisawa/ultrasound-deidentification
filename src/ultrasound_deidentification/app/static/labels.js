@@ -1,5 +1,5 @@
-// The labels of one file: a list to click, a field to type into, and what seems to be on the image. A person decides
-// about each. What is suggested has a dashed border, and is not chosen before somebody has confirmed it.
+// The labels of a file, or of several that are chosen: a list to click, and a field to type into. What seems to be typed
+// on the image has a dashed border. The file gets it once a person has approved the file, unless they take it away.
 import { count, get, make } from "./common.js";
 
 /** Two spellings of one label, as the server compares them: r1, R 1 and R-1. */
@@ -9,11 +9,11 @@ const SHOWN = 5; // matches below the field
 
 export class LabelPanel {
   /**
-   * choose({ group, label, on, also }): give the open file a label, or take it away. add(group, label): a new one for the
+   * choose({ group, label, on, also }): give the files a label, or take it away. add(group, label): a new one for the
    * list. leave(): the keys belong to the picture again.
    */
   constructor({ choose, add, leave }) {
-    Object.assign(this, { choose, add, leave, groups: [], file: null, into: "", at: 0 });
+    Object.assign(this, { choose, add, leave, groups: [], files: [], into: "", at: 0 });
     this.field = get("label-typed");
     this.field.oninput = () => {
       this.at = 0;
@@ -43,28 +43,16 @@ export class LabelPanel {
     get("labels").hidden = !groups;
   }
 
-  /** Show the labels of a file: `labels`, `suggested` and `forgotten` as from the server. */
-  show(n, file) {
-    this.file = file;
-    const { labels, suggested, forgotten } = file,
-      address = place => `cut/${n}/${place}`;
-    // The same pictures stay, or they would flicker with each label
-    const now = suggested.map(({ label, place }) => `${address(place)} ${label}`).join();
-    if (get("suggested").dataset.now !== now)
-      get("suggested").replaceChildren(
-        ...suggested.map(({ group, label, place }, at) =>
-          make(
-            "div",
-            { className: "suggestion" },
-            make("img", { src: address(place), alt: "Text on the image" }),
-            make("span", {}, `${label}?`),
-            make("button", { type: "button", onclick: () => this.choose({ group, label, on: true }) }, "Use"),
-            at || !this.clear().length ? make("span") : make("kbd", {}, "Y"),
-          ),
-        ),
-      );
-    get("suggested").dataset.now = now;
-    const isSuggested = (group, label) => suggested.some(each => each.group === group && each.label === label);
+  /**
+   * Show the labels of these files, each as from the server with `labels` and `forgotten`, and with `hinted`: the
+   * suggested labels that an approval accepts. `keys`: of several files on the screen, the keys of these. `isHelping`:
+   * a suggested label is on the screen, which is explained.
+   */
+  show(files, { keys = [], isHelping = false }) {
+    if (!files.length) return; // they are on their way
+    this.files = files;
+    get("labels-for").replaceChildren(...keys.map(key => make("kbd", {}, String(key))));
+    const isHinted = (group, label) => files.some(({ hinted }) => hinted.some(each => each.group === group && each.label === label));
     get("label-groups").replaceChildren(
       ...this.groups.flatMap(({ name, labels: there, one }) => [
         make("h3", {}, name),
@@ -72,19 +60,20 @@ export class LabelPanel {
           "div",
           { className: "chips", role: "group", ariaLabel: name },
           ...there.map((label, at) => {
-            const on = Boolean(labels[name]?.includes(label));
+            const having = files.filter(({ labels }) => labels[name]?.includes(label)).length,
+              on = having === files.length;
             const chip = make(
               "button",
               {
                 type: "button",
-                className: isSuggested(name, label) ? "suggested" : at === there.length - 1 ? "unclear" : "",
-                title: one && !on && labels[name] ? "Click to replace. Ctrl and click for a second label" : "",
+                className: isHinted(name, label) ? "suggested" : at === there.length - 1 ? "unclear" : "",
+                title: one && !on && files.some(({ labels }) => labels[name]) ? "Click to replace. Ctrl and click for a second label" : "",
                 onclick: event =>
                   this.choose({ group: name, label, on: !on, also: event.ctrlKey || event.metaKey || event.shiftKey }),
               },
               label,
             );
-            chip.setAttribute("aria-pressed", on);
+            chip.setAttribute("aria-pressed", on || (having ? "mixed" : false));
             return chip;
           }),
           make(
@@ -95,16 +84,16 @@ export class LabelPanel {
         ),
       ]),
     );
+    get("hinted").hidden = !isHelping;
+    const forgotten = keys.length ? [] : files[0].forgotten;
     get("forgotten").replaceChildren(
       ...(forgotten.length ? [make("p", {}, "This exam"), ...forgotten.map(text => make("p", {}, text))] : []),
     );
   }
 
-  /** The suggestions that can be used together. Of two zones, a person has to choose. */
-  clear() {
-    const one = new Set(this.groups.filter(each => each.one).map(({ name }) => name)),
-      { suggested } = this.file;
-    return suggested.filter(({ group }) => !one.has(group) || suggested.filter(each => each.group === group).length === 1);
+  /** Whether a file has one label of this group as a rule, such as its zone. */
+  takesOne(group) {
+    return this.groups.some(({ name, one }) => name === group && one);
   }
 
   /** Type a label. `into`: the group of a new one. */
@@ -135,7 +124,7 @@ export class LabelPanel {
     box.replaceChildren(
       ...(this.into ? [] : matches).map(({ group, label }) =>
         entry(label, group, () => {
-          const on = !this.file.labels[group]?.includes(label);
+          const on = !this.files.every(({ labels }) => labels[group]?.includes(label));
           this.done();
           if (on) this.choose({ group, label, on });
         }),

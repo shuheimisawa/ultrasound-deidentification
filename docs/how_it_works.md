@@ -34,7 +34,7 @@ flowchart LR
 | 3. Region | `find_area.by_network` | brightest value of every pixel over all frames, `(H, W)` → four corners, or `None` | none |
 | 4. Arrive | `Session.arrived` | `Item` (`item.py`) → the page can display the file | none |
 | 5. Text | `text_search.text_in_frames`, `text_search.places`, then `Session.searched` | frames → the pixels of all text, bool `(H, W)`, and a box `(x0, y0, x1, y1)` around each line, with the frames that show it | none |
-| 5b. Labels, if they are to be suggested | `label_reader.read`, called in `deidentify._read`; `label_reader.labels_in`, called in `Session.suggested` | the places with text → scores of the letters, float32 `(steps, letters)` → the labels of the list that are in it, or none | none: a suggestion counts only after step 6 |
+| 5b. Labels, if they are to be suggested | `label_reader.read`, called in `deidentify._read`; `label_reader.labels_in`, called in `Session.suggested` | the places with text → scores of the letters, float32 `(steps, letters)` → the labels of the list that are in it, or none | none: a suggestion counts only once a person has approved the file with it, in step 6 |
 | 6. Review | `CleanPage` in `app/clean.py`, displayed by `app/static/clean.js` | clicks and keys → `Session.set_corners`, `set_shape`, `set_layout`, `keep_text`, `approve`, `skip`, `take_back`, `label` | region, shape, layout, text to retain, labels, approve or skip |
 | 7. Save | `CleanPage.save` → `Session.export` → `clean_copies.export` | session → `Summary` | file names. The DICOM fields to retain are selected on the front page (`dicom_header.OPTIONS`) |
 | 8. Write | `clean_copies._write` | approved `Item` → copy in a temporary folder inside the output folder; pixels outside `Item.keep` are 0 | none |
@@ -96,7 +96,8 @@ Both are ONNX files in `_models/`. OpenCV (`cv2.dnn`) runs them on the processor
 A third network, `label_reader.onnx`, runs only if labels are to be suggested. It gets each place with text as lines of
 32 pixels in height, always on the processor. For every second column, it returns scores for 37 letters and digits.
 `label_reader.labels_in` compares them with the labels of the list and returns nothing else, so what stands on the image
-never becomes text.
+never becomes text. A line counts only if all of its words are labels or stand in `label_reader.BESIDE`, because names,
+hospitals and settings are full of words that are labels elsewhere.
 
 ### Replacing a network
 
@@ -163,7 +164,7 @@ A file can be approved before its text is known. `Session.searched` then sets th
 |---|---|---|
 | Folder of the originals | everything; the program opens these files for reading only | no |
 | `PRIVATE_do_not_share/` inside it | `PRIVATE_who_is_who.csv` (new name ↔ original file and patient), `PRIVATE_folder_names.csv` (new ↔ original folder), `PRIVATE_uid_key.txt` (key of the new UIDs), `PRIVATE_review_decisions.json` (paths of the originals, decisions) and, if a review was started over, `PRIVATE_review_decisions_before.json` (the earlier ones), `PRIVATE_found.json` (SHA-256, regions, position and outline of the text), `PRIVATE_labels.json` (SHA-256, labels) | no; `.gitignore` lists the folder |
-| Memory of the program | frames, the DICOM header, the patient of each file (`Item._patient`), and with suggested labels a small picture of each place with text (`Item._read`) | no |
+| Memory of the program | frames, the DICOM header, the patient of each file (`Item._patient`), and with suggested labels the scores of the letters in each place with text (`Item._read`) | no |
 | Browser page | frames with their burned-in text, and file names with every word masked that is not known to be harmless (`names.shown_name`). Of the header, the fields of the new file, and the original values only after a click on *Show original values* (`app/inspection.py`). The front page shows the original names of the folders, for the choice of their new names | only to 127.0.0.1, with a random key in the address; the browser is told to store nothing |
 | Messages, terminal, exceptions passed to the page | a number and the masked name (`names.label`), and a reason in fixed words (`originals.reason`) | they may: assume that they are copied into reports |
 | Output folder | copies with random names, unless the original names were selected, `patients.csv`, `fans.csv`, `labels.csv`, `fields_report.csv` | yes, after the review and the check |

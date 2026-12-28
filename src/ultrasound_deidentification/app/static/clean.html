@@ -94,11 +94,11 @@
     <p id="state"></p>
   </section>
   <section id="labels" class="of-one" hidden>
-    <h2>Labels</h2>
+    <h2>Labels<span id="labels-for"></span></h2>
     <div class="type"><input id="label-typed" type="text" maxlength="40" autocomplete="off" spellcheck="false" placeholder="Type a label" aria-label="Label" aria-describedby="label-hint"><kbd>L</kbd></div>
     <div id="label-hint" hidden></div>
-    <div id="suggested" role="status"></div>
     <div id="label-groups"></div>
+    <p id="hinted" class="quiet" hidden>Dashed: suggested from the image. Approving the file accepts it.</p>
     <div id="forgotten" role="status"></div>
   </section>
   <section class="of-one">
@@ -143,11 +143,11 @@
   <dl>
     <dt>Space</dt><dd>play or pause the cine loop; with six files, switch between playback and maximum projection</dd>
     <dt>Enter</dt><dd>approve all displayed files and continue with the next ones</dd>
-    <dt>1 to 6</dt><dd>open one of the six files individually for correction; Escape returns to the six files</dd>
+    <dt class="no-labels">1 to 6</dt><dd class="no-labels">open one of the six files individually for correction; Escape returns to the six files</dd>
+    <dt class="for-labels">1 to 6, arrow keys</dt><dd class="for-labels">choose one of the six files for labels; Ctrl and click chooses several</dd>
     <dt>G</dt><dd>switch between six files and one file per view</dd>
     <dt>B</dt><dd>original and result side by side, only the original, only the result</dd>
-    <dt>L</dt><dd>type a label; Enter gives it to the file</dd>
-    <dt>Y</dt><dd>use the labels that are suggested</dd>
+    <dt class="for-labels">L</dt><dd class="for-labels">type a label; Enter gives it to the file</dd>
     <dt>I</dt><dd>inspect the metadata of the new file</dd>
     <dt>A</dt><dd>overview of all files with their retained regions; a click opens a file</dd>
     <dt>Backspace</dt><dd>revert the last decision and display its files again</dd>

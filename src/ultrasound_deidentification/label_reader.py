@@ -4,8 +4,8 @@ The text becomes black, and with it the label that the sonographer typed. This f
 each place with text, and every label of the list is scored against what it saw. Only a label of the list can result.
 What the network read is never turned into text, so a name on the picture cannot reach the page or a file.
 
-It is a suggestion, and a person decides about every file: a label can be wrong on the picture, or belong to the image
-before.
+It is shown with the file, and approving the file accepts it. So a wrong label costs more than a missing one, and
+whatever is not clear leads to no suggestion.
 """
 
 from __future__ import annotations
@@ -13,6 +13,9 @@ from __future__ import annotations
 import re
 import threading
 import unicodedata
+from collections.abc import Iterable
+from functools import cache
+from operator import itemgetter
 from pathlib import Path
 
 import cv2
@@ -32,6 +35,7 @@ LEAST = -7.0  # the logarithm of a lower score counts as this much, or one poor 
 CLOSE = 2.0  # a label may be this much less likely than what the network would read without a list (logarithm)
 SHORT = 1.0  # the same for a label of one or two letters, which resembles more other text
 AHEAD = 1.5  # and it must be more likely than any other label by this much
+GAP_BETWEEN = 22  # steps of 2 pixels without a letter: what follows is another text, such as a setting on the same line
 NARROW = 1.5  # and a gap this much less likely a space than what the network would read ends a word as well
 
 Box = tuple[int, int, int, int]  # left, top, right, bottom in pixels, right and bottom excluded
@@ -93,10 +97,10 @@ def seen(line: np.ndarray) -> np.ndarray:
     return result
 
 
-def read(crops: list[np.ndarray]) -> list[np.ndarray]:
-    """What the network sees in each place, float32 (steps, 4 + LETTERS): the logarithm of its scores.
+def read(crops: list[np.ndarray]) -> list[list[np.ndarray]]:
+    """What the network sees in each place: of every phrase the logarithm of its scores, float32 (steps, 4 + LETTERS).
 
-    Several lines in one place follow one another, with a sign between them.
+    A phrase is a line of text, or a part of it that a wide gap separates from the rest.
     """
     if not hasattr(_own, "network"):
         try:
@@ -104,22 +108,19 @@ def read(crops: list[np.ndarray]) -> list[np.ndarray]:
         except cv2.error:
             _damaged.add(MODEL)
             raise
-    return [_read(crop) for crop in crops]
+    return [[phrase for line in lines_of(crop) for phrase in _phrases(line)] for crop in crops]
 
 
-_BREAK = np.full((1, OTHER + 1), LEAST, np.float32)
-_BREAK[0, SIGN] = 0
-
-
-def _read(crop: np.ndarray) -> np.ndarray:
-    parts: list[np.ndarray] = []
-    for line in lines_of(crop):
-        _own.network.setInput(seen(line)[None, None])
-        scores = _own.network.forward()[0]
-        scores = np.maximum(scores - np.logaddexp.reduce(scores, axis=1, keepdims=True), LEAST).astype(np.float32)
-        empty = scores[:, NOTHING] > -0.01  # of steps without a letter, one after the other, one is enough
-        parts += [_BREAK, scores[~(empty & np.roll(empty, 1))]]
-    return np.concatenate(parts[1:]) if parts else np.zeros((0, OTHER + 1), np.float32)
+def _phrases(line: np.ndarray) -> list[np.ndarray]:
+    _own.network.setInput(seen(line)[None, None])
+    scores = _own.network.forward()[0]
+    scores = np.maximum(scores - np.logaddexp.reduce(scores, axis=1, keepdims=True), LEAST).astype(np.float32)
+    best = scores.argmax(axis=1)
+    marks = np.flatnonzero((best != NOTHING) & (best != SPACE))
+    edges = [0, *((one + two) // 2 for one, two in zip(marks, marks[1:]) if two - one > GAP_BETWEEN), len(scores)]
+    empty = scores[:, NOTHING] > -0.01  # of steps without a letter, one after the other, one is enough
+    needed = ~(empty & np.roll(empty, 1))
+    return [scores[a:b][needed[a:b]] for a, b in zip(edges, edges[1:])] if len(marks) else []
 
 
 def tidy(text: str) -> str:
@@ -176,48 +177,62 @@ def _others(label: str) -> list[list[str]]:
     ]
 
 
-def best_match(readings: list[np.ndarray], labels: list[str]) -> list[str | None]:
-    """For each place, the label that is all of its text, or None. Of two spellings of one label, the first counts."""
-    known = _Known(labels)
-    chosen = known.compare([(k, 0, len(reading), 0) for k, reading in enumerate(readings) if len(reading)], readings)
-    return [chosen.get((k, 0, len(reading), 0)) for k, reading in enumerate(readings)]
+def labels_in(places: list[list[np.ndarray]], labels: list[str]) -> list[list[str]]:
+    """For each place, as `read` gives it, the labels in its text from left to right: Right, Long and Liver in "Right
+    Long Liver".
 
-
-def labels_in(readings: list[np.ndarray], labels: list[str]) -> list[list[str]]:
-    """For each place, all labels in its text, from left to right: Right, Long and Liver in "Right Long Liver".
-
-    A label must be one or more whole words. Of labels that share a word, the longest counts. If the list has both
-    "Free fluid" and "No free fluid", the short one must not follow a word that was not understood: it could be the No.
+    A phrase counts only if it consists of labels and of words that sonographers type `BESIDE` them. A single word is
+    not enough: Left in "Dual Left", Med in "Lakewood Med Ctr" and Long in "LONG, ANNA" are no labels, and the header of
+    every image is full of such words. Of labels that share a word, the longest counts.
     """
-    known, ends_another = _Known(labels), _ends_of_others(labels)
-    spans = [(k, *span) for k, reading in enumerate(readings) for span in _spans(reading, known.most_words)]
-    chosen = known.compare(spans, readings)
-    result: list[list[str]] = []
-    for k in range(len(readings)):
-        taken: list[tuple[int, int, str]] = []
-        for (_, start, end, _), label in sorted(
-            ((span, label) for span, label in chosen.items() if span[0] == k), key=lambda each: each[0][1] - each[0][2]
-        ):
-            if all(end <= first or start >= last for first, last, _ in taken):
-                taken.append((start, end, label))
-        letters = np.flatnonzero(readings[k].argmax(axis=1) >= FIRST) if len(readings[k]) else []
-        result.append([])
-        for start, _, label in sorted(taken):
-            before = max((step for step in letters if step < start), default=None)
-            is_clear = before is None or any(first <= before < last for first, last, _ in taken)
-            if label not in result[-1] and (is_clear or label not in ends_another):
-                result[-1].append(label)
+    phrases = [phrase for place in places for phrase in place]
+    taken: list[list[tuple[int, int, str | None]]] = [[] for _ in phrases]
+    known = _Known(labels)
+
+    def find(numbers: Iterable[int], words: _Known, is_label: bool) -> None:
+        spans = [(k, *span) for k in numbers for span in _spans(phrases[k], words.most_words)]
+        chosen = words.compare(spans, phrases)
+        for (k, start, end, _), word in sorted(chosen.items(), key=lambda each: each[0][1] - each[0][2]):
+            if all(end <= first or start >= last for first, last, _ in taken[k]):
+                taken[k].append((start, end, word if is_label else None))
+
+    def is_understood(k: int) -> bool:
+        letters = np.flatnonzero(phrases[k].argmax(axis=1) >= FIRST)
+        return all(any(start <= step < end for start, end, _ in taken[k]) for step in letters)
+
+    find(range(len(phrases)), known, True)
+    # What stands beside a label is looked at only where there is one, because that takes longer
+    find([k for k, some in enumerate(taken) if some and not is_understood(k)], _beside(), False)
+    result, k = [], 0
+    for place in places:
+        there = range(k, k := k + len(place))
+        found = [word for n in there if is_understood(n) for *_, word in sorted(taken[n], key=itemgetter(0)) if word]
+        result.append([*dict.fromkeys(found)])
     return result
 
 
-def _ends_of_others(labels: list[str]) -> set[str]:
-    """Labels that are the last words of a longer one."""
-    words = {label: _words(label) for label in labels}
-    return {
-        label
-        for label, mine in words.items()
-        if mine and any(len(other) > len(mine) and other[-len(mine) :] == mine for other in words.values())
-    }
+# Words that sonographers type beside a label. They are understood, but never suggested. Nothing here belongs to names,
+# hospitals or settings, and "No" is missing on purpose: "No compression" must not become Compression
+WORDS = """
+    LUNG LIVER LOBE KIDNEY KIDNEYS RENAL SPLEEN PANCREAS GALLBLADDER GB CBD AORTA AORTIC AO IVC BLADDER UTERUS UT
+    OVARY OV RUQ LUQ RLQ LLQ QUADRANT EPIGASTRIC SUBCOSTAL INTERCOSTAL FLANK PORTAL HEPATIC SPLENIC PV HV CELIAC SMA
+    SMV ILIAC FEMORAL POPLITEAL SAPHENOUS JUNCTION BIFURCATION BIF BULB CORTEX HILUM ISTHMUS FUNDUS ENDOMETRIUM
+    FOLLICLE AXILLA NIPPLE RADIAL ANTIRADIAL SCROTUM ADNEXA PLACENTA CERVIX CX CORD FETUS TWIN HEAD NECK FACE SPINE
+    ARM LEG FOOT HAND HEART ATRIUM VENTRICLE SEPTUM ARCH VALVE VEIN ARTERY GROIN INGUINAL CANAL THIGH CALF KNEE HIP
+    SHOULDER ELBOW WRIST ANKLE NODULE NODE CYST MASS LESION STONE BREAST CHEST PLEURA PLEURAL DIAPHRAGM RIB GUTTER
+    PELVIS PEL ABD ABDOMEN BOWEL APPENDIX TESTIS TESTICLE EPIDIDYMIS MUSCLE TENDON NERVE WALL THYROID CAROTID
+    UMBILICUS UMB LINES SLIDING FLUID EFFUSION FLOW COLOR
+    ZONE VIEW SCAN AREA LEVEL POLE AXIS WINDOW PLANE SIDE REGION POINT UPPER LOWER MIDDLE CENTRAL AAL MAL PAL MCL
+    PLAPS LEFT RIGHT SUP MID INF PROX DIST ANT POST MED LAT SAG TRANS COR LONG OBL SUPINE PRONE SITTING LLD RLD DEEP
+    BREATH REST SNIFF VALSALVA COMPRESSION AUGMENTATION PRE PAIN PALP LINEAR CONVEX CURVED ZOOM CLIP REPEAT AGAIN TO
+    OF AND AT WITH THE S-I I-S L-M M-L A-P P-A
+"""
+BESIDE = [*WORDS.split(), "B LINES", "A LINES", "NO SLIDING", "NO FLUID"]
+
+
+@cache
+def _beside() -> _Known:
+    return _Known(BESIDE)
 
 
 def _spans(reading: np.ndarray, most_words: int) -> list[tuple[int, int, float]]:
@@ -299,11 +314,12 @@ class _Known:
         if not spans or not len(self.rows):
             return {}
         steps = np.array([end - start for _, start, end, _ in spans])
-        padded = np.zeros((len(spans), steps.max(), ANY + 1), np.float32)
+        padded = np.zeros((len(spans), steps.max(), APART + 1), np.float32)
         for part, (k, start, end, _) in zip(padded, spans):
             part[: end - start, :GAP] = readings[k][start:end]
         padded[..., GAP] = padded[..., (NOTHING, SPACE)].max(axis=2)
         padded[..., ANY] = padded[..., (GAP, SIGN)].max(axis=2)
+        padded[..., APART] = padded[..., (SPACE, SIGN)].max(axis=2)
         free = padded[..., :GAP].max(axis=2).sum(axis=1) + [cost for *_, cost in spans]
         # Only labels with about as many letters as the network would read
         best = padded[..., :GAP].argmax(axis=2)
@@ -346,7 +362,7 @@ class _Known:
         return result
 
 
-GAP, ANY = OTHER + 1, OTHER + 2  # no letter or a space, and these or a sign
+GAP, ANY, APART = OTHER + 1, OTHER + 2, OTHER + 3  # no letter or a space; these or a sign; a space or a sign
 
 
 def _row(words: list[str]) -> list[int]:
@@ -362,5 +378,8 @@ def _row(words: list[str]) -> list[int]:
         result.append(FIRST + LETTERS.index(letter))
         digits = letter.isdigit() + letters[number : number + 1].isdigit()
         inside = ANY if number in ends else (GAP, ANY, NOTHING)[digits]
+        if digits == 2 and number in ends:
+            result += [NOTHING, APART]  # 1:00 needs its colon, because 100 stands on many scales
+            inside = NOTHING
         result.append(result[0] if number == len(letters) else inside)
     return result

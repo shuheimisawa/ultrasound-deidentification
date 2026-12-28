@@ -63,8 +63,16 @@ const viewer = new Viewer(get("stage"), {
   played: playing => setIcon(get("play"), playing ? "pause" : "play"),
   failed: error => tell(error.message, { problem: true }),
 });
-const several = new Several({ open: n => attempt(() => open(n)), skip: n => attempt(() => skipOne(n)) });
-const labels = new LabelPanel({ choose: giveLabel, add: addLabel, leave: () => get(isInspecting() ? "metadata" : "stage").focus({ preventScroll: true }) });
+const several = new Several({
+  open: n => attempt(() => open(n)),
+  skip: n => attempt(() => skipOne(n)),
+  forLabels: start.groups && { chose: showLabels, hinted, remove: (n, each) => giveLabel({ ...each, on: false }, [n]), panel: null },
+});
+const labels = new LabelPanel({
+  choose: giveLabel,
+  add: addLabel,
+  leave: () => get(together ? "several" : isInspecting() ? "metadata" : "stage").focus({ preventScroll: true }),
+});
 const overview = new Overview(files, n => attempt(() => open(n)));
 const timeline = new Timeline(get("timeline"), get("tip"), {
   go: t => {
@@ -412,37 +420,53 @@ const otherSide = () => turnTo(NEXT_SIDE[sides[together ? "six" : "one"]]);
 
 const hasLabels = Boolean(start.groups);
 
+if (start.groups) several.forLabels.panel = labels;
+
+/** The numbers of the files that the labels are for: the open one, or those that are chosen of several. */
+const labelled = () => (together ? several.chosenFiles().map(([n]) => n) : file ? [i] : []);
+
 function showLabels() {
-  if (hasLabels && file) labels.show(i, file);
+  if (!hasLabels) return;
+  const shown = together ? several.chosenFiles() : file ? [[i, file]] : [],
+    all = together ? several.files() : [file];
+  labels.show(
+    shown.map(([, each]) => ({ ...each, hinted: hinted(each) })),
+    {
+      keys: together ? shown.map(([n]) => group.indexOf(n) + 1) : [],
+      isHelping: all.some(each => each && hinted(each).length > 0),
+    },
+  );
 }
 
-/** Send something about the labels of the open file. It changes nothing about its picture, so the approval stays. */
-function sendLabel(what, sent) {
-  if (!file) return;
-  const here = i;
+/** The suggested labels that an approval of this file accepts. If there are two zones, nobody knows which is right. */
+function hinted({ suggested, status }) {
+  if (!hasLabels || status !== "to review") return [];
+  const alone = ({ group }) => suggested.filter(each => each.group === group).length === 1;
+  return suggested.filter(each => !labels.takesOne(each.group) || alone(each));
+}
+
+/** Send something about the labels of these files. It changes nothing about their pictures, so an approval stays. */
+function sendLabel(what, sent, numbers) {
   return attempt(() =>
     inTurn(async () => {
-      const { groups, ...answer } = await askJson(`${what}/${here}`, { json: sent });
-      heed(answer);
-      Object.assign(files[here], answer);
-      if (groups) labels.use(groups);
-      if (here === i) showLabels();
-      await several.update(here, answer);
+      for (const n of numbers) {
+        const { groups, ...answer } = await askJson(`${what}/${n}`, { json: sent });
+        heed(answer);
+        Object.assign(files[n], answer);
+        if (groups) labels.use(groups);
+        await several.update(n, answer);
+      }
+      showLabels();
     }),
   );
 }
 
-function giveLabel({ group, label, on, also = false }) {
-  return sendLabel("label", { group, label, on, also });
+function giveLabel({ group, label, on, also = false }, numbers = labelled()) {
+  return sendLabel("label", { group, label, on, also }, numbers);
 }
 
 function addLabel(group, label) {
-  return sendLabel("new_label", { group, label });
-}
-
-/** Give the file the labels that are suggested. */
-async function useSuggested() {
-  if (file) for (const { group, label } of labels.clear()) await giveLabel({ group, label, on: true, also: true });
+  return sendLabel("new_label", { group, label }, labelled());
 }
 
 /** Show the header of the new file in place of the pictures, or the pictures again. */
@@ -638,7 +662,7 @@ function catchUp() {
     const answer = await askJson(`facts/${here}`);
     if (mine !== opening) return;
     // its marks have to be seen first
-    if (answer.text.some(({ stays }) => stays)) shownAt = Math.max(shownAt, performance.now());
+    if (answer.text.some(({ stays }) => stays) || hinted(answer).length) shownAt = Math.max(shownAt, performance.now());
     take(answer);
   });
 }
@@ -768,7 +792,8 @@ function showAll() {
 /** One file after the other, or six at once. */
 function otherView() {
   if (!together) return showGroup(group ?? filled([i]));
-  const first = group.find(n => isWaiting(files[n])) ?? group[0];
+  const waiting = group.filter(n => isWaiting(files[n])),
+    first = waiting.find(n => several.chosen.has(n)) ?? waiting[0] ?? group[0];
   group = null;
   return open(first);
 }
@@ -848,7 +873,8 @@ async function approve() {
   // the last one: pressed twice
   if (mine !== opening || get("approve").disabled || (waited && !isWaiting(file))) return;
   if (performance.now() - shownAt < DOUBLE) return; // that change has drawn a line that nobody has seen yet
-  if (isWaiting(file)) await decide("approve", asShown(file));
+  if (isWaiting(file))
+    await decide("approve", { ...asShown(file), labels: hinted(file).map(({ group, label }) => [group, label]) });
   else if (next() !== undefined) await goOn();
   else await askWhatToSave();
 }
@@ -1047,7 +1073,8 @@ document.addEventListener("keydown", event => {
   const other = () => several.hasVideo() && showMoving(!several.moves);
   // Without a picture, because it is on its way or cannot be displayed, only what needs none
   const always = { ...both, escape: () => (isInspecting() ? turnInspection() : group && showGroup(group)), s: skip };
-  const besides = { ...always, i: turnInspection, ...(hasLabels ? { l: () => labels.type(), y: useSuggested } : {}) };
+  const byTyping = hasLabels ? { l: () => labels.type() } : {};
+  const besides = { ...always, i: turnInspection, ...byTyping };
   const forPictures = {
     " ": play,
     f: () => change("shape", { shape: "Fan" }),
@@ -1066,8 +1093,19 @@ document.addEventListener("keydown", event => {
     "-": () => viewer.zoom(0.8),
     0: () => viewer.fit(),
   };
+  const numbered = what => Object.fromEntries((group ?? []).map((n, at) => [at + 1, () => what(n)]));
+  const ofSeveral = !hasLabels
+    ? numbered(open)
+    : {
+        ...numbered(n => several.choose([n])),
+        ...byTyping,
+        arrowleft: () => several.move(-1),
+        arrowright: () => several.move(1),
+        arrowup: () => several.move(-several.columns),
+        arrowdown: () => several.move(several.columns),
+      };
   const keys = together
-    ? { ...both, " ": other, v: other, ...Object.fromEntries(group.map((n, at) => [at + 1, () => open(n)])) }
+    ? { ...both, " ": other, v: other, ...ofSeveral }
     : !file
       ? always
       : isInspecting()
@@ -1082,13 +1120,14 @@ document.addEventListener("keydown", event => {
 });
 
 labels.use(start.groups);
+document.body.classList.toggle("with-labels", hasLabels);
 receive(start);
 showSteps(() => changing.catch(() => {}));
 if (files.length) {
   const waiting = waitingAfter(-1),
     first = waiting[0] ?? 0;
   await attempt(() =>
-    files.length + toCome > 1 && !hasLabels
+    files.length + toCome > 1
       ? waiting.length
         ? showGroup(waiting.slice(0, TOGETHER))
         : showGroup(withReviewed([0]), !complete)

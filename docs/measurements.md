@@ -271,54 +271,70 @@ uv run python scripts/measure_text_search.py FOLDER
 
 ## Suggestion of labels
 
-Optional, and only a suggestion: a person accepts or ignores it. The network and its rules were final before the test,
-which was performed once, on 2026-12-28. It was the second one: the first showed that the numbers 12, 14 and 16 of a
-depth scale were taken for L2, L4 and L6, after which the network was trained again.
+Optional. The suggested labels are shown with each file, and approving the file accepts them, so a wrong one costs more
+than a missing one. The network was final before the test, which was performed on 2026-12-28. It was the second one: the
+first showed that the numbers 12, 14 and 16 of a depth scale were taken for L2, L4 and L6, after which the network was
+trained again.
+
+The rule that compares its scores with the list was changed afterwards, because of one more test: the header of an image,
+with the name of the patient, hospital, exam and settings, is full of words that are labels elsewhere, such as Left in
+"Dual Left" or Med in "Lakewood Med Ctr". Until then, one word of a line was enough for a suggestion. Now, a line counts
+only if all of its words are labels, or words that sonographers type beside them, such as LUNG in "LUNG R1". The rule was
+made with 420 synthetic screens without labels and tested on 600 others, with other names, hospitals and settings:
+
+| Header without any label, 7,116 places on 600 screens | Before | Now |
+|---|---:|---:|
+| Wrong suggestions, all 15 lists together | 4,753 | 5 |
+| Screens with a wrong one, mean of the lists | 37% | 0.06% |
+| Screens with a wrong one, list with the most | 75% (thyroid) | 0.2% |
+
+The side in the title of an exam, such as "US BREAST RT LIMITED", counts as wrong here, because it can be that of another
+image. The 5 come from one text, "Focus Mid". The price is that more labels are missing.
+
+All tests below were repeated with the new rule. They are not unseen any more: after a look at what was wrong and missing
+in them, "1:00" came to need its colon, because 100 on a scale was taken for it, and words such as AO and LUQ were added
+to those that may stand beside a label. In the test with the headers, this removed one wrong suggestion of 1:00.
 
 | Final test | Goal | Outside the scan | On the scan |
 |---|---:|---:|---:|
-| Synthetic screens: labels found | 95% | 95.6% of 1,068 | 95.5% of 355 |
-| Synthetic screens: suggestions that are right | 98% | 99.6% of 1,025 | 100% of 339 |
-| Real images: labels found | 90% | 76 of 76 | 18 of 20 |
-| Real images: suggestions that are right | 98% | 81 of 81 | 18 of 18 |
+| Synthetic screens: labels found | 95% | 84.3% of 1,068, **below the goal** | 89.3% of 355, **below the goal** |
+| Synthetic screens: suggestions that are right | 98% | 99.6% of 904 | 100% of 317 |
+| Real images: labels found | 90% | 72 of 76 | 13 of 20, **below the goal** |
+| Real images: suggestions that are right | 98% | 75 of 76 | 13 of 13 |
 
 | Final test | Goal | Result |
 |---|---:|---:|
 | Usual spelling, such as R1: found / wrong label | 95% / 0.5% | 99.2% / 1 of 1,304 |
-| Other spelling, such as r 1 or R-1: found / wrong label | 90% / 0.5% | 94.0% / 1 of 1,291 |
-| Similar text and names of persons: a label suggested that does not stand there | 1% | 0 of 1,046 |
+| Other spelling, such as r 1 or R-1: found / wrong label | 90% / 0.5% | 93.3% / 1 of 1,291 |
+| Similar text and names of persons with a suggestion | 1% | 1 of 1,046 |
 | Synthetic screens with a wrong suggestion | 2% | 0.6% of 700 |
 | Additional time, of that of the text detection | 10% | 9.8% of all files together; still images alone 15.9%, **above the goal** |
 | Additional time for a typical file, two processor threads | 100 ms | 9 ms; 95% of the files below 21 ms |
 
-A label is also suggested if it is one word of another text. This was so in 60 of the 1,046 similar texts and names, such
-as Trans in "Trans 2" or Long in "LONG, ANNA". Two rules were added after this test: other forms of a word, such as TRV
-for TRANS, and no suggestion of "Compression" if the word before it was not understood. The test was repeated with them,
-and its results stayed the same.
+Most labels that are not found stand beside a word that the program does not know, such as "seq R1". Such a file gets no
+suggestion, and a person can choose the label.
 
 The lists that come with the program were tested separately, with labels typed onto public images without text, one or
 several in a line, in usual and in other spellings, and with other text in between:
 
 | List | Labels found | Suggestions that are right |
 |---|---:|---:|
-| Lung, 8 zones | 97.2% of 144 | 100.0% of 140 |
-| Lung, 12 zones | 99.3% of 134 | 100.0% of 133 |
-| Heart | 99.1% of 113 | 96.6% of 116 |
-| eFAST | 100.0% of 122 | 100.0% of 122 |
-| Abdomen | 98.4% of 129 | 100.0% of 127 |
-| Kidneys | 96.1% of 129 | 99.2% of 125 |
-| Aorta | 99.2% of 126 | 100.0% of 125 |
-| Leg veins | 92.8% of 138 | 100.0% of 128 |
-| Carotid | 99.2% of 132 | 100.0% of 131 |
-| Thyroid | 97.9% of 143 | 100.0% of 140 |
-| Breast | 98.5% of 134 | 99.2% of 133 |
-| Pelvis | 96.6% of 147 | 100.0% of 142 |
-| Obstetrics | 97.4% of 116 | 100.0% of 113 |
-| Scrotum | 97.9% of 143 | 100.0% of 140 |
-| Joints | 98.6% of 138 | 99.3% of 137 |
-| **All** | 97.8% of 1,988 | 99.6% of 1,952 |
-
-Of the 1,920 texts of this test, 7 led to a wrong suggestion, 4 of them PSAX for "PSAX TV".
+| Lung, 8 zones | 96.5% of 144 | 100% of 139 |
+| Lung, 12 zones | 97.8% of 134 | 100% of 131 |
+| Heart | 99.1% of 113 | 100% of 112 |
+| eFAST | 99.2% of 122 | 100% of 121 |
+| Abdomen | 98.4% of 129 | 100% of 127 |
+| Kidneys | 95.3% of 129 | 100% of 123 |
+| Aorta | 98.4% of 126 | 100% of 124 |
+| Leg veins | 89.1% of 138 | 100% of 123 |
+| Carotid | 98.5% of 132 | 100% of 130 |
+| Thyroid | 97.9% of 143 | 100% of 140 |
+| Breast | 97.0% of 134 | 100% of 130 |
+| Pelvis | 95.9% of 147 | 100% of 141 |
+| Obstetrics | 96.6% of 116 | 100% of 112 |
+| Scrotum | 95.8% of 143 | 100% of 137 |
+| Joints | 97.8% of 138 | 100% of 135 |
+| **All** | 96.8% of 1,988 | 100% of 1,925 |
 
 The real images are few, so they do not prove 98%. The labels of the synthetic screens stand where sonographers type
 them, among settings, depth scales, measurements and names. `l1` with a small L is not suggested for L1, because it looks

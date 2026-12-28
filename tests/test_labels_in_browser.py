@@ -45,9 +45,8 @@ def chip(page, name):
 
 
 def test_labels_with_the_mouse(visit, labelled):
-    page = visit(CleanPage(labelled))
-    on_file(page, 0)  # one after the other, because a person has to look at each
-    assert not page.locator("body.several").count()
+    page = one_by_one(visit, labelled)
+    on_file(page, 0)
     chip(page, "R1").click()
     expect(chip(page, "R1")).to_have_attribute("aria-pressed", "true")
     chip(page, "R2").click()
@@ -69,7 +68,7 @@ def test_labels_with_the_mouse(visit, labelled):
     # They are to be seen among six files, and before they are saved
     page.keyboard.press("g")
     page.wait_for_selector("body[data-group='0 1 2 3']")
-    expect(page.locator(".tile .label").first).to_have_text("R2, Effusion")
+    expect(page.locator(".tile").first.locator(".labelled button")).to_have_text(["R2×", "Effusion×"])
     page.wait_for_timeout(300)
     page.keyboard.press("Enter")
     until(page, lambda: all(item.status == APPROVED for item in labelled.items))
@@ -80,7 +79,7 @@ def test_labels_with_the_mouse(visit, labelled):
 
 
 def test_labels_with_the_keyboard(visit, labelled):
-    page = visit(CleanPage(labelled))
+    page = one_by_one(visit, labelled)
     on_file(page, 0)
     page.keyboard.press("l")
     page.keyboard.type("r 2")  # "r" is a rectangle elsewhere
@@ -122,39 +121,122 @@ def test_labels_with_the_keyboard(visit, labelled):
     until(page, lambda: labelled.items[0].status == APPROVED)
 
 
-def test_a_suggestion_waits_for_a_person(visit, tmp_path):
-    for n, text in enumerate(("R3", "R1")):
+@pytest.fixture
+def suggested(tmp_path):
+    """Four images. R3, R1 and R2 are typed on the first three."""
+    for n, text in enumerate(("R3", "R1", "R2", "")):
         screen = cv2.putText(picture(), text, (150, 130), cv2.FONT_HERSHEY_SIMPLEX, 0.8, 255, 2, cv2.LINE_AA)
         screen[0, n] = 9  # so that the files are different
         cv2.imwrite(str(photo(tmp_path / "scans" / f"{n}.png")), screen)
     session = load_files(tmp_path / "scans", suggest_labels=True)
-    session.labels = Labels({"Zone": ["R1", "R2", "R3"]})
-    page = visit(CleanPage(session))
+    session.labels = Labels({"Zone": ["R1", "R2", "R3"], "Finding": ["Effusion"]})
+    return session
+
+
+def below(page, at):
+    """The labels below one of the pictures."""
+    return page.locator(".tile").nth(at).locator(".labelled button")
+
+
+def test_approving_six_at_once_accepts_the_labels_that_are_shown(visit, suggested):
+    page = visit(CleanPage(suggested))
+    page.wait_for_selector("body.several[data-group='0 1 2 3']")
+    for at, text in enumerate(("R3×", "R1×", "R2×")):
+        expect(below(page, at)).to_have_text(text)
+        expect(below(page, at)).to_have_class("suggested")
+    expect(below(page, 3)).to_have_count(0)  # and nothing is said about it
+    expect(page.locator("#hinted")).to_be_visible()
+    below(page, 1).click()  # this one is wrong
+    expect(below(page, 1)).to_have_count(0)
+    page.locator(".tile .picture").nth(2).click()
+    chip(page, "R1").click()  # and so is this
+    expect(below(page, 2)).to_have_text("R1×")
+    assert all(suggested.labels_of(i) == {} for i in (0, 1, 3))
+    page.reload()
+    page.wait_for_selector("body.several[data-group='0 1 2 3']")
+    expect(below(page, 0)).to_have_text("R3×")
+    expect(below(page, 1)).to_have_count(0)  # it does not come back
+    page.wait_for_timeout(300)
+    page.keyboard.press("Enter")
+    until(page, lambda: all(item.status == APPROVED for item in suggested.items))
+    assert [suggested.labels_of(i) for i in range(4)] == [{"Zone": ["R3"]}, {}, {"Zone": ["R1"]}, {}]
+
+
+def test_approving_one_file_accepts_the_label_that_is_shown(visit, suggested):
+    page = one_by_one(visit, suggested)
     on_file(page, 0)
-    expect(page.locator("#suggested")).to_contain_text("R3?")
-    assert page.locator("#suggested img").evaluate("image => image.decode().then(() => image.naturalWidth)") > 10
     expect(chip(page, "R3")).to_have_class("suggested")
     expect(chip(page, "R3")).to_have_attribute("aria-pressed", "false")
-    page.keyboard.press("y")
-    expect(chip(page, "R3")).to_have_attribute("aria-pressed", "true")
-    expect(page.locator("#suggested")).to_be_empty()
+    expect(page.locator("#hinted")).to_be_visible()
     page.wait_for_timeout(300)
     page.keyboard.press("Enter")
     on_file(page, 1)
-    expect(page.locator("#suggested")).to_contain_text("R1?")
+    assert suggested.labels_of(0) == {"Zone": ["R3"]}
+    chip(page, "R1").click()
+    expect(chip(page, "R1")).to_have_attribute("aria-pressed", "true")
+    chip(page, "R1").click()  # taken away again
+    expect(chip(page, "R1")).to_have_class("")
+    expect(page.locator("#hinted")).to_be_hidden()
     page.wait_for_timeout(300)
-    page.keyboard.press("Enter")  # approved without the suggestion
-    until(page, lambda: session.items[1].status == APPROVED)
-    assert [session.labels_of(i) for i in (0, 1)] == [{"Zone": ["R3"]}, {}]
+    page.keyboard.press("Enter")
+    until(page, lambda: suggested.items[1].status == APPROVED)
+    assert suggested.labels_of(1) == {}
+    page.keyboard.press("Backspace")  # Undo gives the picture back. Its labels stay
+    page.keyboard.press("Backspace")
+    until(page, lambda: suggested.items[0].status != APPROVED)
+    assert suggested.labels_of(0) == {"Zone": ["R3"]}
+
+
+def test_labels_for_several_files_with_the_keyboard(visit, labelled):
+    page = visit(CleanPage(labelled))
+    page.wait_for_selector("body.several[data-group='0 1 2 3']")
+    chosen = page.locator(".tile.chosen kbd")
+    expect(chosen).to_have_text(["1"])
+    page.keyboard.press("ArrowRight")
+    expect(chosen).to_have_text(["2"])
+    page.keyboard.press("ArrowDown")
+    expect(chosen).to_have_text(["4"])
+    page.keyboard.press("l")
+    page.keyboard.type("r1")
+    page.keyboard.press("Enter")
+    until(page, lambda: labelled.labels_of(3) == {"Zone": ["R1"]})
+    page.keyboard.press("3")
+    expect(chosen).to_have_text(["3"])
+    page.locator(".tile .picture").nth(3).click(modifiers=["ControlOrMeta"])
+    expect(chosen).to_have_text(["3", "4"])
+    expect(page.locator("#labels-for kbd")).to_have_text(["3", "4"])
+    expect(chip(page, "R1")).to_have_attribute("aria-pressed", "mixed")
+    chip(page, "R1").click()
+    until(page, lambda: labelled.labels_of(2) == labelled.labels_of(3) == {"Zone": ["R1"]})
+    expect(chip(page, "R1")).to_have_attribute("aria-pressed", "true")
+    chip(page, "R1").click()
+    until(page, lambda: labelled.labels_of(2) == labelled.labels_of(3) == {})
+    assert labelled.labels_of(0) == labelled.labels_of(1) == {}
+
+    # Alone, and back again
+    page.locator(".tile .picture").nth(1).dblclick()
+    on_file(page, 1)
+    page.keyboard.press("g")
+    page.wait_for_selector("body.several[data-group='0 1 2 3']")
+    expect(chosen).to_have_text(["2"])
 
 
 def test_without_labels_the_page_has_none(visit, folder):
     page = one_by_one(visit, load_files(folder))
     on_file(page, 0)
     expect(page.locator("#labels")).to_be_hidden()
-    for key in "ly":
-        page.keyboard.press(key)
+    page.keyboard.press("l")
     assert page.evaluate("document.activeElement.id") != "label-typed"
+
+
+def test_a_missing_network_is_explained(visit, tmp_path, monkeypatch):
+    monkeypatch.setattr("ultrasound_deidentification.label_reader.MODEL", tmp_path / "deleted.onnx")
+    page = visit(StartPage(tmp_path))
+    expect(page.locator("#labelling")).not_to_be_checked()
+    expect(page.locator("#which-labels")).to_be_hidden()
+    page.locator("#labelling").check()
+    expect(page.locator("#suggest")).to_be_disabled()
+    expect(page.locator("#suggest-says")).to_contain_text("label_reader.onnx is missing")
 
 
 def test_a_list_is_made_one_label_at_a_time(visit, folder, tmp_path):
@@ -189,8 +271,7 @@ def test_a_list_is_made_one_label_at_a_time(visit, folder, tmp_path):
     # What was typed without Enter counts as well, also if the review begins right after it
     page.get_by_label("New label in Finding").fill("Effusion")
     page.locator("#begin").click()
-    page.wait_for_selector("body.review[data-ready]")
-    on_file(page, 0)
+    page.wait_for_selector("body.review.several[data-ready]")
     for name in ("R1", "L1", "R2", "L3", "Effusion"):
         expect(chip(page, name)).to_be_visible()
     page.get_by_label("New label in Finding").click()
@@ -230,8 +311,7 @@ def test_the_labels_of_the_front_page(visit, folder, tmp_path):
     page.locator("#text").check()
     page.locator("#suggest").check()
     page.locator("#begin").click()
-    page.wait_for_selector("body.review[data-ready]")
-    on_file(page, 0)
+    page.wait_for_selector("body.review.several[data-ready]")
     chip(page, "Erguß").click()
     expect(chip(page, "Erguß")).to_have_attribute("aria-pressed", "true")
 
@@ -242,15 +322,14 @@ def test_the_labels_of_the_front_page(visit, folder, tmp_path):
         expect(page.locator("#lists")).to_have_value("Wörter")
         assert page.locator("#labelling").is_checked() and page.locator("#suggest").is_checked()
         page.locator("#begin").click()
-        page.wait_for_selector("body.review[data-ready]")
-        on_file(page, 0)
+        page.wait_for_selector("body.review.several[data-ready]")
         expect(chip(page, "Erguß")).to_have_attribute("aria-pressed", "true")
 
 
 def test_labels_are_in_the_table_after_saving(visit, labelled, monkeypatch):
     shown = []
     monkeypatch.setattr(folder_window, "show", lambda folder: shown.append(folder) or len(shown) > 1)
-    page = visit(CleanPage(labelled))
+    page = one_by_one(visit, labelled)
     on_file(page, 0)
     chip(page, "L1").click()
     page.wait_for_timeout(300)

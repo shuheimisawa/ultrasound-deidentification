@@ -26,7 +26,6 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from functools import partial
 from pathlib import Path
 
-import cv2
 import numpy as np
 
 from ultrasound_deidentification import find_area, label_reader, search, text_search
@@ -49,7 +48,6 @@ from ultrasound_deidentification.item import (
     TO_REVIEW,
     WHOLE,
     Item,
-    Read,
     at_a_glance,
     overview,
 )
@@ -471,15 +469,14 @@ def _open(
         here(item)
 
 
-def _read(frames: np.ndarray, text: dict[Box, list[int]]) -> list[Read]:
+def _read(frames: np.ndarray, text: dict[Box, list[int]]) -> list[list[np.ndarray]]:
     """What the label reader sees at each place, in the first frame that shows it.
 
     A suggestion is a help only, so whatever goes wrong here must not stop the text from being removed.
     """
     try:
         crops = [label_reader.crop_of(frames[shown_in[0]], box) for box, shown_in in text.items()]
-        cuts = [cv2.imencode(".png", crop)[1].tobytes() for crop in crops]
-        return [Read(*each) for each in zip(cuts, label_reader.read(crops))]
+        return label_reader.read(crops)
     except Exception:  # then nothing is suggested, and the person labels the file without that
         return []
 

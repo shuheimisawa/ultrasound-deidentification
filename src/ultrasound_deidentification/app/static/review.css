@@ -87,14 +87,11 @@ kbd { padding: 0 8px; border-radius: 2px; background: var(--higher); color: var(
 .review #label-hint button { display: flex; justify-content: space-between; gap: 12px; width: 100%; height: 36px; border: 0; border-radius: 0; font-size: 13px; }
 .review #label-hint button[aria-selected=true] { background: var(--higher); }
 #label-hint button span { color: var(--quiet); font-weight: 400; }
-.suggestion { display: grid; grid-template-columns: 88px minmax(0, 1fr) auto auto; align-items: center; gap: 12px; margin-top: 12px; }
-.suggestion img { display: block; width: 88px; height: 40px; object-fit: contain; background: #000; }
-.review .suggestion button { height: 32px; padding: 0 12px; }
 #label-groups h3 { margin: 16px 0 4px; font-size: 13px; line-height: 20px; font-weight: 400; color: var(--quiet); }
 .chips { display: flex; flex-wrap: wrap; gap: 4px; }
 .review .chips button { height: 32px; padding: 0 10px; border-color: var(--line); font-size: 13px; font-weight: 400; }
 .review .chips button[aria-pressed=true], .review .chips button[aria-pressed=true]:hover { background: var(--ink); border-color: var(--ink); color: var(--on-main); font-weight: 500; }
-.review .chips .suggested { border: 1px dashed var(--ink); }
+.review .chips button[aria-pressed=mixed] { border-color: var(--ink); }
 .review .chips :is(.plus, .unclear) { color: var(--quiet); }
 #forgotten:not(:empty) { margin-top: 16px; padding-left: 12px; border-left: 3px solid var(--ink); font-size: 13px; line-height: 20px; }
 
@@ -107,18 +104,19 @@ kbd { padding: 0 8px; border-radius: 2px; background: var(--higher); color: var(
 #fields tbody th { padding-top: 24px; border-top-color: var(--ink); font-weight: 400; }
 #fields tbody th b { margin-right: 8px; font-weight: 600; }
 
-/* Several files at once: the pictures get the whole width, and the buttons stand below them */
+/* Several files at once: the pictures get the whole width, and the buttons stand below them. With labels, these stand
+   beside the pictures, as for a single file */
 #several { display: none; }
-.review.several { grid-template: 64px 56px minmax(0, 1fr) 72px / minmax(0, 1fr); grid-template-areas: "top" "bar" "main" "side"; }
-.several :is(#pair, #film, #metadata, .of-one) { display: none; }
+.review.several:not(.with-labels) { grid-template: 64px 56px minmax(0, 1fr) 72px / minmax(0, 1fr); grid-template-areas: "top" "bar" "main" "side"; }
+.several :is(#pair, #film, #metadata, .of-one:not(#labels)) { display: none; }
 .several main { padding-bottom: 16px; }
 .several #several { flex: 1; min-height: 0; display: grid; gap: 16px 24px; grid-template: repeat(var(--rows), minmax(0, 1fr)) / repeat(var(--columns), minmax(0, 1fr)); outline: none; }
-.several aside { margin: 0; padding: 0 24px; border-color: var(--ink); overflow: visible; }
-.several #decide { position: static; border: 0; display: flex; align-items: center; justify-content: flex-end; gap: 8px; height: 71px; padding: 0; }
-.several #decide .main { order: 3; width: auto; min-width: 176px; height: 40px; font-size: 15px; }
-.several #decide .buttons { order: 2; margin: 0; }
+.several:not(.with-labels) aside { margin: 0; padding: 0 24px; border-color: var(--ink); overflow: visible; }
+.several:not(.with-labels) #decide { position: static; border: 0; display: flex; align-items: center; justify-content: flex-end; gap: 8px; height: 71px; padding: 0; }
+.several:not(.with-labels) #decide .main { order: 3; width: auto; min-width: 176px; height: 40px; font-size: 15px; }
+.several:not(.with-labels) #decide .buttons { order: 2; margin: 0; }
 .several #skip { display: none; }
-.several #state { order: 1; flex: 1; margin: 0; }
+.several:not(.with-labels) #state { order: 1; flex: 1; margin: 0; }
 .tile { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .review .tile .picture { flex: 1; min-height: 0; height: auto; padding: 0; border: 0; border-radius: 0; background: #000 !important; cursor: zoom-in; }
 .tile canvas { display: block; width: 100%; height: 100%; filter: var(--light, none); }
@@ -128,9 +126,16 @@ kbd { padding: 0 8px; border-radius: 2px; background: var(--higher); color: var(
 .tile .name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .tile .far { display: flex; align-items: center; gap: 4px; flex: 1 0 auto; color: var(--quiet); }
 .tile .far .icon { width: 16px; height: 16px; color: var(--good); stroke-width: 2.4; }
-.tile .label { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 8px; border: 1px solid var(--ink); border-radius: 2px; font-size: 13px; line-height: 20px; font-weight: 500; }
-.tile .label:empty { display: none; }
 .tile kbd { flex: none; line-height: 20px; }
+.with-labels .tile .picture { cursor: pointer; }
+.tile.chosen .picture { outline: 3px solid var(--ink); outline-offset: 2px; }
+.labelled { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: 32px; padding-top: 4px; }
+.review .labelled button { display: flex; gap: 8px; height: 28px; padding: 0 8px; font-size: 13px; }
+.labelled span { color: var(--quiet); font-weight: 400; }
+.review :is(.labelled, .chips) .suggested { border: 1px dashed var(--ink); }
+#hinted { margin-top: 16px; font-size: 13px; line-height: 20px; }
+#labels-for { display: flex; gap: 4px; font-weight: 400; }
+body:not(.with-labels) .for-labels, .with-labels .no-labels { display: none; }
 .tile:is([data-status=approved], [data-status=skipped]) canvas { opacity: 0.45; }
 .faint .tile canvas { filter: url(#faint-text) !important; }
 body:not(.several) #how-moving { display: none; }
@@ -145,9 +150,10 @@ body:not(.several) #how-moving { display: none; }
 .review dialog .folder { margin: 8px 0 12px; padding: 8px 12px; background: var(--raised); overflow-wrap: anywhere; }
 
 @media (max-width: 1200px) {
-  .review:not(.several) { grid-template-columns: minmax(0, 1fr) 288px; }
+  .review:is(:not(.several), .with-labels) { grid-template-columns: minmax(0, 1fr) 288px; }
   header .end { gap: 16px; }
   .tile .about { flex-wrap: wrap; gap: 0 12px; }
+  .tile .name { flex: 1 0 calc(100% - 40px); }
 }
 /* A small window, or a large one at 200 %: the pictures stand below each other, and the buttons need the room */
 @media (max-width: 960px) and (min-height: 400px) {
@@ -157,7 +163,7 @@ body:not(.several) #how-moving { display: none; }
   #how-moving { display: none; }
   .review .choice button { padding: 0 8px; }
   main { padding-bottom: 16px; }
-  .review:not(.several) { grid-template-columns: minmax(0, 1fr) 256px; }
+  .review:is(:not(.several), .with-labels) { grid-template-columns: minmax(0, 1fr) 256px; }
 
   #pair[data-side=both] { grid-template-columns: 1fr; overflow-y: auto; }
   aside .choice { flex-wrap: wrap; }
@@ -166,12 +172,13 @@ body:not(.several) #how-moving { display: none; }
 }
 /* A low window: everything else gets smaller before the pictures do */
 @media (max-height: 420px) {
-  .review.several { grid-template-rows: 48px 40px minmax(0, 1fr) 48px; }
+  .review.several:not(.with-labels) { grid-template-rows: 48px 40px minmax(0, 1fr) 48px; }
   header { height: 48px; }
   .several main { padding-bottom: 4px; }
   .several #several { gap: 4px 16px; }
-  .several #decide { height: 47px; }
-  .several #decide button { height: 32px; }
+  .several:not(.with-labels) #decide { height: 47px; }
+  .several:not(.with-labels) #decide button { height: 32px; }
   .tile .about { flex-wrap: nowrap; min-height: 24px; padding: 0; }
-  .tile :is(.label, .far, .note) { display: none; }
+  .tile :is(.far, .note) { display: none; }
+  .tile .name { flex: 0 1 auto; }
 }

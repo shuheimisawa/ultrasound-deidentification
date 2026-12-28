@@ -309,13 +309,6 @@ def _groups(saved: object) -> Groups:
     return {str(group): [str(label) for label in labels] for group, labels in saved.items()}
 
 
-def in_words(labels: Groups) -> str:
-    """The labels of one file in a line."""
-    return ", ".join(
-        f"{group}: {label.lower()}" if label == UNCLEAR else label for group in labels for label in labels[group]
-    )
-
-
 def look_through(groups: Groups, files: dict[int, Groups]) -> list[str]:
     """What looks forgotten in the files of one exam, number of the file -> its labels.
 

@@ -33,13 +33,15 @@ export function showLists(state) {
   take(state);
 }
 
-/** Without the text search, it is not known where text is. */
+/** Without the text search, it is not known where text is. The network may be left out of an installation. */
 export function showSuggesting() {
-  const isOff = !get("text").checked;
-  get("suggest").disabled = isOff || !get("suggest").dataset.can;
-  get("suggest-says").textContent = isOff
-    ? "Needs the removal of text, which is not selected above."
-    : "Text such as R1, inside or outside the scan area, is compared with this list. You confirm every label.";
+  const [isOff, isThere] = [!get("text").checked, Boolean(get("suggest").dataset.can)];
+  get("suggest").disabled = isOff || !isThere;
+  get("suggest-says").textContent = !isThere
+    ? "Not available, because the file label_reader.onnx is missing or damaged. You can choose labels without it."
+    : isOff
+      ? "Needs the removal of text, which is not selected above."
+      : "Optional. Text such as R1, inside or outside the scan area, is compared with this list. What matches is shown with the file, and approving the file accepts it.";
 }
 
 function take({ lists: all, list }) {

@@ -19,12 +19,19 @@ export const asShown = ({ corners, text }) => ({
 export const isReady = ({ shape, search }) => Boolean(shape) && search !== "failed";
 
 export class Several {
-  /** `open(n)` shows file n alone, and `skip(n)` leaves it out. */
-  constructor({ open, skip }) {
+  /**
+   * `open(n)` shows file n alone, and `skip(n)` leaves it out. `forLabels`, only if files get labels: a click then
+   * chooses the file that the labels beside the pictures are for. `chose()`: another one is chosen, or something is new
+   * about it. `panel.groups`: the list. `hinted(file)`: the suggested labels that an approval accepts.
+   * `remove(n, label)`: a person takes away one of the labels, suggested or not.
+   */
+  constructor({ open, skip, forLabels }) {
     Object.assign(this, {
       place: get("several"),
       open,
       skip,
+      forLabels,
+      chosen: new Set(),
       numbers: [],
       ready: new Map(),
       tiles: new Map(),
@@ -64,6 +71,8 @@ export class Several {
         this.tiles.delete(n);
       }
     this.place.replaceChildren(...numbers.map((n, at) => this.tile(n, at)));
+    const still = numbers.filter(n => this.chosen.has(n));
+    this.choose(still.length ? still : numbers.slice(0, 1));
     for (const [n, loading] of this.ready)
       if (!numbers.includes(n) && !coming.includes(n)) {
         this.ready.delete(n);
@@ -94,6 +103,7 @@ export class Several {
   arrange() {
     const { room, side } = this,
       columns = room <= 2 ? (side === "both" ? 1 : room) : room <= 4 || side === "both" ? 2 : 3;
+    this.columns = columns;
     this.place.style.setProperty("--columns", columns);
     this.place.style.setProperty("--rows", Math.ceil(room / columns));
   }
@@ -110,8 +120,37 @@ export class Several {
     }
   }
 
+  /** Choose the files that the labels are for. `also`: one more, or one less. */
+  choose(numbers, also = false) {
+    if (!this.forLabels) return;
+    const chosen = new Set(also ? [...this.chosen, ...numbers] : numbers);
+    if (also && this.chosen.size > 1) for (const n of numbers) if (this.chosen.has(n)) chosen.delete(n);
+    this.chosen = chosen;
+    for (const [n, { element, button }] of this.tiles) {
+      element.classList.toggle("chosen", chosen.has(n));
+      button.setAttribute("aria-pressed", chosen.has(n));
+    }
+    this.forLabels.chose();
+  }
+
+  /** Choose the file that is so many places after the chosen one. */
+  move(by) {
+    const n = this.numbers[this.numbers.findIndex(n => this.chosen.has(n)) + by];
+    if (n !== undefined) this.choose([n]);
+  }
+
+  /** The chosen files that are on the screen: the number of each, and what the server says about it. */
+  chosenFiles() {
+    return this.numbers.filter(n => this.chosen.has(n) && this.tiles.get(n)?.file).map(n => [n, this.tiles.get(n).file]);
+  }
+
+  /** What the server says about the files on the screen that have arrived. */
+  files() {
+    return this.numbers.map(n => this.tiles.get(n)?.file).filter(Boolean);
+  }
+
   hasVideo() {
-    return this.numbers.some(n => this.tiles.get(n)?.file?.frames > 1);
+    return this.files().some(({ frames }) => frames > 1);
   }
 
   /** Videos play, or each of them stands still, with the brightest values of all its frames in one picture. */
@@ -185,11 +224,20 @@ export class Several {
       const key = make("kbd"),
         canvas = make("canvas"),
         name = make("span", { className: "name" }),
-        label = make("span", { className: "label" }),
-        state = make("span", { className: "far" });
-      const picture = make("button", { type: "button", className: "picture", onclick: () => this.open(n) }, canvas);
+        state = make("span", { className: "far" }),
+        row = make("div", { className: "labelled" });
+      const alone = () => {
+        this.choose([n]);
+        this.open(n);
+      };
+      const click = event => this.choose([n], event.ctrlKey || event.metaKey || event.shiftKey);
+      const picture = make(
+        "button",
+        { type: "button", className: "picture", ...(this.forLabels ? { onclick: click, ondblclick: alone } : { onclick: alone }) },
+        canvas,
+      );
       const link = (text, title, onclick) => make("button", { type: "button", className: "link", title, onclick }, text),
-        larger = link("Open", "Open individually for correction", () => this.open(n)),
+        larger = link("Open", "Open individually for correction", alone),
         skip = link("Skip", "Exclude this file", () => this.skip(n));
       const note = make("p", { className: "note", hidden: true });
       this.tiles.set(n, {
@@ -198,21 +246,24 @@ export class Several {
           { className: "tile" },
           picture,
           note,
-          make("div", { className: "about" }, key, name, label, state, skip, larger),
+          make("div", { className: "about" }, key, name, state, skip, larger),
+          ...(this.forLabels ? [row] : []),
         ),
         key,
         canvas,
         note,
         name,
-        label,
         state,
+        row,
         skip,
         button: picture,
       });
     }
     const tile = this.tiles.get(n);
     tile.key.textContent = at + 1;
-    tile.button.title = `Open individually for correction (${at + 1})`;
+    tile.button.title = this.forLabels
+      ? `Choose for labels (${at + 1}). Ctrl and click for several, double-click to open individually`
+      : `Open individually for correction (${at + 1})`;
     return tile.element;
   }
 
@@ -221,10 +272,12 @@ export class Several {
     if (!this.ready.has(n)) return;
     const { file } = await this.ready.get(n),
       tile = this.tiles.get(n),
-      before = JSON.stringify(asShown(file));
+      before = JSON.stringify(asShown(file)),
+      suggested = this.suggested(file);
     Object.assign(file, values);
     if (!tile?.picture) return;
-    if (JSON.stringify(asShown(file)) !== before) tile.since = performance.now(); // it has to be seen first
+    const isNew = this.suggested(file).some(each => !suggested.includes(each));
+    if (isNew || JSON.stringify(asShown(file)) !== before) tile.since = performance.now(); // it has to be seen first
     tile.area = asPath(file.area);
     this.tell(n);
     this.draw(n);
@@ -258,14 +311,14 @@ export class Several {
   }
 
   tell(n) {
-    const { element, note, name, label, state, skip, button, file } = this.tiles.get(n),
-      { status, shape, search, frames, old, warnings, in_words: labels } = file;
+    const { element, note, name, state, skip, button, file } = this.tiles.get(n),
+      { status, shape, search, frames, old, warnings } = file;
     element.dataset.status = status;
     note.textContent = warnings.join(" "); // what is invisible in the picture must be known before it is approved here
     note.hidden = !shape || !warnings.length;
     name.textContent = name.title = old;
-    label.textContent = label.title = labels;
-    button.setAttribute("aria-label", `Open ${old} individually`);
+    button.setAttribute("aria-label", this.forLabels ? `Choose ${old} for labels` : `Open ${old} individually`);
+    if (this.forLabels) this.tellLabels(n);
     skip.hidden = status !== "to review";
     state.replaceChildren(
       ...(status === "approved"
@@ -280,6 +333,30 @@ export class Several {
     );
   }
 
+  /** The labels below a picture. One that is only suggested has a dashed border; the file gets it once it is approved. */
+  tellLabels(n) {
+    const { row, file } = this.tiles.get(n),
+      given = Object.entries(file.labels).flatMap(([group, some]) => some.map(label => ({ group, label, isGiven: true }))),
+      { groups } = this.forLabels.panel,
+      placeOf = ({ group }) => groups.findIndex(({ name }) => name === group);
+    const chip = ({ group, label, isGiven = false }) =>
+      make(
+        "button",
+        {
+          type: "button",
+          className: isGiven ? "" : "suggested",
+          title: isGiven ? "Remove this label" : "Suggested from the image. Click to remove it",
+          onclick: () => this.forLabels.remove(n, { group, label }),
+        },
+        label === groups[placeOf({ group })]?.labels.at(-1) ? `${group}: ${label.toLowerCase()}` : label, // "Unclear"
+        make("span", { ariaHidden: true }, "×"),
+      );
+    row.replaceChildren(
+      ...[...given, ...this.forLabels.hinted(file)].sort((a, b) => placeOf(a) - placeOf(b)).map(chip),
+    );
+    this.forLabels.chose();
+  }
+
   /** Whether a file was on the screen for so many milliseconds. */
   wasSeen(n, after) {
     return performance.now() - this.tiles.get(n)?.since >= after;
@@ -291,7 +368,12 @@ export class Several {
       this.numbers
         .map(n => [n, this.tiles.get(n)])
         .filter(([n, { file }]) => file && file.status === "to review" && isReady(file) && this.wasSeen(n, after))
-        .map(([n, { file }]) => [n, asShown(file)]),
+        .map(([n, { file }]) => [n, { ...asShown(file), labels: this.suggested(file).map(each => JSON.parse(each)) }]),
     );
+  }
+
+  /** The suggested labels that are shown with a file, each as one text, to compare them. */
+  suggested(file) {
+    return (this.forLabels?.hinted(file) ?? []).map(({ group, label }) => JSON.stringify([group, label]));
   }
 }

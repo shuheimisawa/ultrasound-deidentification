@@ -13,6 +13,8 @@ a copy written.
 
 *The Setup page. All names in this picture are made up.*
 
+![The Review page: six files at once, with their labels, and one button to approve them all](docs/pictures/review_six.png)
+
 ![The Review page: the original with the area that is kept outlined in yellow, the result beside it, and labels](docs/pictures/review.png)
 
 *The Review page. Left the original, right what the new file shows. All scans, names and numbers are made up.*
@@ -21,7 +23,7 @@ a copy written.
 |---|---|---|
 | Burned-in text | Detects the scan region and the text in it; sets everything outside the region and every detected text to black | Approval of every file; correction of the region; a click retains a text |
 | DICOM header | Writes a new header from an allowlist, with random identifiers | Selection of the fields to retain: *Standard* (exam and pixel size), *Research* (also age, sex, scanner and shifted dates) or *Custom*. The new header of every file can be inspected before it is saved |
-| Labels such as zone, view or maneuver, optional | Can suggest a label of your list that is typed on the image | Every label of every file |
+| Labels such as zone, view or maneuver, optional | Can suggest a label of your list that is typed on the image | Approval of the labels shown with each file; correction of wrong ones |
 | File names, hidden parts of a file | New names; the copy is created from the pixels alone | |
 | After writing | Searches the copies for residual identifiers | Review of the result before sharing |
 
@@ -79,14 +81,21 @@ birth date. For other files, it is taken from a file or folder name such as `pat
 counts as a patient of its own. A table `patients.csv` with the columns `file` and `patient` in the input folder takes
 precedence.
 
-**Labels.** Zones, views and maneuvers are often typed on the image, and are removed with all other text. With *Add
-labels during the review* on the Setup page, a person chooses them anew for each file while looking at the original. The
-list is made on the Setup page, one label at a time, or begins with one of the 15 that come with the program: lung with 8
-or 12 zones, heart, eFAST, abdomen, kidneys, aorta, leg veins, carotid, thyroid, breast, pelvis, obstetrics, scrotum and
-joints. It is kept for the next folder, and can grow during the review. No file has to be prepared; a list in the CSV form
-of SlicerUltrasound can be imported. *Suggest labels from the text on the image* compares that text with the list, so
-that `r 1` is suggested as `R1`. A suggestion counts only after a person has accepted it: the text can be misread, or be
-that of the image before. Names, dates and long numbers are refused as labels.
+**Labels (optional).** Zones, views and maneuvers are often typed on the image, and are removed with all other text. Both
+settings for them are off at first:
+
+- *Add labels during the review*: a person chooses them anew for each file while looking at the original. The list is made
+  on the Setup page, one label at a time, or begins with one of the 15 that come with the program: lung with 8 or 12
+  zones, heart, eFAST, abdomen, kidneys, aorta, leg veins, carotid, thyroid, breast, pelvis, obstetrics, scrotum and
+  joints. It is kept for the next folder, and can grow during the review. No file has to be prepared; a list in the CSV
+  form of SlicerUltrasound can be imported. Names, dates and long numbers are refused as labels.
+- *Suggest labels from the text on the image*: a third network compares that text with the list, so that `r 1` is
+  suggested as `R1`. The suggested labels are shown with each file, with a dashed border, and approving the file accepts
+  them. Look at them, because the text can be misread, or be that of the image before. A click removes a wrong one.
+
+While they are off, the review shows no labels, the third network is not loaded, and no `labels.csv` is written. Whoever
+does not want that network at all can delete `src/ultrasound_deidentification/_models/label_reader.onnx`; everything else
+works without it.
 
 **Opening a folder again.** The Setup page says how many files of an earlier review are approved, and offers to continue
 with the others, including files added since, or to start over. Patients and files keep their new names either way.

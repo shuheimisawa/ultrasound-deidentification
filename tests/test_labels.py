@@ -348,10 +348,9 @@ def with_labels(folder, groups=ZONES, **options):
     return session
 
 
-def test_a_label_on_the_image_is_suggested_but_never_chosen(typed):
+def test_a_label_on_the_image_is_only_suggested(typed):
     session = with_labels(typed)
-    ((group, label, place),) = session.suggested(0)
-    assert (group, label) == ("Zone", "R3") and session.items[0]._read[place].cut.startswith(b"\x89PNG")
+    assert session.suggested(0) == [("Zone", "R3")]
     assert session.labels_of(0) == {}
     session.approve(0)
     assert not (session.export().out_dir / LABELS_FILE).exists()
@@ -373,6 +372,27 @@ def test_a_label_outside_the_scan_area_is_suggested(place, tmp_path):
     assert "L1" in [each.label for each in session.suggested(0)]
 
 
+def test_an_approval_accepts_only_what_was_both_shown_and_suggested(typed):
+    session = with_labels(typed)
+    session.accept(0, [("Zone", "R1"), ("Finding", "R3")])  # neither is suggested
+    assert session.labels_of(0) == {}
+    session.accept(0, [("Zone", "R3")])
+    assert session.labels_of(0) == {"Zone": ["R3"]}
+
+    session = with_labels(typed)
+    session.label(0, "Zone", "R1")
+    session.accept(0, [("Zone", "R3")])  # what a person chose stays
+    assert session.labels_of(0) == {"Zone": ["R1"]}
+
+
+def test_a_suggestion_that_was_taken_away_does_not_come_back(typed):
+    session = with_labels(typed)
+    session.label(0, "Zone", "R3", on=False)
+    assert session.suggested(0) == [] and session.labels_of(0) == {}
+    session.label(0, "Zone", "R3")
+    assert session.labels_of(0) == {"Zone": ["R3"]}
+
+
 def test_only_labels_of_the_list_are_suggested(typed):
     assert with_labels(typed, {"Zone": ["R1", "R2", "L3"]}).suggested(0) == []
 
@@ -383,6 +403,35 @@ def test_nothing_is_read_unless_it_is_wanted(options, typed, monkeypatch):
     session = load_files(typed, **{"suggest_labels": True, **options})
     session.labels = Labels(lung())
     assert session.suggested(0) == []
+
+
+def test_labels_are_off_until_somebody_wants_them(scans, tmp_path, monkeypatch):
+    """The third network does not run, and nothing about labels is saved."""
+    monkeypatch.setattr(label_reader, "read", lambda crops: pytest.fail("It was read"))
+    page = StartPage(tmp_path)
+    with Server(page) as here:
+        browser = Browser(here)
+        state = browser.get("state")
+        assert not state["labelling"] and not state["suggest"]
+        browser.send("clean", folder=str(scans))
+        browser.load()
+        when(lambda: browser.get("state")["complete"])
+        assert browser.get("state")["groups"] is None
+        session = page._review[0].session
+        session.approve(0)
+        session.export(tmp_path / "new")
+    assert not list(tmp_path.rglob(LABELS_FILE)) and not list(tmp_path.rglob(CHOSEN_FILE))
+    assert not label_lists.settings_file().exists()
+
+
+def test_everything_else_works_without_the_network(typed, tmp_path, monkeypatch):
+    """Whoever does not want it can delete the file. A person can still choose labels."""
+    monkeypatch.setattr(label_reader, "MODEL", tmp_path / "deleted.onnx")
+    assert not StartPage(tmp_path).state()["can_suggest"]
+    session = with_labels(typed)
+    assert session.items[0].text and session.items[0].search == "searched" and session.suggested(0) == []
+    session.label(0, "Zone", "R1")
+    assert session.labels_of(0)["Zone"] == ["R1"]
 
 
 @pytest.mark.parametrize("error", [cv2.error("broken"), TypeError("broken"), MemoryError()])
@@ -417,13 +466,12 @@ def test_the_page_gives_labels(page):
     browser, session = page
     assert [group["name"] for group in browser.get("state")["groups"]] == [*ZONES]
     answer = browser.send("label/0", group="Zone", label="R2", on=True)
-    assert (answer["labels"], answer["in_words"]) == ({"Zone": ["R2"]}, "R2")
+    assert answer["labels"] == {"Zone": ["R2"]}
     answer = browser.send("new_label/0", group="Zone", label="R7")
     assert answer["labels"] == {"Zone": ["R7"]} and "R7" in answer["groups"][0]["labels"]
     assert "could identify" in browser.send("new_label/0", group="Zone", label="Testcase")["error"]
     for wrong in ({"group": "Zone", "label": "R12", "on": True}, {"group": "Zone", "label": ["R1"], "on": True}):
         assert browser.raw("POST", browser.path + "label/0", json.dumps(wrong).encode())[0] >= 400
-    assert browser.raw("GET", browser.path + "cut/0/0")[0] == 404
     session.approve(0)
     session.approve(1)
     said = browser.get("before_saving")["labels"]

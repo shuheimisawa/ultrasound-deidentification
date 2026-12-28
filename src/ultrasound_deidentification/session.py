@@ -111,6 +111,7 @@ class Session:
         self.shifts: dict[str, int] = {}  # original patient -> days by which kept dates move
         self.labels: Labels | None = None  # None: nobody wants any
         self._suggested: dict[int, tuple[tuple, list[Suggestion]]] = {}  # see `suggested`
+        self._declined: set[tuple[int, str, str]] = set()  # what a person took away is not suggested again
         self._shown: tuple[int, Reel] | None = None
         self._unseen: set[int] = set()  # numbers of the files that could not be opened as a whole the last time
         self._decisions: Path | None = None
@@ -418,11 +419,12 @@ class Session:
 
     @_one_at_a_time
     def label(self, i: int, group: str, label: str, on: bool = True, also: bool = False) -> None:
-        """Give a file a label of the list, or take it away. This does not touch its approval: the picture that a person
-        has approved stays the same. See `labels.Labels.choose`."""
+        """Give a file a label of the list, or take it away, also one that is only suggested. This does not touch its
+        approval: the picture that a person has approved stays the same. See `labels.Labels.choose`."""
         if on is True and (reason := self._names_someone(group, label)):  # the list was made without knowing the folder
             raise DataError(reason)
         self.labels.choose(self.items[i]._digest, group, label, on, also)
+        (self._declined.discard if on else self._declined.add)((i, group, label))
 
     @_one_at_a_time
     def new_label(self, group: str, label: str) -> tuple[str, str]:
@@ -459,8 +461,9 @@ class Session:
 
     @_one_at_a_time
     def suggested(self, i: int) -> list[Suggestion]:
-        """The labels of the list that seem to be typed on the image. A person has to confirm each, because the text can
-        be misread, or be that of the image before. A group for which something was chosen has none any more."""
+        """The labels of the list that seem to be typed on the image. The text can be misread, or be that of the image
+        before, so they count only once a person has approved the file with them, see `accept`. A group for which
+        something was chosen has none any more."""
         item = self.items[i]
         if not self.labels or not item._read:
             return []
@@ -470,16 +473,18 @@ class Session:
                 group_of.setdefault(label, group)
         names = tuple(group_of)
         if self._suggested.get(i, ((),))[0] != names:
-            places: dict[str, int] = {}  # of each label the first one
-            for place, found in enumerate(label_reader.labels_in([each.scores for each in item._read], list(names))):
-                for name in found:
-                    places.setdefault(name, place)
-            self._suggested[i] = (
-                names,
-                [Suggestion(group_of[name], name, places[name]) for name in names if name in places],
-            )
+            there = {name for found in label_reader.labels_in(item._read, [*names]) for name in found}
+            some = [Suggestion(group_of[name], name) for name in names if name in there]
+            # Long on the image can be the name of the patient
+            self._suggested[i] = names, [each for each in some if not self._names_someone(*each)]
         chosen = self.labels_of(i)
-        return [each for each in self._suggested[i][1] if each.group not in chosen]
+        return [each for each in self._suggested[i][1] if each.group not in chosen and (i, *each) not in self._declined]
+
+    @_one_at_a_time
+    def accept(self, i: int, shown: Iterable[tuple[str, str]]) -> None:
+        """Give a file those of its suggested labels that a person saw (group and label) when they approved it."""
+        for each in set(self.suggested(i)) & {Suggestion(*each) for each in shown}:
+            self.label(i, *each, also=True)
 
     @_one_at_a_time
     def exams(self) -> list[list[int]]:
@@ -690,7 +695,6 @@ class Suggestion(NamedTuple):
 
     group: str
     label: str
-    place: int  # in `Item._read`
 
 
 def _is_for_the_group(originals: Path, private: Path) -> bool:

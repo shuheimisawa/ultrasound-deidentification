@@ -7,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING
 
 import cv2
 import numpy as np
@@ -56,14 +56,6 @@ MOVING = 640  # the same for a video that plays there
 SMOOTH = 15  # about how many pictures it shows per second
 
 
-class Read(NamedTuple):
-    """One place with text as the label reader has seen it. Nothing here is text: `Session.suggested` compares it with
-    the labels of the list, and with nothing else."""
-
-    cut: bytes  # the place in the original picture, as PNG
-    scores: np.ndarray
-
-
 @dataclass
 class Item:
     """One file under review. Change it through the Session, so that an approval never outlives its area."""
@@ -106,7 +98,7 @@ class Item:
     _decided: float = field(default=0.0, repr=False)  # when, in seconds, so that the newer of two decisions counts
     _was_black: str = field(default="", repr=False)  # `black_text` when it was approved, `packed`
     _colour: bool = field(default=False, repr=False)  # whether its frames are RGB
-    _read: list[Read] = field(default_factory=list, repr=False)  # its places with text, if labels are suggested
+    _read: list = field(default_factory=list, repr=False)  # its places with text, see `label_reader.read`, for labels
 
     @property
     def notes(self) -> list[str]:

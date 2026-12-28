@@ -26,7 +26,7 @@ from ultrasound_deidentification.clean_copies import NO_RATE, new_header, usual_
 from ultrasound_deidentification.deidentify import APPROVED, SKIPPED, TO_REVIEW, UNEVEN_RATE, Session
 from ultrasound_deidentification.files import DataError
 from ultrasound_deidentification.item import BRIGHTEST, DARKEST, SHAPES, Item, borders, overview
-from ultrasound_deidentification.labels import UNCLEAR, in_words, takes_one
+from ultrasound_deidentification.labels import UNCLEAR, takes_one
 from ultrasound_deidentification.names import label
 from ultrasound_deidentification.originals import reason
 from ultrasound_deidentification.output_folders import RENAMED
@@ -226,14 +226,6 @@ class CleanPage(Page):
             return self._labelled(i) | {"groups": self._groups()}
 
     @reads
-    def cut(self, i: int, place: int) -> File:
-        """The place on the original image where a suggested label stands."""
-        read = self._known(i)._read
-        if not 0 <= place < len(read):
-            raise LookupError
-        return File(read[place].cut, "image/png")
-
-    @reads
     def metadata(self, i: int) -> dict:
         """What would be in the header of the copy, and what is gone. The original values come only with `originals`."""
         if self._known(i).kind != "DICOM":
@@ -246,17 +238,18 @@ class CleanPage(Page):
         return inspection.originals(self._headers(i)[0]) if self._known(i).kind == "DICOM" else {}
 
     @changes
-    def approve(self, i: int, corners: dict | None, stays: list) -> dict:
+    def approve(self, i: int, corners: dict | None, stays: list, labels: list | None = None) -> dict:
         """A person reviewed the file and found no identifiers in the region with these corners.
 
-        `stays`: the boxes of the text that was marked as retained.
+        `stays`: the boxes of the text that was marked as retained. `labels`: the suggested labels that were shown, each
+        with its group. The file gets them.
         """
-        return self._approve({i: {"corners": corners, "stays": stays}})[i]
+        return self._approve({i: {"corners": corners, "stays": stays, "labels": labels or []}})[i]
 
     @changes
     def approve_all(self, files: dict) -> dict:
-        """The same for several files that were on the screen at once: number -> corners and stays. All of them, or
-        none."""
+        """The same for several files that were on the screen at once: number -> corners, stays and labels. All of
+        them, or none."""
         if not files or not all(i.isdecimal() for i in files):
             raise LookupError
         return self._approve({int(i): seen for i, seen in files.items()})
@@ -357,6 +350,10 @@ class CleanPage(Page):
                 item = self._known(i)
                 if not isinstance(seen, dict) or not isinstance(seen.get("stays"), list):
                     raise LookupError
+                if not all(
+                    isinstance(each, list) and [*map(type, each)] == [str, str] for each in seen.get("labels", [])
+                ):
+                    raise LookupError
                 if self.session.could_not_be_seen(i):
                     raise DataError("Some frames of this file could not be displayed. Open it again before approval.")
                 # Less text may stay than was seen, as after a search that has ended meanwhile, but not more
@@ -367,9 +364,11 @@ class CleanPage(Page):
                 raise DataError(
                     "The retained region was changed elsewhere, for example in another tab. Review the file again."
                 )
+            for i, seen in files.items():
+                self.session.accept(i, map(tuple, seen.get("labels", [])))
             self.session.approve(*files)
             self.session.now = self.session.items[max(files)].number + 1  # what is looked at next is searched first
-            return {i: self._decided(i) for i in files}
+            return {i: self._decided(i) | (self._labelled(i) if self.session.labels else {}) for i in files}
 
     def _headers(self, i: int) -> tuple[Dataset, Dataset]:
         with self._one_at_a_time, _in_our_words("The metadata of this file cannot be shown: {}."):
@@ -390,7 +389,6 @@ class CleanPage(Page):
         exam = next((each for each in self.session.exams() if i in each), [i])
         return {
             "labels": self.session.labels_of(i),
-            "in_words": in_words(self.session.labels_of(i)),
             "suggested": [each._asdict() for each in self.session.suggested(i)],
             "forgotten": self.session.look_through(exam) if len(exam) > 1 else [],
             "unsaved": self.session.unsaved or self.session.labels.unsaved,
@@ -449,7 +447,6 @@ class CleanPage(Page):
             "shape": item.area_shape,
             # Another number for every other area, as a part of the address of `small`: a browser keeps what it has seen
             "drawn": zlib.crc32(repr(item.corners).encode()) % 10**9,
-            "in_words": in_words(self.session.labels_of(i)),  # its labels
         }
 
     def _decided(self, i: int) -> dict:

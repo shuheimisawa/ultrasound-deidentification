@@ -7,7 +7,12 @@ const CUSTOM = "Custom",
     Research: "Keeps the same as Standard, and also age, sex, scanner and shifted dates.",
     [CUSTOM]: "Keeps the fields you select below.",
   },
-  LISTS = { kept: "Kept", replaced: "Replaced with new values", removed: "Removed" };
+  LISTS = {
+    kept: "Kept",
+    replaced: "Replaced with new values",
+    removed: "Removed",
+    format: "Image format, written anew",
+  };
 
 const NO_FOLDER = "Select an input folder to see every field in your files, and what happens to it.";
 
@@ -72,23 +77,25 @@ function showFields() {
   if (!found) return;
   const { fields, dicom, unread } = found,
     stay = kept(),
-    lists = { kept: [], replaced: [], removed: [] };
+    lists = { kept: [], replaced: [], removed: [], format: [] };
   for (const field of fields) lists[stay.includes(field.option) ? "kept" : field.what].push(field);
   const total = list => list.reduce((sum, field) => sum + field.count, 0),
     n = Object.fromEntries(Object.entries(lists).map(([what, list]) => [what, total(list).toLocaleString("en")]));
   get("field-count").textContent = dicom
-    ? `${count(total(fields), "different field")} in your ${count(dicom, "DICOM file")}: ${n.removed} removed, ${n.replaced} replaced, ${n.kept} kept.`
+    ? `${count(total(fields), "different field")} in your ${count(dicom, "DICOM file")}: ${n.removed} removed, ${n.replaced} replaced, ${n.kept} kept, ${n.format} about the image format.`
     : "No DICOM files in this folder. Metadata of images and videos is never copied.";
   if (unread) get("field-count").append(` ${count(unread, "file")} could not be read.`);
   get("fates").replaceChildren(
-    ...["removed", "replaced", "kept"].flatMap(what => [
-      make("h3", {}, `${LISTS[what]} (${n[what]})`),
-      make(
-        "ul",
-        {},
-        ...lists[what].map(({ label, count }) => make("li", {}, count > 1 ? `${label} (${count})` : label)),
-      ),
-    ]),
+    ...["removed", "replaced", "kept", "format"]
+      .filter(what => lists[what].length)
+      .flatMap(what => [
+        make("h3", {}, `${LISTS[what]} (${n[what]})`),
+        make(
+          "ul",
+          {},
+          ...lists[what].map(({ label, count }) => make("li", {}, count > 1 ? `${label} (${count})` : label)),
+        ),
+      ]),
   );
 }
 

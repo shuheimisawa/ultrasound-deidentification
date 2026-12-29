@@ -26,12 +26,13 @@ from ultrasound_deidentification.clean_copies import NO_RATE, new_header, usual_
 from ultrasound_deidentification.deidentify import APPROVED, SKIPPED, TO_REVIEW, UNEVEN_RATE, Session
 from ultrasound_deidentification.files import DataError
 from ultrasound_deidentification.item import BRIGHTEST, DARKEST, SHAPES, Item, borders, overview
-from ultrasound_deidentification.labels import UNCLEAR, takes_one
+from ultrasound_deidentification.labels import UNCLEAR, read_labels, takes_one
 from ultrasound_deidentification.names import label
 from ultrasound_deidentification.originals import reason
 from ultrasound_deidentification.output_folders import RENAMED
 from ultrasound_deidentification.pictures import draw_outlines
 from ultrasound_deidentification.reel import Reel, Replaced
+from ultrasound_deidentification.session import MayBeAName
 
 SMALL = 420  # pixels: the longer side of a file among all others
 YELLOW = "#ffd84d"  # of the border around what is kept, as `--keep` in app.css
@@ -212,14 +213,17 @@ class CleanPage(Page):
             return self._labelled(i)
 
     @changes
-    def new_label(self, i: int, group: str, label: str) -> dict:
-        """Add a label to the list, and give it to this file."""
+    def new_label(self, i: int, group: str, label: str, sure: bool = False) -> dict:
+        """Add a label to the list, and give it to this file. `ask`: it is not added yet, because it may be a name."""
         self._known(i)
         self._with_labels()
         if not isinstance(group, str) or not isinstance(label, str):
             raise LookupError
         with self._one_at_a_time:
-            group, label = self.session.new_label(group, label)
+            try:
+                group, label = self.session.new_label(group, label, sure is True)
+            except MayBeAName as error:
+                return {"ask": str(error)}
             self.session.label(i, group, label)
             if self.front:
                 self.front.learned(group, label)
@@ -273,6 +277,7 @@ class CleanPage(Page):
         """What would be written, and how many earlier copies would only be removed."""
         # Without the lock: it looks for every copy on the disk, and an approval must not wait for that
         withdrawn = withdrawn_copies(self.session, self.out_dir)
+        out_dir = self.out_dir or usual_folder(self.session.folder, folders=self.folders)
         with self._one_at_a_time:
             states = Counter(item.status for item in self.session.items)
             return {
@@ -281,7 +286,7 @@ class CleanPage(Page):
                 "waiting": states[TO_REVIEW],
                 "problems": len(self.session.problems),
                 "withdrawn": withdrawn,
-                "to": str(self.out_dir or usual_folder(self.session.folder, folders=self.folders)),
+                "to": str(out_dir),
                 "folders": self.folders,
                 "keeps_text": any(item.keeps_text for item in self.session.items),
                 "keeps_outside": any(item.keeps_outside for item in self.session.items),
@@ -290,6 +295,7 @@ class CleanPage(Page):
                 "fields": [option.label for name, option in OPTIONS.items() if name in self.options],
                 "dicom": any(item.kind == "DICOM" and item.status == APPROVED for item in self.session.items),
                 "labels": self._labels_to_save(),
+                "earlier_labels": self.session.labels is None and bool(read_labels(out_dir)[1]),
             }
 
     def _labels_to_save(self) -> dict | None:

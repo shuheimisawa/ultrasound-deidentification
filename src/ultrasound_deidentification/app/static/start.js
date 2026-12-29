@@ -17,7 +17,8 @@ const reviews = [...document.querySelectorAll("[name=review]")];
 let looking = Promise.resolve(); // until it is known what is in the chosen folder
 let before = {}, // what an earlier review has left behind, by what is removed from the image
   usual = {}, // where the results would go: `plain`, and `marked` if they have their original names
-  ownPlace = false; // this folder was chosen by the user, so it stays when the scans change
+  ownPlace = false, // this folder was chosen by the user, so it stays when the scans change
+  wrong = ""; // what was said about the last folder, if it could not be used
 
 /** The folders of the last time. */
 function show([from = "", to = ""]) {
@@ -49,8 +50,12 @@ function showBefore(found = {}) {
 
 /** An approval counts only for what was removed from the image when it was given. */
 function sayBefore() {
-  const { approved = 0, skipped = 0, left = 0, elsewhere = 0 } =
-    before[["outside", "text"].filter(name => output()[name]).join(" ")] ?? {};
+  const {
+    approved = 0,
+    skipped = 0,
+    left = 0,
+    elsewhere = 0,
+  } = before[["outside", "text"].filter(name => output()[name]).join(" ")] ?? {};
   get("before").hidden = !approved && !skipped && !elsewhere;
   get("before-says").textContent = [
     `${count(approved, "file")} approved, ${skipped ? `${skipped} skipped, ` : ""}${left} not reviewed. New files are included.`,
@@ -77,8 +82,12 @@ async function folderChosen() {
   readFields("");
   showTree([]);
   showBefore();
+  if (wrong && get("message").textContent.startsWith(wrong)) hush();
+  wrong = "";
   if (!name.trim()) return;
-  const { from, to, marked, scans, tree, before: found } = await askJson("usual", { json: { folder: name } });
+  const answer = askJson("usual", { json: { folder: name } });
+  answer.catch(error => (wrong = error.message));
+  const { from, to, marked, scans, tree, before: found } = await answer;
   if (get("from").value !== name) return; // something else was chosen by now
   get("from").value = from;
   get("found").textContent = scans;

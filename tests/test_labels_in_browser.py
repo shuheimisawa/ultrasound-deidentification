@@ -13,8 +13,8 @@ from test_approvals import photo, picture
 from ultrasound_deidentification.app import folder_window
 from ultrasound_deidentification.app.clean import CleanPage
 from ultrasound_deidentification.app.start import StartPage
-from ultrasound_deidentification.deidentify import APPROVED, WHOLE, load_files
-from ultrasound_deidentification.labels import LABELS_FILE, Labels
+from ultrasound_deidentification.deidentify import APPROVED, TO_REVIEW, WHOLE, load_files
+from ultrasound_deidentification.labels import LABELS_FILE, STARTERS, Labels
 
 # How bright a place of a canvas is on the screen, 0 to 255
 BRIGHT = """([stage, x, y]) => {
@@ -128,6 +128,67 @@ def test_labels_with_the_keyboard(visit, labelled):
     page.wait_for_timeout(300)
     page.keyboard.press("Enter")  # the keys belong to the picture again
     until(page, lambda: labelled.items[0].status == APPROVED)
+
+
+def test_a_word_from_the_name_of_a_file_becomes_a_label_after_a_question(visit, tmp_path):
+    cv2.imwrite(str(photo(tmp_path / "scans" / "Smith_John" / "a.png")), picture())
+    session = load_files(tmp_path / "scans")
+    session.labels = Labels({"Finding": ["B-lines"]})
+    page = one_by_one(visit, session)
+    on_file(page, 0)
+    page.get_by_label("New label in Finding").click()
+    page.keyboard.type("Smith")
+    page.keyboard.press("Enter")
+    expect(page.locator("#label-hint")).to_contain_text("Add it only if it names no one")
+    expect(page.locator("#label-typed")).to_have_value("Smith")
+    page.keyboard.press("Enter")  # a second one, too fast to have read it
+    page.wait_for_timeout(300)
+    assert session.labels.groups == {"Finding": ["B-lines"]} and session.items[0].status == TO_REVIEW
+    page.keyboard.press("Escape")
+    expect(page.locator("#label-hint")).to_be_hidden()
+    page.get_by_label("New label in Finding").click()
+    page.keyboard.type("Smith")
+    page.keyboard.press("Enter")
+    page.get_by_role("button", name="Add Smith").click()
+    expect(chip(page, "Smith")).to_have_attribute("aria-pressed", "true")
+    assert session.labels_of(0) == {"Finding": ["Smith"]}
+
+
+@pytest.mark.parametrize("width, height", [(1920, 950), (1366, 650), (1024, 700)])
+def test_a_warning_about_a_file_stands_beside_the_decision(visit, folder, width, height):
+    """Whoever goes from file to file with Enter must not have to scroll to a warning, also not with many labels."""
+    session = load_files(folder)
+    session.labels = Labels(STARTERS["Heart"])
+    warning = "The header describes a 3D rendering of the surface. Skip the file if a face is visible."
+    session.items[1]._notes.append(warning)
+    page = one_by_one(visit, session)
+    page.set_viewport_size({"width": width, "height": height})
+    on_file(page, 0)
+    expect(page.locator("#notes")).to_be_empty()
+    page.locator("aside").evaluate("aside => (aside.scrollTop = aside.scrollHeight)")
+    page.keyboard.press("PageDown")
+    on_file(page, 1)
+    expect(note := page.locator("#notes").get_by_text(warning)).to_be_in_viewport(ratio=1)
+    assert note.evaluate(
+        "note => { const { x, y, bottom } = note.getBoundingClientRect(); return [y + 2, bottom - 2].every(y =>"
+        " note.contains(document.elementFromPoint(x + 2, y))); }"  # and nothing covers it
+    )
+    page.keyboard.press("g")
+    page.wait_for_selector("body.several")
+    expect(page.locator("#notes")).to_be_hidden()  # there, it stands below its image
+
+
+def test_labels_of_an_earlier_export_are_announced_when_labels_are_off(visit, labelled, folder):
+    labelled.approve(0)
+    labelled.label(0, "Zone", "R2")
+    labelled.export()
+    labelled.stop()
+    session = load_files(folder)
+    session.remember_decisions()
+    page = visit(CleanPage(session))
+    page.locator("#save").click()
+    expect(page.locator("#saving-setup")).to_contain_text("labels.csv keeps those of an earlier export")
+    expect(page.locator("#saving-labels")).to_be_hidden()
 
 
 @pytest.fixture

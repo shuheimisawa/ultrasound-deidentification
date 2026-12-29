@@ -60,7 +60,8 @@ function send(what, values, focus) {
 }
 
 const groups = () => lists.find(({ name }) => name === chosen).groups;
-const fieldOf = group => [...get("in-list").querySelectorAll("input[data-group]")].find(each => each.dataset.group === group);
+const fieldOf = group =>
+  [...get("in-list").querySelectorAll("input[data-group]")].find(each => each.dataset.group === group);
 
 /** Change the labels of one group. */
 const changeGroup = (group, change, focus) =>
@@ -171,7 +172,8 @@ function row({ name, labels }, _, all) {
               {
                 type: "button",
                 className: "link",
-                onclick: () => send("change_list", () => ({ name: chosen, groups: groups().filter(each => each.name !== name) })),
+                onclick: () =>
+                  send("change_list", () => ({ name: chosen, groups: groups().filter(each => each.name !== name) })),
               },
               "Remove group",
             ),

@@ -97,13 +97,16 @@ settings for them are off at first:
   on the Setup page, one label at a time, or begins with one of the 15 that come with the program: lung with 8 or 12
   zones, heart, eFAST, abdomen, kidneys, aorta, leg veins, carotid, thyroid, breast, pelvis, obstetrics, scrotum and
   joints. It is kept for the next folder, and can grow during the review. No file has to be prepared; a list in the CSV
-  form of SlicerUltrasound can be imported. Names, dates and long numbers are refused as labels.
+  form of SlicerUltrasound can be imported. Dates, long numbers and the patient names in the DICOM headers are refused as
+  labels, and the app asks before it adds a word that is also in the name of a file or folder. It cannot recognize other
+  names, so do not type any.
 - *Suggest labels from the text on the image*: a third network compares that text with the list, so that `r 1` is
   suggested as `R1`. The suggested labels are shown with each file, with a dashed border, and approving the file accepts
   them. Look at them, because the text can be misread, or be that of the image before. A click removes a wrong one.
 
-While they are off, the review shows no labels, the third network is not loaded, and no `labels.csv` is written. Whoever
-does not want that network at all can delete `src/ultrasound_deidentification/_models/label_reader.onnx`; everything else
+While they are off, the review shows no labels, the third network is not loaded, and no label is added to `labels.csv`; a
+table of an earlier export in the same output folder stays, and the summary says so. Whoever does not want that network at
+all can delete `src/ultrasound_deidentification/_models/label_reader.onnx`; everything else
 works without it.
 
 **Opening a folder again.** The Setup page says how many files of an earlier review are approved, and offers to continue
@@ -138,9 +141,9 @@ print(summary, summary.fields)
 | Text detection | Synthetic identifiers on the tissue, imitated layouts of 35 scanners: 1,700 typical ones; 1,549 difficult ones, such as faint or slanted text | **none missed; 0.6% missed** |
 | Public benchmark | Ultrasound files of [MIDI-B](https://doi.org/10.7937/cf2p-aw56), 4,537 header fields with synthetic identifiers | none was retained |
 | Scan region | 1,902 DICOM files with one ultrasound image, each from a different patient | **outline within 2% of the image width at every point in 89%, within 4% in 96%**; Dice 0.99 |
-| Speed | Cine loop of 1024 × 768 pixels, uncompressed, on the CPU | 20 ms per frame to read and detect, 3 ms to write and check |
+| Speed | Cine loop of 1024 × 768 pixels, uncompressed, on the CPU | 20 ms per frame to read and detect, 2 ms to write, and 18 ms for the final check, which runs in the background |
 
-[Measurements](docs/measurements.md) describes the methods and how to repeat them.
+[Measurements](docs/measurements.md) describes the methods, and names the script for each measurement that can be repeated.
 
 ## Limitations
 

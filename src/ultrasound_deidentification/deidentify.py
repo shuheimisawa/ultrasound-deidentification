@@ -25,12 +25,13 @@ from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from functools import partial
 from pathlib import Path
+from typing import NamedTuple
 
 import numpy as np
 
 from ultrasound_deidentification import find_area, label_reader, search, text_search
 from ultrasound_deidentification._slicer.annotation_file import read_area
-from ultrasound_deidentification._slicer.dicom_header import is_rendered, place_of, scanner_names
+from ultrasound_deidentification._slicer.dicom_header import is_rendered, people, place_of, scanner_names
 from ultrasound_deidentification._slicer.image_area import Corners, area_pixels
 from ultrasound_deidentification.clean_copies import NO_RATE, Summary
 from ultrasound_deidentification.config import MEMORY
@@ -398,21 +399,6 @@ def _open(
     with contextlib.ExitStack() as files:
         before = stamp(path)
 
-        def first_look() -> tuple[str, Picture, np.ndarray, bytes, Found | None, Corners | None]:  # steps 1 to 3
-            digest = digest_of(path)
-            if kind == "DICOM" and (modality := str(header_of(path).get("Modality") or "")) not in ULTRASOUND:
-                # The clean copy says that it is ultrasound, which must be true
-                what = f" ({modality})" if modality in ("CR", "CT", "DX", "MG", "MR", "NM", "PT", "RF", "XA") else ""
-                raise FileProblem(f"its header specifies another modality{what}, not ultrasound")
-            picture = files.enter_context(opened(path, kind, waits=False))
-            if stamp(path) != before:
-                raise FileProblem(CHANGING)
-            brightest = overview(picture.frames, BRIGHTEST)
-            glance, brightest = at_a_glance(brightest), brightest.max(axis=2) if brightest.ndim == 3 else brightest
-            found = found_before.get(digest)
-            area = found.area if found else find_area.by_network(brightest)
-            return digest, picture, brightest, glance, found, area
-
         def soon() -> tuple[bool, float]:  # is it one that was passed, and how far is it
             return False, number - AHEAD - 0.5
 
@@ -424,7 +410,8 @@ def _open(
             boxes = text_in_frames(picture.frames, due, lambda: session.stopped, marked)
             return places(boxes), packed(marked)
 
-        digest, picture, brightest, glance, found, area = networks.do(soon, first_look)
+        look = networks.do(soon, lambda: _first_look(path, kind, before, files, found_before))
+        picture, brightest, found, area = look.picture, look.brightest, look.found, look.area
         text, marked = (found.text, found.marked) if found else (None, "")
         if area:
             corners, is_proposed = None if area_pixels(area, brightest.shape).all() else area, True
@@ -435,10 +422,10 @@ def _open(
             corners, is_proposed = networks.do(soon, lambda: find_area.by_both(picture.frames, brightest, text or {}))
             if text is None and corners is None:  # it may be a screen full of text, so a person has to decide
                 is_proposed = False
-        item = _item(path, kind, picture, brightest, digest, corners, is_proposed)
+        item = _item(path, kind, picture, brightest, look.digest, corners, is_proposed)
         item._stamp, item._glance, item.keeps_outside, item.keeps_text = (
             before,
-            glance,
+            look.glance,
             keeps["keeps_outside"],
             keeps["keeps_text"],
         )
@@ -467,6 +454,34 @@ def _open(
     )
     if not is_shown:
         here(item)
+
+
+class _FirstLook(NamedTuple):
+    digest: str
+    picture: Picture
+    brightest: np.ndarray  # gray levels, (H, W)
+    glance: bytes
+    found: Found | None  # by an earlier session
+    area: Corners | None
+
+
+def _first_look(
+    path: Path, kind: str, before: tuple[int, ...], files: contextlib.ExitStack, found_before: dict[str, Found]
+) -> _FirstLook:
+    """Steps 1 to 3 of `_open`. `before`: the stamp of the file. `files` closes the picture later."""
+    digest = digest_of(path)
+    if kind == "DICOM" and (modality := str(header_of(path).get("Modality") or "")) not in ULTRASOUND:
+        # The clean copy says that it is ultrasound, which must be true
+        what = f" ({modality})" if modality in ("CR", "CT", "DX", "MG", "MR", "NM", "PT", "RF", "XA") else ""
+        raise FileProblem(f"its header specifies another modality{what}, not ultrasound")
+    picture = files.enter_context(opened(path, kind, waits=False))
+    if stamp(path) != before:
+        raise FileProblem(CHANGING)
+    brightest = overview(picture.frames, BRIGHTEST)
+    glance, brightest = at_a_glance(brightest), brightest.max(axis=2) if brightest.ndim == 3 else brightest
+    found = found_before.get(digest)
+    area = found.area if found else find_area.by_network(brightest)
+    return _FirstLook(digest, picture, brightest, glance, found, area)
 
 
 def _read(frames: np.ndarray, text: dict[Box, list[int]]) -> list[list[np.ndarray]]:
@@ -522,6 +537,7 @@ def _item(
             for keyword in ("PatientName", "PatientBirthDate", "PatientID", "IssuerOfPatientID")
         )
         item.scanner = scanner_names(header)[0]
+        item._people = people(header)
         item._person = " ".join(re.findall(r"\w+", f"{name} {born}".casefold()))
         if number:
             item._patient = f"DICOM patient ID {number}"

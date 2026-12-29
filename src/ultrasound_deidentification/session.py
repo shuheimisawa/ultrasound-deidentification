@@ -54,6 +54,7 @@ from ultrasound_deidentification.item import (
     small_video,
 )
 from ultrasound_deidentification.labels import UNCLEAR, Groups, Labels, is_standard, takes_one, why_not
+from ultrasound_deidentification.names import is_harmless, may_name_someone
 from ultrasound_deidentification.originals import Finding, is_hidden, look_into, quiet, unchanged
 from ultrasound_deidentification.output_folders import RENAMED
 from ultrasound_deidentification.reel import Reel
@@ -65,7 +66,14 @@ from ultrasound_deidentification.who_is_who import PRIVATE_FOLDER, counted
 DECISIONS_FILE, DECISIONS_LOCK = "PRIVATE_review_decisions.json", "PRIVATE_review_decisions.lock"
 SET_ASIDE_FILE = "PRIVATE_review_decisions_before.json"  # the decisions before the review began anew
 NOT_SEARCHED = "Text detection failed for this file, so it cannot be approved. Skip it."
+MAY_BE_A_NAME = (
+    "This is also in the name of a file or folder, or of a person in the DICOM header. Add it only if it names no one."
+)
 NOW_AND_THEN = 30  # seconds: how often it is saved what was found, while files are still being opened
+
+
+class MayBeAName(DataError):
+    """A new label that a person has to look at once more, see `Session.new_label`."""
 
 
 def _one_at_a_time(method: Callable) -> Callable:
@@ -432,16 +440,32 @@ class Session:
         self.labels.choose(self.items[i]._digest, group, label, on, also)
 
     @_one_at_a_time
-    def new_label(self, group: str, label: str) -> tuple[str, str]:
-        """Add a label to the list, see `labels.Labels.add`. It must not name a patient of this folder."""
+    def new_label(self, group: str, label: str, sure: bool = False) -> tuple[str, str]:
+        """Add a label to the list, see `labels.Labels.add`. It must not name a patient of this folder.
+
+        A word such as Smith can also stand in the name of a file. So can Pneumonia, so then a person decides: without
+        `sure`, this raises `MayBeAName`."""
         self.labels.known = self._people()
+        if not sure and not any(why_not(text, self.labels.known) for text in (group, label)):
+            others = self._words_around()
+            if any(may_name_someone(text, others) for text in (group, label) if not is_standard(text)):
+                raise MayBeAName(MAY_BE_A_NAME)
         return self.labels.add(group, label)
 
     def _people(self) -> tuple[str, ...]:
         """Names and numbers of the patients of this folder."""
-        return tuple(
-            {f"{item._person} {re.sub('^DICOM patient (ID|name) ', '', item._patient)}" for item in self.items}
-        )
+        # Without the word for where the patient was found, see `Item._patient`: File is no name
+        found_in = re.compile("^(DICOM patient (ID|name)|listed|named|file [0-9a-f]*$) ?")
+        return tuple({f"{item._person} {item._people[0]} {found_in.sub('', item._patient)}" for item in self.items})
+
+    def _words_around(self) -> set[str]:
+        """What may be a name: the words in the paths of the files that are not known as harmless, and everybody in the
+        headers who is no patient, such as doctors."""
+        names = [self.folder.name, *(item.source.relative_to(self.folder).with_suffix("") for item in self.items)]
+        words = {word for name in names for word in re.findall(r"[^\W\d_]+", str(name))}
+        return {word for word in words if not is_harmless(word) and not is_standard(word)} | {
+            item._people[1] for item in self.items
+        }
 
     def _names_someone(self, group: str, label: str) -> str:
         # A word of the lists of this program names nobody, also if a patient is called Long or Rest

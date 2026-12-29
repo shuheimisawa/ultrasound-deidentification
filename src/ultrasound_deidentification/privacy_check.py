@@ -591,11 +591,14 @@ def removed_fields(source: Dataset, path: Path) -> set[str]:
 
 
 def what_happens(name: str) -> str:
-    """What a clean copy does with a field of an original, by its DICOM name: "kept", "replaced" by a new value, or
-    "removed". Of a field in `OPTION_OF`, a person decides, and this is what happens if it is not chosen."""
+    """What a clean copy does with a field of an original, by its DICOM name: "kept", "replaced" by a new value,
+    "format" if it is written anew for the image in the copy, or "removed". Of a field in `OPTION_OF`, a person decides,
+    and this is what happens if it is not chosen."""
     if name in OPTION_OF:
         return REMOVED
-    what = ROW_OF.get(name, ("", REMOVED))[1]
+    row, what, *_ = ROW_OF.get(name, ("", REMOVED))
+    if row == FORMAT:
+        return "format"
     return what if what in ("kept", REMOVED) else "replaced"
 
 

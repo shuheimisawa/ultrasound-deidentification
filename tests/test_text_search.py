@@ -117,9 +117,10 @@ def test_a_name_that_shows_over_tissue_for_two_frames():
     assert covered(letters, text_in_frames(frames)[5]) > 0.95
 
 
-@pytest.mark.parametrize("shown_in", [0, 7, 10])
-def test_a_dim_name_that_shows_for_one_frame(shown_in):
-    frames = np.zeros((11, *SIZE), np.uint8)
+@pytest.mark.parametrize("shown_in, n", [(0, 11), (7, 11), (10, 11), (24, 41), (40, 41)])
+def test_a_dim_name_that_shows_for_one_frame(shown_in, n):
+    """In whichever group of frames that the network gets together, also the last one, which is not full."""
+    frames = np.zeros((n, *SIZE), np.uint8)
     letters = write(frames[shown_in : shown_in + 1], "Mustermann Erika", (90, 200), 30)
     assert covered(letters, text_in_frames(frames)[shown_in]) > 0.99
     assert black_after(frames)[letters].mean() > 0.99

@@ -413,6 +413,28 @@ def _add_pixels(ds: Dataset, frames: np.ndarray) -> None:
     ds.DerivationDescription += f" {COMPRESSION.format(round(ratio))}"
 
 
+def people(source: Dataset) -> tuple[str, str]:
+    """Whom the header names, in two texts: the patient, with other names, relatives and numbers, and everybody else."""
+    patient, others = [], []
+
+    def look(ds: Dataset) -> None:
+        for tag in ds.keys():
+            try:
+                element = ds[tag]
+                if element.VR == "SQ":
+                    for inner in element.value:
+                        look(inner)
+                elif element.VR == "PN" or element.keyword in ("PatientID", "OtherPatientIDs"):
+                    (patient if re.match("Patient|OtherPatient|Responsible", element.keyword) else others).append(
+                        str(element.value or "")
+                    )
+            except Exception:  # noqa: BLE001 - this field is damaged, and the others still say who it is
+                continue
+
+    look(source)
+    return " ".join(patient), " ".join(others)
+
+
 def scanner_names(source: Dataset) -> tuple[dict[str, str], list[str]]:
     """Maker and model of the scanner as far as they look like nothing else, by field, and the fields that do not."""
     try:

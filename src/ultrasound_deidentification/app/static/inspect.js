@@ -35,7 +35,7 @@ export async function inspect(n) {
   [open, rows, originals] = [n, answer.rows, null];
   const number = what => rows.filter(row => row.what === what).length;
   get("metadata-says").textContent = rows.length
-    ? `${number("kept")} kept, ${number("replaced")} replaced, ${number("removed")} removed.`
+    ? `${number("removed")} removed, ${number("replaced")} replaced, ${number("kept")} kept, ${number("format")} about the image format.`
     : "The metadata of images and videos is never copied, so the new file has none.";
   get("show-originals").hidden = !rows.length;
   get("inspect").textContent = "Close";
@@ -52,7 +52,19 @@ function draw() {
     cell = (text, quiet) => make("td", { className: quiet ? "quiet" : "" }, text);
   get("fields").replaceChildren(
     ...(rows.length
-      ? [make("thead", {}, make("tr", {}, ...["Field", ...(originals ? ["Original"] : []), "New file"].map(name => make("th", { scope: "col" }, name))))]
+      ? [
+          make(
+            "thead",
+            {},
+            make(
+              "tr",
+              {},
+              ...["Field", ...(originals ? ["Original"] : []), "New file"].map(name =>
+                make("th", { scope: "col" }, name),
+              ),
+            ),
+          ),
+        ]
       : []),
     ...Object.entries(GROUPS).flatMap(([what, [name, says]]) => {
       const mine = rows.filter(row => row.what === what);
@@ -60,9 +72,24 @@ function draw() {
       return make(
         "tbody",
         {},
-        make("tr", {}, make("th", { colSpan: columns, scope: "colgroup" }, make("b", {}, `${name} (${mine.length})`), make("span", { className: "quiet" }, says))),
+        make(
+          "tr",
+          {},
+          make(
+            "th",
+            { colSpan: columns, scope: "colgroup" },
+            make("b", {}, `${name} (${mine.length})`),
+            make("span", { className: "quiet" }, says),
+          ),
+        ),
         ...mine.map(({ name: field, field: label, new: value }) =>
-          make("tr", {}, cell(label), ...(originals ? [cell(originals[field] ?? "", true)] : []), what === "removed" ? cell("Removed", true) : cell(value)),
+          make(
+            "tr",
+            {},
+            cell(label),
+            ...(originals ? [cell(originals[field] ?? "", true)] : []),
+            what === "removed" ? cell("Removed", true) : cell(value),
+          ),
         ),
       );
     }),

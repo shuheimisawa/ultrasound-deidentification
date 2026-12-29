@@ -23,6 +23,7 @@ import pytest
 from pydicom.encaps import encapsulate
 from pydicom.uid import MPEG2MPML
 
+import synthetic
 from synthetic import write_dicom
 from ultrasound_deidentification import clean_copies, deidentify, find_area, search, tables
 from ultrasound_deidentification._slicer.dicom_header import Copy, write_clean_dicom
@@ -521,6 +522,55 @@ def test_a_copy_with_text_left_in_a_black_box_is_refused(name, tmp_path):
         cv2.putText(left, "DOE J", (box[1].start + 4, box[0].stop - 6), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255,) * 3, 2)
         with pytest.raises(FileProblem, match="not completely black"):
             _verify(_saved(tmp_path / name, np.stack([shown, left]), keep), (2, *shown.shape), keep)
+
+
+@pytest.mark.parametrize("name", ["grey.dcm", "colour.dcm", "colour.avi"])
+@pytest.mark.parametrize("level", [30, 60])
+def test_a_copy_with_dim_text_left_outside_the_region_is_refused(name, level, tmp_path):
+    """Dimmer than what the JPEG images of a good copy have right beside the region, so only the distance tells."""
+    keep = np.zeros((242, 323), bool)
+    keep[80:200, 90:240] = True
+    shown = np.full((*keep.shape, 3) if name.startswith("colour") else keep.shape, 90, np.uint8)
+    shown[~keep] = 0
+    _verify(_saved(tmp_path / name, np.stack([shown] * 2), keep), (2, *shown.shape), keep)
+    left = shown.copy()
+    cv2.putText(left, "DOE JANE", (20, 40), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (level,) * 3, 2)
+    with pytest.raises(FileProblem, match="not completely black"):
+        _verify(_saved(tmp_path / name, np.stack([shown, left]), keep), (2, *shown.shape), keep)
+
+
+def test_a_name_in_the_last_frame_of_a_long_video_is_not_in_the_copy(tmp_path):
+    frames = np.repeat(synthetic.gallbladder().frames[:1], 41, axis=0)
+    rows, columns = np.nonzero(frames[0] > 60)
+    x, y = int(columns.mean()) - 60, int(rows.mean())
+    cv2.putText(frames[-1], "DOE JANE", (x, y), cv2.FONT_HERSHEY_SIMPLEX, 0.8, 255, 2)
+    (tmp_path / "scans").mkdir()
+    synthetic.write_dicom(tmp_path / "scans" / "a.dcm", frames, "A", "1", "19500101", "F")
+    session = load_files(tmp_path / "scans")
+    assert any(40 in shown_in for shown_in in session.items[0].text.values())
+    session.approve(0)
+    copy = read_pixels(session.export().out_dir / session.items[0].new_file).frames
+    assert len(copy) == 41 and copy[:, y - 16 : y, x + 4 : x + 100].max() < 40
+
+
+def test_the_copies_are_written_in_random_order(tmp_path, monkeypatch):
+    """The times of the new files would show the order of the old names."""
+    (tmp_path / "scans").mkdir()
+    for n in range(10):
+        cv2.imwrite(str(tmp_path / "scans" / f"{n}.png"), synthetic.gallbladder().frames[0] - np.uint8(n))
+    session = load_files(tmp_path / "scans")
+    for i in range(10):
+        session.approve(i)
+    turn, write = {}, clean_copies._write
+
+    def noted(item, copy, *more):
+        turn[int(copy.stem)] = item.number
+        return write(item, copy, *more)
+
+    monkeypatch.setattr(clean_copies, "_write", noted)
+    session.export()
+    in_turn = [turn[n] for n in sorted(turn)]
+    assert sorted(in_turn) == [*range(1, 11)] and in_turn != sorted(in_turn)  # by chance once in 3.6 million times
 
 
 @pytest.mark.parametrize("name", ["grey.dcm", "colour.dcm", "colour.avi"])

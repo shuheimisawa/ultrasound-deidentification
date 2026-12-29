@@ -239,11 +239,18 @@ def test_what_the_page_says_about_a_field_is_what_happens_to_it(options, tmp_pat
             if says == "removed" and name != "ImageType":
                 assert name not in present, name
             elif says == "replaced" and name in present:
-                assert clean[name].value != source[name].value or name in ("PixelRepresentation", "SamplesPerPixel"), (
-                    name
-                )
+                assert clean[name].value != source[name].value, name
     assert {"PatientName", "PatientID", "StudyInstanceUID"} <= {n for n in present if what_happens(n) == "replaced"}
     assert what_happens("PatientBirthDate") == what_happens("InstitutionName") == what_happens("(private)") == "removed"
+
+
+def test_the_check_finds_a_private_field_that_was_added_to_a_copy(tmp_path: Path) -> None:
+    clean = _clean(tmp_path, _make_phi_source())
+    assert not find_patient_details(tmp_path)
+    clean.private_block(0x0011, "A SCANNER", create=True).add_new(0x01, "LO", "something")
+    clean.save_as(next(tmp_path.glob("*.dcm")))
+    (found,) = find_patient_details(tmp_path)
+    assert "private DICOM fields" in found.what and "something" not in str(found)
 
 
 def test_without_its_size_a_pixel_keeps_its_proportions(tmp_path: Path) -> None:

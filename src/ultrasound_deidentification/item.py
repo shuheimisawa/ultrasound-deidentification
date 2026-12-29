@@ -84,6 +84,7 @@ class Item:
     _patient: str = field(default="", repr=False)  # what identifies the patient in the source
     _person: str = field(default="", repr=False)  # name and birth date
     _issuer: str = field(default="", repr=False)  # who gave out the patient ID
+    _people: tuple[str, str] = field(default=("", ""), repr=False)  # see `dicom_header.people`
     _digest: str = field(default="", repr=False)
     _at: int | None = field(default=None, repr=False)  # its number in the session, once it is there
     # The pictures, as long as the search for text needs them. To show them, the file need not be opened

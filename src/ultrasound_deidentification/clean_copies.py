@@ -280,27 +280,11 @@ def _replace_copies(
 
     # Earlier copies that will look different go before anything is written: whatever happens next, none stays that
     # a person has withdrawn. The others stay until all new ones are there, so that a full disk costs nothing.
-    approved_as = {item.new_file: _approved_as(item, options) for item in approved}
-    as_before, renamed, outdated = [], [], []
-    for row in unchanged:
-        before = row.get("approved_as")  # empty in tables of earlier versions
-        if before and before == approved_as.get(row["new_file"]):
-            as_before.append(row)
-        else:  # only its name or its folder changes, or its picture as well
-            (renamed if before and before in approved_as.values() else outdated).append(row)
+    as_before, renamed, outdated = _compared_with_now(unchanged, approved, options)
     delete_copies(outdated, out_dir)
     write_table(key_file, KEY_COLUMNS, rows)
     write_patients(out_dir, copies_in(here, rows), others)
-    for old in out_dir.glob(f"{UNFINISHED}_*"):  # from a run that was cut short
-        shutil.rmtree(old, ignore_errors=True)
-    tables = [out_dir / name for name in (PATIENTS_FILE, FANS_FILE, LABELS_FILE, REPORT_FILE)] + [
-        key_file,
-        keys_dir / FOLDERS_FILE,
-    ]
-    for table in tables:
-        for old in table.parent.glob(f"{table.name}.{'[0-9a-f]' * 8}.tmp"):  # the same, see `whole_or_nothing`
-            with contextlib.suppress(OSError):
-                old.unlink()
+    _remove_leftovers(out_dir, keys_dir)
     staging = out_dir / f"{UNFINISHED}_{secrets.token_hex(4)}"
     try:
         written, failed, unclear, refused, removed = _write_all(
@@ -332,12 +316,12 @@ def _replace_copies(
         write_patients(out_dir, copies_in(here, rows), others)
     with _unless_it_fails(FANS_FILE, unfinished):
         _write_fans(out_dir, items)
+    notes = [*session.notes, *_export_notes(items, unclear, folders)]
     with _unless_it_fails(LABELS_FILE, unfinished):
-        _write_labels(session, out_dir, items)
+        notes += _write_labels(session, out_dir, items)
     with _unless_it_fails(REPORT_FILE, unfinished):
         fields = field_report(out_dir, removed)
 
-    notes = [*session.notes, *_export_notes(items, unclear, folders)]
     if unfinished:
         notes.insert(
             0,
@@ -702,6 +686,33 @@ def _dicom_copies(session: Session, approved: list[Item], secret: bytes, options
     }
 
 
+def _compared_with_now(
+    rows: list[dict], approved: list[Item], options: frozenset[str]
+) -> tuple[list[dict], list[dict], list[dict]]:
+    """Earlier copies of files that are here: those that stay as they are, those of which only the name or the folder
+    changes, and those of which the picture changes as well, or that nobody approves any more."""
+    approved_as = {item.new_file: _approved_as(item, options) for item in approved}
+    as_before, renamed, outdated = [], [], []
+    for row in rows:
+        before = row.get("approved_as")  # empty in tables of earlier versions
+        if before and before == approved_as.get(row["new_file"]):
+            as_before.append(row)
+        else:
+            (renamed if before and before in approved_as.values() else outdated).append(row)
+    return as_before, renamed, outdated
+
+
+def _remove_leftovers(out_dir: Path, keys_dir: Path) -> None:
+    """Unfinished files of an export that was cut short."""
+    for old in out_dir.glob(f"{UNFINISHED}_*"):
+        shutil.rmtree(old, ignore_errors=True)
+    tables = [out_dir / name for name in (PATIENTS_FILE, FANS_FILE, LABELS_FILE, REPORT_FILE)]
+    for table in [*tables, keys_dir / KEY_FILE, keys_dir / FOLDERS_FILE]:
+        for old in table.parent.glob(f"{table.name}.{'[0-9a-f]' * 8}.tmp"):  # see `whole_or_nothing`
+            with contextlib.suppress(OSError):
+                old.unlink()
+
+
 def _write_all(
     approved: list[Item],
     staging: Path,
@@ -818,8 +829,9 @@ def _write_fans(out_dir: Path, written: list[Item]) -> None:
         write_fans(out_dir / FANS_FILE, fans)
 
 
-def _write_labels(session: Session, out_dir: Path, written: list[Item]) -> None:
-    # Copies that this review does not know keep the labels that they have
+def _write_labels(session: Session, out_dir: Path, written: list[Item]) -> list[str]:
+    """Write the table of labels, and return what the summary says about it. Copies that this review does not know keep
+    the labels that they have, and so do all copies if labels are off now."""
     groups, files = read_labels(out_dir)
     files = {name: each for name, each in files.items() if (out_dir / name).is_file()}
     if session.labels:
@@ -830,6 +842,13 @@ def _write_labels(session: Session, out_dir: Path, written: list[Item]) -> None:
     # No column without a label: its name has not been compared with those of the patients
     groups = {group: [] for group in groups if any(labels.get(group) for _, labels in files.values())}
     write_labels(out_dir, groups, files)
+    n = sum(any(labels.values()) for _, labels in files.values())
+    if session.labels or not n:
+        return []
+    return [
+        f"{LABELS_FILE} still lists the labels that {counted(n, 'file')} received in an earlier export, because labels "
+        "are switched off now. Delete the table if they are not wanted."
+    ]
 
 
 def _export_notes(written: list[Item], unclear: int, folders: str) -> list[str]:

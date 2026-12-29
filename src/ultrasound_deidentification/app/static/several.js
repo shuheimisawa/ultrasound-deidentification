@@ -141,7 +141,9 @@ export class Several {
 
   /** The chosen files that are on the screen: the number of each, and what the server says about it. */
   chosenFiles() {
-    return this.numbers.filter(n => this.chosen.has(n) && this.tiles.get(n)?.file).map(n => [n, this.tiles.get(n).file]);
+    return this.numbers
+      .filter(n => this.chosen.has(n) && this.tiles.get(n)?.file)
+      .map(n => [n, this.tiles.get(n).file]);
   }
 
   /** What the server says about the files on the screen that have arrived. */
@@ -233,10 +235,15 @@ export class Several {
       const click = event => this.choose([n], event.ctrlKey || event.metaKey || event.shiftKey);
       const picture = make(
         "button",
-        { type: "button", className: "picture", ...(this.forLabels ? { onclick: click, ondblclick: alone } : { onclick: alone }) },
+        {
+          type: "button",
+          className: "picture",
+          ...(this.forLabels ? { onclick: click, ondblclick: alone } : { onclick: alone }),
+        },
         canvas,
       );
-      const link = (text, title, onclick) => make("button", { type: "button", className: "link", title, onclick }, text),
+      const link = (text, title, onclick) =>
+          make("button", { type: "button", className: "link", title, onclick }, text),
         larger = link("Open", "Open individually for correction", alone),
         skip = link("Skip", "Exclude this file", () => this.skip(n));
       const note = make("p", { className: "note", hidden: true });
@@ -336,7 +343,9 @@ export class Several {
   /** The labels below a picture. One that is only suggested has a dashed border; the file gets it once it is approved. */
   tellLabels(n) {
     const { row, file } = this.tiles.get(n),
-      given = Object.entries(file.labels).flatMap(([group, some]) => some.map(label => ({ group, label, isGiven: true }))),
+      given = Object.entries(file.labels).flatMap(([group, some]) =>
+        some.map(label => ({ group, label, isGiven: true })),
+      ),
       { groups } = this.forLabels.panel,
       placeOf = ({ group }) => groups.findIndex(({ name }) => name === group);
     const chip = ({ group, label, isGiven = false }) =>

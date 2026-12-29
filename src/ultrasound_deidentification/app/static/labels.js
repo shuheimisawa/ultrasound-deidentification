@@ -3,14 +3,18 @@
 import { count, get, make } from "./common.js";
 
 /** Two spellings of one label, as the server compares them: r1, R 1 and R-1. */
-const tidy = text => text.normalize("NFKC").toLowerCase().replace(/[\s._\-–/]+/g, "") || text.trim();
+const tidy = text =>
+  text
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[\s._\-–/]+/g, "") || text.trim();
 
 const SHOWN = 5; // matches below the field
 
 export class LabelPanel {
   /**
    * choose({ group, label, on, also }): give the files a label, or take it away. add(group, label): a new one for the
-   * list. leave(): the keys belong to the picture again.
+   * list; `sure`: a person has looked at the question of `ask`. leave(): the keys belong to the picture again.
    */
   constructor({ choose, add, leave }) {
     Object.assign(this, { choose, add, leave, groups: [], files: [], into: "", at: 0 });
@@ -21,7 +25,10 @@ export class LabelPanel {
     };
     this.field.onblur = () => {
       // After the click that has taken the focus: it may be about one of the matches
-      setTimeout(() => document.activeElement !== this.field && !get("label-hint").matches(":focus-within") && this.empty(), 150);
+      setTimeout(
+        () => document.activeElement !== this.field && !get("label-hint").matches(":focus-within") && this.empty(),
+        150,
+      );
     };
     this.field.onkeydown = event => {
       const buttons = [...get("label-hint").querySelectorAll("button")],
@@ -84,7 +91,13 @@ export class LabelPanel {
           }),
           make(
             "button",
-            { type: "button", className: "plus", ariaLabel: `New label in ${name}`, title: `New label in ${name}`, onclick: () => this.type(name) },
+            {
+              type: "button",
+              className: "plus",
+              ariaLabel: `New label in ${name}`,
+              title: `New label in ${name}`,
+              onclick: () => this.type(name),
+            },
             "+",
           ),
         ),
@@ -147,6 +160,22 @@ export class LabelPanel {
     this.mark();
   }
 
+  /** The new label may be a name. Enter does not add it, because it was pressed for the label itself. */
+  ask(group, label, question) {
+    this.type(group);
+    this.field.value = label;
+    const add = () => {
+      this.done();
+      this.add(group, label, true);
+    };
+    get("label-hint").replaceChildren(
+      make("p", {}, question),
+      make("button", { type: "button", className: "sure", onclick: add }, `Add ${label}`),
+    );
+    get("label-hint").hidden = false;
+    this.at = null;
+  }
+
   mark() {
     [...get("label-hint").querySelectorAll("button")].forEach((button, at) =>
       button.setAttribute("aria-selected", at === this.at),
@@ -172,7 +201,11 @@ export function showLabelsToSave(labels, approved) {
   get("saving-labels").replaceChildren(
     make("p", {}, `Labels, saved in labels.csv: ${files} of ${count(approved, "approved file")} labelled.`),
     ...used.map(({ group, labels: each }) =>
-      make("p", { className: "quiet" }, `${group}: ${each.map(([label, n]) => (n > 1 ? `${label} (${n})` : label)).join(", ")}`),
+      make(
+        "p",
+        { className: "quiet" },
+        `${group}: ${each.map(([label, n]) => (n > 1 ? `${label} (${n})` : label)).join(", ")}`,
+      ),
     ),
   );
 }

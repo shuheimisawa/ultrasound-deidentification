@@ -139,7 +139,7 @@ in the address, and instructs the browser to store no copies and to load nothing
 de-identification, messages mask the names of files, because terminals and log files store them. The optional package
 for graphics cards reports its use to Microsoft on Windows; the program switches this off. Outside the two folders, the
 program saves only the lists of labels that were made on the Setup page, in the settings folder of the user. They hold no
-data of any file, and names, dates and long numbers are refused.
+data of any file. Dates, long numbers and titles such as Dr are refused in them.
 
 ## Rationale for removing all burned-in text
 
@@ -165,6 +165,11 @@ image and contains no identifier.
 - **Lone letters count as text**, including the mark of the probe and the letters beside an ECG, because they cannot be
   told from an initial. About one in eighteen remains visible. A lone *I*, *O* or *X* looks like a bar, a ring or a
   cross, and is not a target of the detection.
+- **A label can hold a name.** Labels are typed by a person. During the review, the program refuses the names and numbers
+  of patients that it finds in the DICOM headers, including birth names and relatives, and asks before it adds a word
+  that also stands in the name of a file or folder, or names somebody else in a header, such as a doctor. It compares the
+  labels with the headers once more before it writes them. It cannot recognize any other name. The window before saving
+  lists every label that will be in the table: read it.
 - **Only text is searched for.** Logos, barcodes and photographs inside the retained region are not the target of the
   detection, and their detection was not measured.
 - **The proposed region can cut off tissue directly below the probe**, such as the tip of a sector or the pleura: in 4

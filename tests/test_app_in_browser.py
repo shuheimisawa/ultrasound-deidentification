@@ -887,6 +887,16 @@ def test_a_warning_is_there_also_among_several_files(visit, tmp_path):
     expect(page.locator(".tile .note:visible")).to_have_count(1)
 
 
+def test_six_files_stand_in_the_order_of_their_numbers(visit, raw_scans):
+    """Also if somebody comes from a later one, after which the earlier ones wait."""
+    page = one_by_one(visit, load_files(raw_scans))
+    open_file(page, 2)
+    page.wait_for_selector("body[data-scan='2']")
+    page.keyboard.press("g")
+    page.wait_for_selector("body.several[data-group='0 1 2 3']")
+    expect(page.locator("#scan-name")).to_have_text("1 to 4 of 4")
+
+
 def test_videos_play_among_several_files(visit, raw_scans):
     session = load_files(raw_scans)
     page = visit(CleanPage(session))

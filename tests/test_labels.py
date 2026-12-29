@@ -38,6 +38,7 @@ from ultrasound_deidentification.labels import (
     write_labels,
 )
 from ultrasound_deidentification.privacy_check import find_patient_details
+from ultrasound_deidentification.session import MayBeAName
 from ultrasound_deidentification.who_is_who import PRIVATE_FOLDER
 
 ZONES = {"Zone": ["R1", "R2", "R3", "L1"], "Finding": ["B-lines", "Effusion"]}
@@ -296,6 +297,68 @@ def test_a_name_never_becomes_a_label(labelled):
     assert labelled.labels.groups == lung()
 
 
+def test_other_names_of_the_patient_never_become_a_label(tmp_path):
+    synthetic.write_dicom(tmp_path / "a.dcm", synthetic.gallbladder().frames, "Miller^Anna", "4711", "19500312", "F")
+    ds = pydicom.dcmread(tmp_path / "a.dcm")
+    ds.PatientBirthName, ds.OtherPatientNames, ds.PatientMotherBirthName = "Meyer", ["Schmidt^Anna", "Sample"], "Weber"
+    inner = pydicom.Dataset()
+    inner.PatientID = "AB12"
+    ds.OtherPatientIDsSequence = [inner]
+    ds.save_as(tmp_path / "a.dcm")
+    session = load_files(tmp_path)
+    session.labels = Labels(lung())
+    for text in ("Meyer", "schmidt", "Sample", "Weber", "AB12"):
+        with pytest.raises(DataError, match="could identify a patient"):
+            session.new_label("Finding", text, sure=True)
+    # The name of a doctor can also be a word such as Rest, so a person is asked
+    for text in ("Jones", "Carol M"):
+        with pytest.raises(MayBeAName, match="name of a file or folder, or of a person"):
+            session.new_label("Finding", text)
+    assert session.labels.groups == lung()
+    assert session.new_label("Finding", "Jones", sure=True) == ("Finding", "Jones")
+
+
+def test_a_word_from_the_path_becomes_a_label_only_if_a_person_is_sure(tmp_path):
+    from test_approvals import photo, picture
+
+    cv2.imwrite(str(photo(tmp_path / "Study" / "Smith_John" / "smith_john_R5_0.png")), picture())
+    cv2.imwrite(str(photo(tmp_path / "Study" / "pneumonia" / "left_LUNG.png")), picture() // 2)
+    session = load_files(tmp_path / "Study")
+    session.labels = Labels(lung())
+    for text in ("Smith", "Smith John", "JOHN", "Pneumonia", "Study"):
+        with pytest.raises(MayBeAName) as error:
+            session.new_label("Finding", text)
+        assert text not in str(error.value)
+    assert session.labels.groups == lung()
+    session.new_label("Finding", "Pneumonia", sure=True)
+    # Neither a zone in the name of a file, nor a word that names a side or an organ, nor how a patient was found
+    for text in ("R5", "Left base", "Profile view", "File", "Named", "Listed"):
+        session.new_label("Finding", text)
+    assert session.labels.groups["Finding"][-6:] == ["R5", "Left base", "Profile view", "File", "Named", "Listed"]
+
+
+def test_the_name_of_a_patient_is_not_suggested(labelled, monkeypatch):
+    labelled.labels.groups["Finding"].append("Testcase")  # it was in the list before this folder was opened
+    labelled.items[0]._read = ["something"]
+    monkeypatch.setattr(label_reader, "labels_in", lambda read, names: [{"Testcase", "B-lines"}])
+    assert labelled.suggested(0) == [("Finding", "B-lines")]
+
+
+def test_labels_of_an_earlier_export_stay_and_the_summary_says_so(labelled, scans):
+    labelled.approve(0)
+    labelled.label(0, "Zone", "R2")
+    first = labelled.export()
+    assert LABELS_FILE not in str(first)
+    labelled.stop()
+    again = load_files(scans)
+    again.remember_decisions()
+    again.approve(1)
+    summary = again.export()
+    assert summary.out_dir == first.out_dir and [row["Zone"] for row in rows_of(first.out_dir)] == ["R2"]
+    assert "labels.csv still lists the labels that 1 file received in an earlier export" in str(summary)
+    again.stop()
+
+
 def test_the_check_finds_what_was_written_into_the_table_by_hand(labelled):
     labelled.approve(0)
     labelled.label(0, "Zone", "R2")
@@ -413,7 +476,7 @@ def test_a_label_with_the_name_of_a_patient_who_came_later_is_not_saved(scans, t
     session = load_files(scans)
     session.labels = Labels({"Finding": ["Effusion"]})
     monkeypatch.setattr(session, "_people", tuple)  # the file of this patient is not open yet
-    group, label = session.new_label("Finding", "Testcase")
+    group, label = session.new_label("Finding", "Testcase", sure=True)
     session.label(0, group, label)
     monkeypatch.undo()
     session.approve(0)

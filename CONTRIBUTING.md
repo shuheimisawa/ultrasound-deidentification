@@ -11,7 +11,7 @@ uv run ruff check .
 uv run ruff format .
 ```
 
-`pytest -n 4` runs all tests without further requirements in four processes, which takes about 6 minutes. After a change
+`pytest -n 4` runs all tests without further requirements in four processes, which takes about 5 minutes. After a change
 to a page, `npx prettier@3.10.3 --write "src/ultrasound_deidentification/app/static/*.js"` formats it; this requires
 Node.js.
 
@@ -47,5 +47,5 @@ can change at any time.
   [table of rules](docs/how_it_works.md#rules-that-the-code-enforces), with the test that fails without it.
 - **Messages contain no identifiers**: no header value, no original file name.
 - **Claims require measurements.** [docs/measurements.md](docs/measurements.md) names the script or test behind each
-  number. If a change affects a number, update it there.
+  number, or says that it is not in the repository. If a change affects a number, update it there.
 - **Texts use the terms of the literature**, are concise and impersonal, and define a term where it first appears.

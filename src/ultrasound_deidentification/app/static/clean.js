@@ -2,26 +2,12 @@
 // the corners, and takes their decision. It is made for going through many files with one key: Enter approves the six
 // files on the screen and shows the next six, and Backspace takes that back. A file that needs a correction is opened
 // alone.
-import {
-  askJson,
-  attempt,
-  count,
-  followLastSearch,
-  get,
-  giveKeysTo,
-  icon,
-  isOld,
-  make,
-  moveOn,
-  setIcon,
-  tell,
-  typing,
-  waitFor,
-} from "./common.js";
+import { askJson, attempt, count, get, giveKeysTo, isOld, make, setIcon, tell, typing } from "./common.js";
 import { closeInspection, inspect, isInspecting } from "./inspect.js";
 import { asPath, drawKept, drawResult } from "./kept.js";
-import { LabelPanel, showLabelsToSave } from "./labels.js";
+import { LabelPanel } from "./labels.js";
 import { Overview } from "./overview.js";
+import { Saving } from "./saving.js";
 import { showSteps } from "./steps.js";
 import { asShown, isReady, Several, TOGETHER } from "./several.js";
 import { Timeline } from "./timeline.js";
@@ -67,7 +53,12 @@ const viewer = new Viewer(get("stage"), {
 const several = new Several({
   open: n => attempt(() => open(n)),
   skip: n => attempt(() => skipOne(n)),
-  forLabels: start.groups && { chose: showLabels, hinted, remove: (n, each) => giveLabel({ ...each, on: false }, [n]), panel: null },
+  forLabels: start.groups && {
+    chose: showLabels,
+    hinted,
+    remove: (n, each) => giveLabel({ ...each, on: false }, [n]),
+    panel: null,
+  },
 });
 several.turnTo(sides.six);
 const labels = new LabelPanel({
@@ -447,12 +438,16 @@ function hinted({ suggested, status }) {
   return suggested.filter(each => !labels.takesOne(each.group) || alone(each));
 }
 
-/** Send something about the labels of these files. It changes nothing about their pictures, so an approval stays. */
+/**
+ * Send something about the labels of these files. It changes nothing about their pictures, so an approval stays. The
+ * answer can be a question instead, see `LabelPanel.ask`.
+ */
 function sendLabel(what, sent, numbers) {
   return attempt(() =>
     inTurn(async () => {
       for (const n of numbers) {
-        const { groups, ...answer } = await askJson(`${what}/${n}`, { json: sent });
+        const { groups, ask, ...answer } = await askJson(`${what}/${n}`, { json: sent });
+        if (ask) return labels.ask(sent.group, sent.label, ask);
         heed(answer);
         Object.assign(files[n], answer);
         if (groups) labels.use(groups);
@@ -467,8 +462,8 @@ function giveLabel({ group, label, on, also = false }, numbers = labelled()) {
   return sendLabel("label", { group, label, on, also }, numbers);
 }
 
-function addLabel(group, label) {
-  return sendLabel("new_label", { group, label }, labelled());
+function addLabel(group, label, sure = false) {
+  return sendLabel("new_label", { group, label, sure }, labelled());
 }
 
 /** Show the header of the new file in place of the pictures, or the pictures again. */
@@ -793,7 +788,7 @@ function showAll() {
 
 /** One file after the other, or six at once. */
 function otherView() {
-  if (!together) return showGroup(group ?? filled([i]));
+  if (!together) return showGroup(group ?? filled([i]).sort((one, other) => one - other));
   const waiting = group.filter(n => isWaiting(files[n])),
     first = waiting.find(n => several.chosen.has(n)) ?? waiting[0] ?? group[0];
   group = null;
@@ -912,72 +907,18 @@ async function back() {
 
 const play = () => file?.frames > 1 && (view === "single" ? viewer.toggle() : showOther());
 
-const FOLDERS = {
-  renamed: "Folders and files receive new names.",
-  original: "Folders and files keep their original names, which may identify patients.",
-  "one folder": "All files go into one folder and receive new names.",
-};
+let copied = new Set(); // the files that were approved when the copies were last saved
+const saving = new Saving({
+  settled: () => changing.catch(() => {}),
+  written: () => {
+    copied = new Set(files.flatMap(({ status }, n) => (status === "approved" ? [n] : [])));
+    showDecision();
+  },
+});
 
-async function askWhatToSave() {
+function askWhatToSave() {
   viewer.pause();
-  await changing.catch(() => {});
-  const { approved, skipped, waiting, problems, withdrawn, scanners, dicom, preset, fields, to, labels, ...setup } =
-    await askJson("before_saving");
-  get("saving-what").textContent = `${count(approved, "approved file")} will be written to:`;
-  get("saving-not").textContent =
-    `Not written: ${count(skipped, "skipped file")}, ${count(waiting, "file")} not yet reviewed, and ${count(problems, "file")} that cannot be processed.${withdrawn ? ` To be removed from the output folder: ${count(withdrawn, "earlier copy", "earlier copies")} of files that are no longer approved.` : ""}`;
-  get("saving-to").textContent = to;
-  get("saving-setup").textContent = [
-    FOLDERS[setup.folders],
-    setup.keeps_text && "Text was not removed from the images.",
-    setup.keeps_outside && "The area around the scan was not removed.",
-  ]
-    .filter(Boolean)
-    .join(" ");
-  get("saving-fields").hidden = !dicom;
-  get("saving-fields").textContent =
-    `DICOM metadata, as selected in Setup: ${preset}. Kept: ${fields.length ? fields.join("; ") : "none of the optional fields"}.${scanners.length ? ` Scanner names that will be in the files: ${scanners.join(", ")}.` : ""}`;
-  showLabelsToSave(labels, approved);
-  // Also without any approved file: a copy in which a name was found must not stay
-  get("saving-yes").disabled = !approved && !withdrawn;
-  get("saving").showModal();
-}
-
-async function save() {
-  get("saving").close();
-  viewer.pause();
-  const { summary, fields, folder } = await waitFor(["Writing de-identified copies"], askJson("save", { json: {} }));
-  copied = new Set(files.flatMap(({ status }, n) => (status === "approved" ? [n] : [])));
-  showDecision();
-  get("saved-to").textContent = folder;
-  get("saved-text").textContent = summary;
-  get("saved-fields").textContent = fields;
-  showLastSearch({ over: false, total: 0 });
-  get("saved-now").showModal();
-  const mine = ++saves;
-  followLastSearch(state => {
-    if (mine === saves) showLastSearch(state);
-  });
-}
-
-let saves = 0,
-  copied = new Set(); // the files that were approved when the copies were last saved
-
-function showLastSearch({ done, total, over, clean, found }) {
-  get("saved-title").textContent =
-    over && !clean ? "Copies saved: findings require review" : "De-identified copies saved";
-  get("last-search").textContent = over
-    ? `Residual-identifier check of the new files:\n${found}`
-    : `Residual-identifier check in progress${total ? `: ${done} of ${total}` : ""}. Do not share the new files before the result is available. Other work can continue.`;
-  get("last-search").classList.toggle("quiet", !over);
-  const saved = get("saved-now");
-  if (over && !saved.open)
-    tell(
-      clean
-        ? "Residual-identifier check of the new files completed."
-        : "The residual-identifier check has findings in the new files.",
-      { problem: !clean, action: ["Show", () => saved.showModal()] },
-    );
+  return saving.ask();
 }
 
 // ---- mouse and keys
@@ -1033,14 +974,6 @@ get("moving").onclick = () => showMoving(true);
 get("still").onclick = () => showMoving(false);
 get("help-button").onclick = help;
 get("save").onclick = () => attempt(askWhatToSave);
-get("saving-no").onclick = () => get("saving").close();
-get("saving-yes").onclick = () => attempt(save);
-get("open-folder").onclick = () =>
-  attempt(async () => {
-    const { opens } = await askJson("show_folder", { json: {} });
-    if (!opens) tell("This computer has no file manager to open. The folder is named in this window.", { problem: true });
-  });
-get("go-back").onclick = () => get("saved-now").close();
 giveKeysTo(() => get(together ? "several" : isInspecting() ? "metadata" : "stage"));
 
 document.addEventListener("keydown", event => {

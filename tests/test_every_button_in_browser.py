@@ -249,6 +249,18 @@ def test_folders_of_the_front_page(visit, clean_scans, tmp_path):
     expect(page.locator("#to")).to_have_value(str(tmp_path / "results"))
 
 
+def test_an_error_about_a_folder_ends_with_the_next_folder(visit, raw_scans, tmp_path):
+    page = visit(StartPage(tmp_path))
+    visit.expected = "400"
+    page.locator("#from").fill(str(tmp_path / "absent"))
+    page.locator("#from").press("Tab")
+    expect(page.locator("#message.visible")).to_contain_text("does not exist")
+    page.locator("#from").fill(str(raw_scans))
+    page.locator("#from").press("Tab")
+    expect(page.locator("#found")).to_contain_text("file")
+    expect(page.locator("#message.visible")).to_have_count(0)
+
+
 def test_the_metadata_to_keep_and_what_happens_to_the_rest(visit, raw_scans, tmp_path):
     front = StartPage(tmp_path)
     page, folder = visit(front), shutil.copytree(raw_scans, tmp_path / "scans")
@@ -264,10 +276,10 @@ def test_the_metadata_to_keep_and_what_happens_to_the_rest(visit, raw_scans, tmp
     expect(said).to_contain_text("different fields in your 2 DICOM files")
 
     def numbers():
-        return [int(n) for n in re.findall(r"(\d+) (?:different|removed|replaced|kept)", said.text_content())]
+        return [int(n) for n in re.findall(r"(\d+) (?:different|removed|replaced|kept|about)", said.text_content())]
 
-    total, removed, replaced, kept = numbers()
-    assert total == removed + replaced + kept and removed > kept
+    total, removed, replaced, kept, about_the_format = numbers()
+    assert total == removed + replaced + kept + about_the_format and removed > kept
     page.locator("#see summary").click()
     lists = page.locator("#fates ul")
     expect(lists.nth(0)).to_contain_text("Patient's Sex")

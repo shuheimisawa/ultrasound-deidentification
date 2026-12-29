@@ -1,6 +1,6 @@
 # Measurements
 
-Each section names the script or test behind its numbers, or states how they were obtained otherwise. System:
+Each section names the script or test behind its numbers, or states that these are not in the repository. System:
 Ryzen 9 9900X (12 cores), RTX 5080, Ubuntu 26.04, Python 3.12, December 2026.
 
 *CI* is the confidence interval.
@@ -348,9 +348,22 @@ files of the University of Iowa named below, which were used for no training.
 
 ## Processing time and memory
 
-**De-identification** of a cine loop of 200 frames with 1024 x 768 pixels, uncompressed, on the CPU only: 20 ms per
-frame to read the file and to detect the region and the text (15 ms with the previous text network), and 3 ms to write
-and check the de-identified file.
+**De-identification.** `scripts/measure_speed.py` opens a folder, approves every file without a look, writes the copies to
+a temporary folder and checks them. Without a folder, it makes 4 cine loops of 200 frames and 40 images, all uncompressed
+with 1024 x 768 pixels. On the processor only, version 0.2.1:
+
+```bash
+uv run python scripts/measure_speed.py FOLDER
+```
+
+| Step | 4 cine loops and 40 images, two runs | One cine loop of 200 frames | Highest memory |
+|---|---:|---:|---:|
+| Read the files, detect the region and the text | 20 and 22 ms per frame | 18 ms per frame | 1.7 GB |
+| Write the copies, and compare each with what was approved | 1.3 and 1.4 ms per frame | 1.4 ms per frame | 0.8 GB |
+| Search the copies for residual identifiers | 18 ms per frame | 17 ms per frame | 1.2 GB |
+
+The last step looks for text in every frame of the copies once more, so it takes almost as long as the first. In the app,
+it runs in the background after saving.
 
 **With a graphics card.** 40 cine loops and images from scanners, chosen at random, with 2,168 frames in total, on the
 computer above, timed by a script that is not in the repository. The two runs with the card differed by less than 10%;

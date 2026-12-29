@@ -1023,6 +1023,17 @@ def test_the_images_are_as_large_as_the_screen_allows(visit, tmp_path, size):
     assert missing_room(page) > 0
 
 
+def test_more_images_than_the_screen_holds_are_not_tiny(visit, tmp_path):
+    for i in range(150):
+        cv2.imwrite(str(tmp_path / f"{i}.png"), np.full((6, 8), 90, np.uint8))
+    page = visit(start.StartPage(tmp_path), (1280, 700))
+    page.locator("#from").fill(str(tmp_path))
+    page.locator("#from").press("Tab")
+    page.locator("#view").click()
+    expect(page.locator("#images-there button")).to_have_count(150)
+    assert missing_room(page) > 0 and page.locator("#images-there button").first.bounding_box()["width"] >= 180
+
+
 def test_original_scans_at_a_glance_without_their_names(visit, raw_scans):
     page = visit(start.StartPage(raw_scans))
     page.locator("#from").fill(str(raw_scans))
@@ -1193,6 +1204,18 @@ def test_all_files_of_the_deidentification_at_once(visit, raw_scans, tmp_path):
     expect(page.locator("#all-of-them")).to_be_hidden()
     page.keyboard.press("Escape")  # back to the six files
     page.wait_for_selector("body.several")
+
+
+def test_all_files_are_as_large_as_the_slider_says(visit, raw_scans):
+    """Every image is a button, and the buttons of this page have a height of their own: all images once had it, too."""
+    page = visit(CleanPage(load_files(raw_scans)))
+    page.wait_for_selector("body[data-group='0 1 2 3']")
+    page.keyboard.press("a")
+    slider, image = page.locator("#image-size"), page.locator("#images-there button").first
+    for size in (int(slider.input_value()), 100, 400):
+        slider.fill(str(size))
+        box = image.bounding_box()
+        assert box["width"] >= size >= 100 and box["height"] == pytest.approx(box["width"] * 3 / 4, abs=1)
 
 
 def test_files_that_arrive_later_join_the_overview(visit, raw_scans, tmp_path, monkeypatch):

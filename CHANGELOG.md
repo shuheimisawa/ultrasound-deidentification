@@ -2,6 +2,17 @@
 
 Tested on Linux: every version. Tested last on Windows and macOS: the state of 2026-12-27, before labels were added.
 
+## 0.3.1 (2026-12-29)
+
+**Fixed**
+
+- In the review, *All* showed every file only 53 pixels wide, and *Size* did not change that. They fill the screen again.
+
+**Changed**
+
+- If there are too many files or images for one screen, *All* and *View all images* begin with images of at least 180
+  pixels instead of 100.
+
 ## 0.3.0 (2026-12-29)
 
 One patient whose scans come in several sessions stays one patient: in a longitudinal study, or if half of an exam is

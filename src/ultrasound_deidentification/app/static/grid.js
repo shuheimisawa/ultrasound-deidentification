@@ -1,11 +1,12 @@
 // Many small images on one screen: a dialog as large as the window. At first, they are as large as they can be while
-// all of them are visible at once.
+// all of them are visible at once, or of a size that is easy to look at if there are too many for that.
 import { get, make } from "./common.js";
 
 const SMALLEST = 56,
   LARGEST = 420,
   USUAL = 260; // pixels, width of an image
-const FEWEST = 100; // the same if they do not all fit: smaller ones show nothing
+const FEWEST = 100, // the same at least, to have all of them on the screen: smaller ones show nothing
+  SCROLLED = 180; // and if they do not all fit
 const GAP = 6,
   HEADING = 52,
   SIDE = 24,
@@ -74,7 +75,7 @@ function resize(size) {
   get("images-there").style.setProperty("--size", `${size}px`);
 }
 
-/** The largest size at which all images are on the screen at once. */
+/** The largest size at which all images are on the screen at once, if there is one. */
 function fitting(groups) {
   const box = get("images-there"),
     width = box.clientWidth - 2 * SIDE,
@@ -88,8 +89,8 @@ function fitting(groups) {
       0,
     );
   };
-  for (let size = USUAL; size > FEWEST; size -= 4) if (needed(size) <= height) return size;
-  return FEWEST;
+  for (let size = USUAL; size >= FEWEST; size -= 4) if (needed(size) <= height) return size;
+  return SCROLLED;
 }
 
 /**

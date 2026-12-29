@@ -603,11 +603,12 @@ def _first_look(
 ) -> _FirstLook:
     """Steps 1 to 3 of `_open`. `before`: the stamp of the file. `files` closes the picture later."""
     digest = digest_of(path)
-    if kind == "DICOM" and (modality := str(header_of(path).get("Modality") or "")) not in ULTRASOUND:
+    header = header_of(path) if kind == "DICOM" else None
+    if header is not None and (modality := str(header.get("Modality") or "")) not in ULTRASOUND:
         # The clean copy says that it is ultrasound, which must be true
         what = f" ({modality})" if modality in ("CR", "CT", "DX", "MG", "MR", "NM", "PT", "RF", "XA") else ""
         raise FileProblem(f"its header specifies another modality{what}, not ultrasound")
-    picture = files.enter_context(opened(path, kind, waits=False))
+    picture = files.enter_context(opened(path, kind, waits=False, header=header))
     if stamp(path) != before:
         raise FileProblem(CHANGING)
     brightest = overview(picture.frames, BRIGHTEST)

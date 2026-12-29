@@ -137,7 +137,8 @@ can open the folder from Python 3.12.4 on; with earlier versions, it has the per
 The app runs only on the local computer. Its server listens on 127.0.0.1, responds only to requests with the random key
 in the address, and instructs the browser to store no copies and to load nothing from other sources. During
 de-identification, messages mask the names of files, because terminals and log files store them. The optional package
-for graphics cards reports its use to Microsoft on Windows; the program switches this off.
+for graphics cards reports its use to Microsoft on Windows, and OpenVINO, which runs the text detection, can report its
+use to Google; the program switches both off.
 
 Outside the two folders, the program saves two files in the settings folder of the user:
 `~/.config/ultrasound-deidentification` on Linux, `~/Library/Application Support/ultrasound-deidentification` on macOS

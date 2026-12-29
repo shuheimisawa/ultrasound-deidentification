@@ -114,7 +114,7 @@ automatically: `search.fingerprint` changes with both files.
 ### On a graphics card
 
 `graphics.run` runs both networks on an NVIDIA card if the packages of `ultrasound-deidentification[gpu]` are installed.
-Otherwise it returns `None`, and OpenCV runs them on the processor, as on every Mac. The files of the networks are the
+Otherwise it returns `None`, and they run on the processor, as on every Mac. The files of the networks are the
 same. Loading happens in the background, and the processor works until it is finished. Three rules keep the result the
 same (`test_graphics.py`):
 
@@ -122,6 +122,17 @@ same (`test_graphics.py`):
   example in which there is something to find.
 - After any error, or a score that is no number, the processor does that picture and all later ones.
 - With *Text* switched off, the text network is not loaded onto the card either.
+
+### On the processor
+
+Without a card, `processor.run` runs the text network with OpenVINO, in about half the time of OpenCV. The package is
+installed on Linux and Windows with a 64-bit Intel or AMD processor and Python 3.11 or later. Everywhere else, and after
+any error, OpenCV does it. The same rules apply as for the card (`test_processor.py`): the same scores for the drawn
+example first, and OpenCV for all pictures after an error or a score that is no number. Two more:
+
+- The region network stays with OpenCV. With OpenVINO, one of the regions in a test moved by 6 pixels.
+- OpenVINO can report its use to Google Analytics, with the package `openvino-telemetry` that is installed with it. The
+  program keeps that package from being loaded.
 
 ### A missing or damaged network
 
@@ -136,7 +147,7 @@ same (`test_graphics.py`):
 |---|---|---|
 | Files are opened | thread pool in `deidentify._Opening.run` | at most 32 files open (`FILES`); `_Room` admits a file only while the frames of all open files, the largest not counted, fit into `LOOKS` bytes until the region is known, and into `ROOM` bytes while the file waits for the text search |
 | Files without room for that wait are closed, and opened once more for the text search | `_Opening._search_the_most_urgent`, 3 threads (`SEARCHES`) | the file that is due first. So nobody waits for the search of one file to see the next one, also with recordings of 500 MB |
-| Files are decoded, and both networks run | `text_search.networks`, 2 or 3 threads (`NETWORKS`), each with its own networks, or up to 4 (`WITH_CARD`) that share those on a graphics card | the task that is due first: the region of the next 11 files (`AHEAD`), then the text of the file on the screen and those after it, then the text of files that the person has passed |
+| Files are decoded, and both networks run | `text_search.networks`, 2 or 3 threads (`NETWORKS`), each with its own networks of OpenCV, or up to 4 (`WITH_CARD`) that share those on a graphics card. With OpenVINO, they share one text network, which does one picture at a time with all cores | the task that is due first: the region of the next 11 files (`AHEAD`), then the text of the file on the screen and those after it, then the text of files that the person has passed |
 | Files reach the session | `Session.arrived` | in the order of the folder; a file arrives when its region is known, before its text |
 | Text of a file is known | `Session.searched`, or `Session.not_searched` after an error | any order; `Session.news` tells the page |
 | Decisions are saved | `Session._save_decisions`, with every decision. `tables.Ledger` adds one line about the files that changed to `PRIVATE_review_decisions_changes.jsonl`, so this takes as long with 20,000 files as with 20. At the start and the end of a review, and after another tab has written, everything is written to `PRIVATE_review_decisions.json` anew | regions and text found, in `PRIVATE_found.json`, and labels, in `PRIVATE_labels.json`, are saved in the same way |
@@ -291,7 +302,7 @@ determines what is approved.
 | Part | Start here | Further modules |
 |---|---|---|
 | Shared | `config.py`: shared types, and the number of usable cores | `files.py` reads images and videos, `decoder.py` decodes rare DICOM formats in a separate process, `tables.py` reads and writes tables, `pictures.py` draws contours, `geometry.py` sector and its table `fans.csv` |
-| De-identification | `deidentify.py`: use from Python; `session.py`: files and decisions | `item.py` one file, `reel.py` the frames of the file on the screen, `originals.py` lists and opens the originals, `search.py` saved results of the detection, `find_area.py` and `fit_area.py` retained region, `whole_top.py` its upper border, `text_search.py` burned-in text, `graphics.py` runs both networks on a graphics card, `labels.py` the labels that a person gives, and their table, `label_reader.py` compares text on the image with them, `clean_copies.py` writes the copies, `_slicer/dicom_header.py` new header, `_slicer/image_area.py` corners and pixels of a region, and the rules for finding one, `_slicer/annotation_file.py` regions from SlicerUltrasound, `who_is_who.py` new names and private table, `known_patients.py` the patients of earlier sessions on this computer, `output_folders.py` the folders of the output and their new names, `names.py` file names without identifiers |
+| De-identification | `deidentify.py`: use from Python; `session.py`: files and decisions | `item.py` one file, `reel.py` the frames of the file on the screen, `originals.py` lists and opens the originals, `search.py` saved results of the detection, `find_area.py` and `fit_area.py` retained region, `whole_top.py` its upper border, `text_search.py` burned-in text, `graphics.py` runs both networks on a graphics card, `processor.py` the text network on the processor, `labels.py` the labels that a person gives, and their table, `label_reader.py` compares text on the image with them, `clean_copies.py` writes the copies, `_slicer/dicom_header.py` new header, `_slicer/image_area.py` corners and pixels of a region, and the rules for finding one, `_slicer/annotation_file.py` regions from SlicerUltrasound, `who_is_who.py` new names and private table, `known_patients.py` the patients of earlier sessions on this computer, `output_folders.py` the folders of the output and their new names, `names.py` file names without identifiers |
 | Residual-identifier check | `privacy_check.py`: the check, and the field report | `hidden_parts.py` parts of a file that no viewer displays |
 | App | `app/server.py`: web server, `app/start.py`: front page | `app/clean.py` the page for the review. Parts: `app/folders.py`, `app/folder_window.py`, `app/gallery.py`, `app/header_fields.py`, `app/inspection.py` the header of a new file before it is saved, `app/last_search.py` |
 | Pages | `app/static/start.js`, `app/static/clean.js` | no external libraries and no build step. `app/static/fields.js` metadata and `app/static/output.js` images and folders and `app/static/lists.js` the lists of labels on the front page, which `app/label_lists.py` keeps in the settings folder of the user, `app/static/viewer.js` one file on the screen, `app/static/labels.js` its labels, `app/static/inspect.js` its new header, `app/static/saving.js` the windows before and after an export, `app/static/several.js` six at once, `app/static/kept.js` draws the retained region, `app/static/common.js` requests to the server, `app/static/unsupported.js` the message of a browser that cannot run the others. The other scripts each draw one part of a page |

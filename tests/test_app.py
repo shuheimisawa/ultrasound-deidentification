@@ -611,9 +611,10 @@ def test_a_chosen_folder_is_looked_at_once(raw_scans, tmp_path, monkeypatch):
     page.read_fields(str(scans))
     when(lambda: page.fields()["over"])
     assert (page.fields()["done"], page.fields()["dicom"], page.fields()["unread"]) == (6, 3, 0)
-    # Without an ending, a file has to be opened to see what it is. pydicom opens it for the header in its own way
     assert len(walks) == 1
-    assert max(Counter(path for path in opened if path in files).values()) == 1
+    for path, times in Counter(path for path in opened if path in files).items():
+        # Once for the header. Without an ending, a file also has to be opened to see what it is
+        assert times <= (1 if Path(path).suffix else 2)
     page.read_fields(str(scans))  # asked again later, when there can be other files
     assert len(walks) == 2
 

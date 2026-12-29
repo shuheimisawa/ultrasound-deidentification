@@ -844,3 +844,42 @@ def test_two_threads_can_write_the_same_file_at_the_same_time(tmp_path):
         list(pool.map(write, "abcd"))  # raises what went wrong in a thread
     content = path.read_text()
     assert len(content) == 5000 and len({*content}) == 1 and [*tmp_path.iterdir()] == [path]
+
+
+@pytest.mark.parametrize("syntax", ["implicit", "explicit"])
+@pytest.mark.parametrize(
+    ("colour", "n_frames", "order"), [(False, 1, None), (False, 5, None), (True, 3, 0), (True, 3, 1)]
+)
+def test_uncompressed_frames_are_those_of_pydicom(tmp_path, syntax, colour, n_frames, order):
+    rows, columns = 21, 33  # an odd number of bytes
+    shape = (n_frames, rows, columns, 3) if colour else (n_frames, rows, columns)
+    shown = np.random.default_rng(3).integers(0, 256, shape, np.uint8)
+    file = pydicom.Dataset()
+    file.file_meta = pydicom.dataset.FileMetaDataset()
+    file.file_meta.TransferSyntaxUID = ImplicitVRLittleEndian if syntax == "implicit" else ExplicitVRLittleEndian
+    file.SOPClassUID, file.SOPInstanceUID = "1.2.840.10008.5.1.4.1.1.3.1", pydicom.uid.generate_uid()
+    file.Rows, file.Columns, file.NumberOfFrames = rows, columns, n_frames
+    file.SamplesPerPixel, file.PhotometricInterpretation = (3, "RGB") if colour else (1, "MONOCHROME2")
+    file.BitsAllocated = file.BitsStored = 8
+    file.HighBit, file.PixelRepresentation = 7, 0
+    if order is not None:
+        file.PlanarConfiguration = order
+    stored = np.moveaxis(shown, -1, 1) if order else shown
+    file.PixelData = stored.tobytes() + b"\0" * (stored.size % 2)
+    file.save_as(path := tmp_path / "scan.dcm", enforce_file_format=True)
+
+    assert np.array_equal(read_dicom(path, colour=colour).frames, shown)
+    assert np.array_equal(read_dicom(path, colour=colour, only=n_frames - 1).frames, shown[-1:])
+    assert np.array_equal(pydicom.dcmread(path).pixel_array.reshape(shape), shown)
+
+
+def test_the_header_is_not_read_again_for_every_step(tmp_path, monkeypatch):
+    """With small images, that took half of the time to open a folder. Once for the plan, once for the work."""
+    from test_cleaning import dicom
+
+    dicom(tmp_path / "scans" / "a.dcm", 1)
+    read, real = [], pydicom.dcmread
+    monkeypatch.setattr(pydicom, "dcmread", lambda file, *more, **how: read.append(file) or real(file, *more, **how))
+    session = load_files(tmp_path / "scans", remove_text=False)
+    assert len(session.items) == 1
+    assert len(read) <= 2

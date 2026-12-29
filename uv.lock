@@ -1299,6 +1299,37 @@ wheels = [
 ]
 
 [[package]]
+name = "openvino"
+version = "2026.5.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "openvino-telemetry" },
+]
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/da/1b/00c873440a7f4ff2f5b4ea660da005d2c4965d49d37861a1b0ed766981e6/openvino-2026.5.1-23908-cp311-cp311-manylinux_2_28_x86_64.whl", hash = "sha256:edbdf0c106b3bd6c303efb890994cb3c9e5d603c0b694aa4b5e18f7205ac99e6", size = 60598053, upload-time = "2026-12-09T15:02:10.391Z" },
+    { url = "https://files.pythonhosted.org/packages/c1/02/ffe17492fab61ad4de51874a8821ec4eda88113547c6467b8229eba28105/openvino-2026.5.1-23908-cp311-cp311-win_amd64.whl", hash = "sha256:f5a3de8eca410d150e807a40118e67331b0053e133a375dfce87dc8b7aa914fb", size = 87595689, upload-time = "2026-12-09T15:02:23.185Z" },
+    { url = "https://files.pythonhosted.org/packages/f3/ff/3a5d14755dd0ff549544f1119981d47d4bf1f26a7dac54f79be0b1c4a283/openvino-2026.5.1-23908-cp312-cp312-manylinux_2_28_x86_64.whl", hash = "sha256:e5861b1d6cc8ad199fe47700a5fe30b181d33363c8ad01663ee76f414b558d00", size = 60610081, upload-time = "2026-12-09T15:02:34.381Z" },
+    { url = "https://files.pythonhosted.org/packages/ae/4f/8f8da7581d2e96dff8f372cc5fc452799a407789e7a0922abf4e702a2896/openvino-2026.5.1-23908-cp312-cp312-win_amd64.whl", hash = "sha256:4820625a8b4e1070738ada559b0007200e6942fd73694102cef897397a1aa969", size = 87603817, upload-time = "2026-12-09T15:02:49.809Z" },
+    { url = "https://files.pythonhosted.org/packages/96/64/af9e527e236ab98e420230743bded3dcb059e6d11f244e928982a4b1689a/openvino-2026.5.1-23908-cp313-cp313-manylinux_2_28_x86_64.whl", hash = "sha256:8a237a208e312063189f97240c7f706382c6e5044ea5d30a0fc1c0ffe7df2d06", size = 60611128, upload-time = "2026-12-09T15:03:06.36Z" },
+    { url = "https://files.pythonhosted.org/packages/07/45/5d3717a5400f50923584d3ee2c4a18bc637965d2ce535e71f9e29cce94b2/openvino-2026.5.1-23908-cp313-cp313-win_amd64.whl", hash = "sha256:1640e3b5c5c9b43c74ad75b6bd04da657b1302f3bab6cdb46372b3a362bb6b6d", size = 87603846, upload-time = "2026-12-09T15:03:24.195Z" },
+    { url = "https://files.pythonhosted.org/packages/84/2b/cf1ae84b3c967e322924f6188c28ce1664f19a0b09cac62675c649e3077e/openvino-2026.5.1-23908-cp314-cp314-manylinux_2_28_x86_64.whl", hash = "sha256:709dbaabd833f09168af59236409db0862e2a825b028de3c0bcdc5f48a4a1ac8", size = 60613001, upload-time = "2026-12-09T15:03:38.904Z" },
+    { url = "https://files.pythonhosted.org/packages/46/e0/22e38189a99b222740fc43e64bd2ddb8f53d42be131b5a9f74b153e0ad80/openvino-2026.5.1-23908-cp314-cp314-win_amd64.whl", hash = "sha256:77ffbdfc64d50c2fe8a003d2b138a2d65b937f542bf8fcaa7f7a0fb5d8d7f592", size = 87605469, upload-time = "2026-12-09T15:03:57.278Z" },
+    { url = "https://files.pythonhosted.org/packages/dd/09/0b4808395a2cab2447e9bb13d4f36f0163d46711a21341b3816ce178041c/openvino-2026.5.1-23908-cp314-cp314t-manylinux_2_28_x86_64.whl", hash = "sha256:a603dabd766b5f5feb2e95932a5e04726bb953e8dbab1de63ef5e1ec8cf49c8c", size = 60657364, upload-time = "2026-12-09T15:04:10.85Z" },
+    { url = "https://files.pythonhosted.org/packages/da/3d/ca51eab75cbd8bdd30321d1d600b70b97568f1b279f17b122724389ec0f2/openvino-2026.5.1-23908-cp314-cp314t-win_amd64.whl", hash = "sha256:b2a957a4740d15d6021fc3ce8ef8f4f6f5f03b6bb5527069f377fe5f103bc016", size = 87771283, upload-time = "2026-12-09T15:04:28.778Z" },
+]
+
+[[package]]
+name = "openvino-telemetry"
+version = "2026.5.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/a2/bf/76920d5b652e4a7274f4d63e1e12daf2c8265ead36bba02be81563513c0a/openvino_telemetry-2026.5.1.tar.gz", hash = "sha256:52524b9c3b483c2fa78c9d542f4a181f26edeef6a07a21d0690a91e4eb7da1aa", size = 21709, upload-time = "2026-12-02T09:43:45.085Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/ce/1b/9d0d1df4de2a1980a79568a7f2609a75c905112b6af3bd184ae5e548696e/openvino_telemetry-2026.5.1-py3-none-any.whl", hash = "sha256:84f5bebf40a70fd442c78fdd7b2c62087cee05594610c538c85917819a6a65cf", size = 28071, upload-time = "2026-12-02T09:43:44.161Z" },
+]
+
+[[package]]
 name = "packaging"
 version = "26.4"
 source = { registry = "https://pypi.org/simple" }
@@ -1751,6 +1782,7 @@ dependencies = [
     { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "opencv-python-headless", version = "5.0.0.93", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'darwin'" },
     { name = "opencv-python-headless", version = "5.1.0.95", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'darwin'" },
+    { name = "openvino", marker = "python_full_version >= '3.11' and ((platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32'))" },
     { name = "pillow", version = "12.3.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "pillow", version = "13.0.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "pydicom" },
@@ -1783,6 +1815,8 @@ requires-dist = [
     { name = "onnxruntime-gpu", extras = ["cuda", "cudnn"], marker = "python_full_version >= '3.11' and platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'gpu'", specifier = ">=1.32" },
     { name = "opencv-python-headless", marker = "sys_platform != 'darwin'", specifier = ">=4.11" },
     { name = "opencv-python-headless", marker = "sys_platform == 'darwin'", specifier = ">=4.11,<5.1" },
+    { name = "openvino", marker = "python_full_version >= '3.11' and platform_machine == 'x86_64' and sys_platform == 'linux'", specifier = ">=2026.5" },
+    { name = "openvino", marker = "python_full_version >= '3.11' and platform_machine == 'AMD64' and sys_platform == 'win32'", specifier = ">=2026.5" },
     { name = "pillow", specifier = ">=10.2" },
     { name = "pydicom", specifier = ">=3.0" },
     { name = "python-gdcm", specifier = ">=3.0.25" },

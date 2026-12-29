@@ -25,6 +25,11 @@ de-identified today and the other half tomorrow.
 - New folders are numbered after those that the output folder has from other input folders. Before, `folder_01` could
   hold scans of two input folders.
 - The names of patients from output folders of earlier versions are known once their input folder was opened again.
+- Without a graphics card, text detection takes about half the time per picture on Linux and Windows. It runs with
+  OpenVINO there, a new package of about 180 MB that `uv sync` installs. It has to give the same scores as before, or
+  OpenCV does the work as in earlier versions.
+- The header of a DICOM file is read twice when it is opened, and no longer seven times. Folders with many small images
+  open faster.
 
 **Known limitation**
 

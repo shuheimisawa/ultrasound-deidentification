@@ -25,7 +25,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from ultrasound_deidentification import graphics
+from ultrasound_deidentification import graphics, processor
 from ultrasound_deidentification.config import CORES
 
 MODEL = Path(__file__).parent / "_models" / "burned_in_text.onnx"
@@ -313,7 +313,12 @@ def _score(picture: np.ndarray, width: int, height: int, change: np.ndarray | No
 
 def _answer(seen: np.ndarray) -> np.ndarray:
     """The scores of the network for what `_as_seen` gives."""
-    if (score := graphics.run(MODEL, seen, lambda: _with_text(seen)) if is_usable() else None) is None:
+    score = None
+    if is_usable():
+        for engine in (graphics, processor):  # the fastest first
+            if (score := engine.run(MODEL, seen, lambda: _with_text(seen))) is not None:
+                break
+    if score is None:
         network = _network()
         network.setInput(seen)
         score = network.forward()

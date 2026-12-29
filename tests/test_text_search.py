@@ -14,7 +14,7 @@ import pytest
 from matplotlib import font_manager
 from PIL import Image, ImageDraw, ImageFont
 
-from ultrasound_deidentification import text_search
+from ultrasound_deidentification import processor, text_search
 from ultrasound_deidentification.text_search import (
     NETWORKS,
     _joined,
@@ -225,6 +225,7 @@ def test_the_networks_are_shared_and_end_with_the_search():
 def test_large_pictures_are_searched_one_at_a_time_and_leave_no_memory_behind(monkeypatch):
     """For a photo of 12 million pixels, a network takes 1.5 GB and kept them. Three threads with one each took the
     memory of a small computer."""
+    monkeypatch.setattr(processor, "_is_off", True)
     photo, screen = np.zeros((1200, 2200), np.uint8), np.zeros((300, 400), np.uint8)
     assert text_boxes(photo) == [] and not hasattr(text_search._own, "network")
     assert text_boxes(screen) == [] and hasattr(text_search._own, "network")
@@ -260,6 +261,8 @@ def test_large_pictures_are_searched_one_at_a_time_and_leave_no_memory_behind(mo
 def test_a_large_picture_that_fails_leaves_no_memory_behind(monkeypatch):
     """After the memory ran out in the middle of a photo, the thread kept what its network had taken until then: 430 MB
     more, for every file that followed."""
+
+    monkeypatch.setattr(processor, "_is_off", True)
 
     def fails(seen: np.ndarray) -> np.ndarray:
         text_search._network()

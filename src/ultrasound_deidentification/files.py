@@ -165,10 +165,9 @@ def preview(path: Path) -> np.ndarray:
     """The middle frame of a file as `as_shown` gives it, without opening the other frames of a video."""
     kind = content_type(path)
     if kind in DICOM_TYPES:
-        import pydicom
-
-        n_frames = int(pydicom.dcmread(path, stop_before_pixels=True).get("NumberOfFrames") or 1)
-        return as_shown(read_dicom(path, colour=True, only=n_frames // 2))[0]
+        header = read_header(path)
+        n_frames = int(header.get("NumberOfFrames") or 1)
+        return as_shown(read_dicom(path, colour=True, only=n_frames // 2, header=header))[0]
     if kind in VIDEO_TYPES:
         with open_video(path) as video:
             video.set(cv2.CAP_PROP_POS_FRAMES, video.get(cv2.CAP_PROP_FRAME_COUNT) // 2)
@@ -324,17 +323,37 @@ def _gather(frames: Iterable[np.ndarray], expected: int, came: Came | None = Non
     return store[:n] if n else np.empty((0, 0, 0), np.uint8)
 
 
-def read_dicom(path: Path, colour: bool = False, only: int | None = None, came: Came | None = None) -> Pixels:
-    """A DICOM file, whatever its name. `only`: the number of a single frame, from 0, to open just this one.
+def read_header(path: Path) -> Dataset:
+    """The header of a DICOM file. Its attribute `pixels_at` says where in the file the field with the pictures begins.
+
+    Whoever needs more of the file passes it on: with small images, most of the time to open them went into reading the
+    same header up to seven times.
+    """
+    import pydicom
+
+    with path.open("rb") as content:
+        header = pydicom.dcmread(content, stop_before_pixels=True)
+        header.pixels_at = content.tell()
+    return header
+
+
+def read_dicom(
+    path: Path,
+    colour: bool = False,
+    only: int | None = None,
+    came: Came | None = None,
+    header: Dataset | None = None,
+) -> Pixels:
+    """A DICOM file, whatever its name. `only`: the number of a single frame, from 0, to open just this one. `header`:
+    what `read_header` gives for it, if that is known already.
 
     `came` is called after each frame with those that are ready to be shown by then, from the first one on. None of
     them, as long as their brightness depends on what is still to come.
     """
-    import pydicom
     from pydicom.pixels import apply_color_lut
 
     try:
-        file = pydicom.dcmread(path, stop_before_pixels=True)
+        file = read_header(path) if header is None else header
         _refuse_volume(path, file)
         shown_as = file.PhotometricInterpretation
         is_colour = getattr(file, "SamplesPerPixel", 1) == 3
@@ -421,22 +440,28 @@ def _wrong_number(path: Path, header: Dataset, opened: int) -> str:
     expected, may_differ = int(header.get("NumberOfFrames") or 1), holds_video(header.file_meta.TransferSyntaxUID)
     if opened + may_differ < expected:  # some programs count the frames of an MPEG video one too high
         return CUT_OFF.format(expected, opened)
-    inside = _pictures_inside(path)
+    inside = _pictures_inside(path, header)
     return MORE_FRAMES.format(inside, opened) if inside > opened else ""
 
 
-def _pictures_inside(path: Path) -> int:
+def _length_of_pixels(content: BinaryIO, header: Dataset) -> int | None:
+    """How long the field with the pictures says it is. `content` is at its first picture then. None if something else
+    is there, as in a file with the other order of bytes, or in one that is compressed as a whole."""
+    content.seek(header.pixels_at)
+    if content.read(4) != b"\xe0\x7f\x10\x00":  # PixelData
+        return None
+    return int.from_bytes(content.read(4 if header.file_meta.TransferSyntaxUID.is_implicit_VR else 8)[-4:], "little")
+
+
+def _pictures_inside(path: Path, file: Dataset) -> int:
     """How many frames the picture data of a DICOM file hold, whatever its header says. 0 if they do not show it."""
-    import pydicom
     from pydicom.encaps import parse_basic_offsets, parse_fragments
     from pydicom.uid import RLELossless
 
     with path.open("rb") as content:
-        file = pydicom.dcmread(content, stop_before_pixels=True)
         syntax = file.file_meta.TransferSyntaxUID
-        if content.read(4) != b"\xe0\x7f\x10\x00" or holds_video(syntax):  # PixelData, in the usual order of bytes
+        if holds_video(syntax) or (length := _length_of_pixels(content, file)) is None:
             return 0
-        length = int.from_bytes(content.read(4 if syntax.is_implicit_VR else 8)[-4:], "little")
         if not _is_compressed(syntax):
             return length // _expected_bytes(file, 1)
         try:
@@ -465,6 +490,9 @@ def _dicom_frames(path: Path, header: Dataset, only: int | None) -> Iterator[np.
         yield from islice(_dicom_video(path), first, last)
         return
     plain = not _is_compressed(syntax)
+    if plain and (start := _where_plain(path, header)):
+        yield from _plain_frames(path, header, start, first, last or int(header.get("NumberOfFrames") or 1))
+        return
     if not plain and syntax != RLELossless:
         yield from _coded_frames(path, header, first, last or int(header.get("NumberOfFrames") or 1))
         return
@@ -492,6 +520,36 @@ def _dicom_frames(path: Path, header: Dataset, only: int | None) -> Iterator[np.
         yield from islice(_run_length_frames(path), first + done, last)
 
 
+def _where_plain(path: Path, header: Dataset) -> int:
+    """Where the first picture begins, if all of them lie in the file as they are shown: gray or RGB, 8 bits, whole. 0
+    for all others, which pydicom opens."""
+    from pydicom.uid import ExplicitVRLittleEndian, ImplicitVRLittleEndian
+
+    kind = header.SamplesPerPixel, header.PhotometricInterpretation, header.get("PlanarConfiguration")
+    is_usual = kind[:2] in ((1, "MONOCHROME1"), (1, "MONOCHROME2")) or kind == (3, "RGB", 0)
+    bits = header.BitsAllocated, header.BitsStored, header.PixelRepresentation
+    syntax = header.file_meta.TransferSyntaxUID
+    if not is_usual or bits != (8, 8, 0) or syntax not in (ExplicitVRLittleEndian, ImplicitVRLittleEndian):
+        return 0
+    with path.open("rb") as content:
+        length, expected = _length_of_pixels(content, header), _expected_bytes(header)
+        # One more byte if the number is odd. A file that was cut off is shorter than it says
+        is_whole = length in (expected, expected + expected % 2) and path.stat().st_size >= content.tell() + expected
+        return content.tell() if is_whole and expected else 0
+
+
+def _plain_frames(path: Path, header: Dataset, start: int, first: int, last: int) -> Iterator[np.ndarray]:
+    size = _expected_bytes(header, 1)
+    shape = (header.Rows, header.Columns, 3)[: 2 + (header.SamplesPerPixel == 3)]
+    with path.open("rb") as content:
+        content.seek(start + first * size)
+        for _ in range(first, last):
+            frame = np.empty(shape, np.uint8)
+            if content.readinto(frame) != size:  # it has become shorter since
+                raise ValueError("the pixel data is incomplete")
+            yield frame
+
+
 def _coded_frames(path: Path, header: Dataset, first: int, last: int) -> Iterator[np.ndarray]:
     # JPEG and its relatives. Pillow opens the usual kinds ten times as fast as pydicom, and several frames at once
     from pydicom.uid import JPEGLossless, JPEGLosslessSV1
@@ -510,13 +568,11 @@ def _coded_frames(path: Path, header: Dataset, first: int, last: int) -> Iterato
 def _refuse_other_size(path: Path, header: Dataset) -> None:
     """Refuse compressed pictures of another size than the header says. pydicom and GDCM fill the rows of the header
     with the pixels as they come: a slanted picture, in which neither a person nor a network can read a name."""
-    import pydicom
     from pydicom.encaps import parse_basic_offsets, parse_fragments
 
     said = header.Rows, header.Columns, header.SamplesPerPixel
     with path.open("rb") as content:
-        pydicom.dcmread(content, stop_before_pixels=True)
-        content.read(12)  # the number of the field, its type and its length
+        content.seek(header.pixels_at + 12)  # after the number of the field, its type and its length
         try:
             parse_basic_offsets(content)
             starts = parse_fragments(content)[1]
@@ -551,7 +607,6 @@ def _coded_size(content: BinaryIO, start: int) -> tuple[int, int, int] | None:
 
 def _usual_frames(path: Path, header: Dataset, first: int, last: int) -> Generator[np.ndarray, None, int | None]:
     """The frames that Pillow opens without a doubt. Returns the number of the first that is damaged or unusual."""
-    import pydicom
     from pydicom.encaps import generate_frames
     from pydicom.uid import JPEG2000, JPEG2000Lossless, JPEGBaseline8Bit, JPEGLossless, JPEGLosslessSV1
 
@@ -572,8 +627,7 @@ def _usual_frames(path: Path, header: Dataset, first: int, last: int) -> Generat
     is_rgb = header.PhotometricInterpretation == "RGB"
     open_one = partial(_usual_picture, mode=mode, size=(header.Columns, header.Rows), is_rgb=is_rgb)
     with path.open("rb") as content, ThreadPoolExecutor(4) as pool:
-        pydicom.dcmread(content, stop_before_pixels=True)
-        content.read(12)  # the number of the field, its type and its length
+        content.seek(header.pixels_at + 12)  # after the number of the field, its type and its length
         frames = generate_frames(content, number_of_frames=int(header.get("NumberOfFrames") or 1))
         frames = islice(frames, first, last)
         while some := list(islice(frames, 16)):  # all at once would take the memory of a second video

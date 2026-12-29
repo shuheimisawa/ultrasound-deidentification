@@ -18,8 +18,9 @@ PUBLIC = {
 }
 # What every installation has. Anything else would be a new dependency of all users
 PACKAGES = {"PIL", "cv2", "nibabel", "numpy", "pydicom"}
-# Asked for only where it is there: for the folder window of the system, and for an NVIDIA graphics card
-ONLY_IF_THERE = {"tkinter", "onnxruntime"}
+# Asked for only where it is there: for the folder window of the system, for an NVIDIA graphics card, and for a faster
+# search on Linux and Windows
+ONLY_IF_THERE = {"tkinter", "onnxruntime", "openvino"}
 
 
 def imports_of(path: Path) -> set[str]:

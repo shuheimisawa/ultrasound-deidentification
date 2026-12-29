@@ -32,6 +32,7 @@ from ultrasound_deidentification.files import (
     file_type,
     open_video,
     read_dicom,
+    read_header,
     read_pixels,
 )
 from ultrasound_deidentification.who_is_who import digest_of
@@ -215,14 +216,17 @@ def room_if_big(size: float) -> Iterator[None]:
 
 
 @contextlib.contextmanager
-def opened(path: Path, kind: str, waits: bool = True, came: Came | None = None) -> Iterator[Picture]:
+def opened(
+    path: Path, kind: str, waits: bool = True, came: Came | None = None, header: Dataset | None = None
+) -> Iterator[Picture]:
     """The frames of a file. Only a few of the big ones are open at a time, see `room_if_big`.
 
     `waits`: False for a file that a person wants to see now. It is opened next to the one that is searched. `came`:
-    see `files.read_dicom`.
+    see `files.read_dicom`. `header`: of a DICOM file, if it was read already.
     """
-    header = header_of(path) if kind == "DICOM" else None
-    if (size := size_when_open(path, kind)) > LONGEST:
+    if kind == "DICOM" and header is None:
+        header = header_of(path)
+    if (size := size_when_open(path, kind, header)) > LONGEST:
         raise _too_long(f"{size / 1e9:.1f} GB when open, and the limit here is {LONGEST / 1e9:.1f} GB")
 
     def still_fits(frames: np.ndarray) -> None:  # not every video says how long it is, and some are longer
@@ -233,7 +237,7 @@ def opened(path: Path, kind: str, waits: bool = True, came: Came | None = None) 
 
     with room_if_big(size if waits else 0):
         if kind == "DICOM":
-            pixels = read_dicom(path, colour=True, came=still_fits)
+            pixels = read_dicom(path, colour=True, came=still_fits, header=header)
         else:
             if kind == "photo" and file_type(path) in (".tif", ".tiff", ".png"):
                 with Image.open(path) as file:
@@ -272,7 +276,7 @@ def header_of(path: Path) -> Dataset:
     import pydicom
 
     try:
-        header = pydicom.dcmread(path, stop_before_pixels=True)
+        header = read_header(path)
     except pydicom.errors.InvalidDicomError:
         with path.open("rb") as file:
             starts_with_a_field = file.read(4)[:2] in (b"\x02\x00", b"\x08\x00")  # group 0002 or 0008
@@ -289,11 +293,11 @@ def header_of(path: Path) -> Dataset:
     return header
 
 
-def size_when_open(path: Path, kind: str) -> float:
+def size_when_open(path: Path, kind: str, header: Dataset | None = None) -> float:
     """How many bytes the pictures of a DICOM file or a video take, roughly. 0 for anything else, and for a file that
-    does not say it."""
+    does not say it. `header`: see `opened`."""
     if kind == "DICOM":
-        header = header_of(path)
+        header = header_of(path) if header is None else header
         depth = 1 if header.BitsAllocated <= 8 else 4
         # Each pixel of a picture with a palette is one number in the file, and gets three when it is opened
         samples = 3 if header.get("PhotometricInterpretation") == "PALETTE COLOR" else header.SamplesPerPixel

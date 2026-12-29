@@ -27,6 +27,10 @@ dependencies = [
     # OpenCV 5.1 has packages for macOS 15 and later only. On macOS 13 (Apple silicon) and 14, it would be built from
     # its source
     "opencv-python-headless>=4.11,<5.1 ; sys_platform == 'darwin'",
+    # Runs the text network in half the time, see processor.py. Without it, OpenCV does it: on macOS and ARM processors,
+    # where nobody has measured it, and with Python 3.10, for which there is no package. About 180 MB
+    "openvino>=2026.5 ; python_version >= '3.11' and platform_machine == 'x86_64' and sys_platform == 'linux'",
+    "openvino>=2026.5 ; python_version >= '3.11' and platform_machine == 'AMD64' and sys_platform == 'win32'",
     "pillow>=10.2",
     "pydicom>=3.0",
     "python-gdcm>=3.0.25",  # for a damaged picture, earlier versions give whatever is in the memory

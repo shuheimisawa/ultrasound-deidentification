@@ -9,6 +9,7 @@ import json
 import os
 import re
 import secrets
+import stat
 import time
 import unicodedata
 from collections.abc import Collection, Iterable, Iterator
@@ -59,12 +60,15 @@ def read_rows(path: Path) -> tuple[list[str], list[dict]]:
 
 
 @contextlib.contextmanager
-def whole_or_nothing(path: Path, encoding: str = "utf-8") -> Iterator[IO[str]]:
-    """Write a text file anew. If that breaks off, even by a power cut, the file is as it was before."""
+def whole_or_nothing(path: Path, encoding: str = "utf-8", only_mine: bool = False) -> Iterator[IO[str]]:
+    """Write a text file anew. If that breaks off, even by a power cut, the file is as it was before.
+
+    `only_mine`: nobody but the user may read it, also not while it is written. Windows goes by its folder instead."""
     # A name of its own, because two tabs or two programs can write the same file at the same time
     partial = path.with_name(f"{path.name}.{secrets.token_hex(4)}.tmp")
     try:
-        with partial.open("w", encoding=encoding, newline="") as file:
+        rights = stat.S_IRUSR | stat.S_IWUSR if only_mine else 0o666  # the usual ones, less what the system takes away
+        with open(partial, "w", encoding=encoding, newline="", opener=lambda *how: os.open(*how, rights)) as file:
             yield file
             file.flush()
             os.fsync(file.fileno())

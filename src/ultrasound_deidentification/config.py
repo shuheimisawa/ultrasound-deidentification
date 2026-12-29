@@ -1,10 +1,12 @@
-"""Shared types, and what the computer allows. This module imports no other module of the package."""
+"""Shared types, what the computer allows, and where settings are kept. This module imports no other module of the
+package."""
 
 from __future__ import annotations
 
 import contextlib
 import ctypes
 import os
+import sys
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -61,6 +63,18 @@ def usable_memory(root: Path = Path("/")) -> int:
 # runs at the same time needs memory, too: with 24 cores and 2 GB, the system ended the program at the first files
 MEMORY = usable_memory()
 CORES = min(usable_cores(), MEMORY / (512 << 20))
+
+
+def settings_folder() -> Path:
+    """Where programs keep their settings on this system: a folder of the user, for this program."""
+    home = Path.home()
+    if sys.platform == "win32":
+        folder = Path(os.environ.get("APPDATA") or home / "AppData" / "Roaming")
+    elif sys.platform == "darwin":
+        folder = home / "Library" / "Application Support"
+    else:
+        folder = Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config")
+    return folder / "ultrasound-deidentification"
 
 
 @dataclass(frozen=True)

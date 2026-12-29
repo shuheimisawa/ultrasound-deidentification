@@ -6,6 +6,7 @@ import { showLabelsToSave } from "./labels.js";
 const FOLDERS = {
   renamed: "Folders and files receive new names.",
   original: "Folders and files keep their original names, which may identify patients.",
+  "by patient": "Each patient has one folder. Folders and files receive new names.",
   "one folder": "All files go into one folder and receive new names.",
 };
 

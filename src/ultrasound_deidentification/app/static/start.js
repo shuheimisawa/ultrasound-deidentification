@@ -73,6 +73,21 @@ function suit() {
   get("to").value = suited(get("to").value, { ...usual, isOwn: ownPlace });
 }
 
+/**
+ * What the output folder holds from other input folders: the patients in it keep their new names, and the numbers of new
+ * folders come after those that are there. It is only told, so nothing waits for it.
+ */
+async function showStudy() {
+  const [folder, to] = [get("from").value, get("to").value];
+  get("study-says").hidden = true;
+  if (!folder.trim() || !to.trim()) return;
+  const { says, tree } = await askJson("study", { json: { folder, to } });
+  if (get("from").value !== folder || get("to").value !== to) return; // something else was chosen by now
+  get("study-says").textContent = says;
+  get("study-says").hidden = !says;
+  showTree(tree);
+}
+
 /** A folder was chosen: say what is in it, and where the results will go. */
 async function folderChosen() {
   const name = get("from").value; // as it is: the name of a folder can end with a space
@@ -96,6 +111,7 @@ async function folderChosen() {
   if (!ownPlace) get("to").value = (state.folders[0] === from && state.folders[1]) || to; // as the last time
   suit();
   showTree(tree);
+  attempt(showStudy);
   showBefore(found);
   showEnds();
   attempt(() => readFields(from)); // goes on while other things are chosen
@@ -123,6 +139,7 @@ async function pick(which) {
       : `The selected folder contains other files, so the copies go into ${name} inside it. ${UNCHANGED}`;
     ownPlace = true;
     suit();
+    attempt(showStudy);
   }
   showEnds();
 }
@@ -158,8 +175,10 @@ get("from").onchange = () => attempt(() => (looking = folderChosen()));
 for (const each of reviews) each.onchange = () => (get("anew-says").hidden = !isAnew());
 get("to").oninput = () => {
   get("to-says").textContent = UNCHANGED;
+  get("study-says").hidden = true;
   ownPlace = true;
 };
+get("to").onchange = () => attempt(showStudy);
 get("step").onsubmit = event => {
   event.preventDefault();
   if (!get("busy").hidden) return; // it begins already
@@ -172,7 +191,9 @@ followLastSearch(({ over, clean, found }) => {
 });
 showChoices(state);
 showOutput(state, () => {
+  const before = get("to").value;
   suit();
+  if (get("to").value !== before) attempt(showStudy);
   showEnds();
   check();
   sayBefore();

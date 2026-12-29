@@ -2,6 +2,35 @@
 
 Tested on Linux: every version. Tested last on Windows and macOS: the state of 2026-12-27, before labels were added.
 
+## 0.3.0 (2026-12-29)
+
+One patient whose scans come in several sessions stays one patient: in a longitudinal study, or if half of an exam is
+de-identified today and the other half tomorrow.
+
+**Added**
+
+- A second input folder that is saved to the same output folder continues the study. A patient with the same patient ID
+  keeps the new name, the time between the visits stays exact if dates are retained, and two halves of one exam have
+  the same study and series UID. The earlier input folder need not be connected. The Setup page and the summary say how
+  many patients are there from other input folders.
+- For this, the program keeps one private file in the settings folder of the user, with keyed hashes instead of names,
+  IDs and birth dates ([Confidential data](docs/safety.md#confidential-data)). The new names stay random, and are not
+  derived from the ID.
+- Two patients with the same ID, but another birth date, name or issuer of the ID, stay two, and the summary says so.
+  Patients who are known only by the name of a file or folder are never joined across input folders.
+- A fourth choice for the folders of the output: one folder for each patient, with all visits.
+
+**Changed**
+
+- New folders are numbered after those that the output folder has from other input folders. Before, `folder_01` could
+  hold scans of two input folders.
+- The names of patients from output folders of earlier versions are known once their input folder was opened again.
+
+**Known limitation**
+
+- Series and images are counted for each input folder. In an exam that was split over two input folders, the numbers of
+  the second half therefore begin with 1 again. The UIDs are right.
+
 ## 0.2.3 (2026-12-29)
 
 **Changed**

@@ -134,10 +134,10 @@ def test_tables_that_fail_after_the_copies_are_there(error, monkeypatch, tmp_pat
 def test_copies_that_the_private_table_does_not_know_are_told(tmp_path):
     photo(tmp_path / "scans/a.png")
     session = approved(tmp_path / "scans")
-    assert "private table" not in str(session.export())
+    assert "removed" not in str(session.export())
     (tmp_path / "scans" / PRIVATE_FOLDER / KEY_FILE).unlink()
     summary = str(approved(tmp_path / "scans").export(tmp_path / "clean_files"))
-    assert "also holds 1 copy that the private table of this input folder does not list" in summary
+    assert "also holds 1 copy of 1 patient from other input folders, or from before PRIVATE_do_not_share was" in summary
 
 
 def test_a_private_table_of_an_earlier_version(tmp_path):

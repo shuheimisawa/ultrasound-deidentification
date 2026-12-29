@@ -2,14 +2,21 @@
 
 import os
 import shutil
+import tempfile
 from pathlib import Path
 
 import pytest
 
 import synthetic
-from ultrasound_deidentification import graphics
+from ultrasound_deidentification import graphics, known_patients
 from ultrasound_deidentification.app.server import Server
 from ultrasound_deidentification.deidentify import load_files
+
+# Nothing in the settings folder of whoever runs the tests is read or changed: also not by a program that a test starts,
+# by a fixture of a whole module, or by a thread that goes on after its test
+SETTINGS = tempfile.TemporaryDirectory(prefix="settings_of_the_tests_", ignore_cleanup_errors=True)
+os.environ["XDG_CONFIG_HOME"] = os.environ["APPDATA"] = SETTINGS.name
+known_patients.known_patients_file = lambda: Path(SETTINGS.name, "PRIVATE_known_patients.json")
 
 graphics.turn_off("these are tests")  # the tests do the same on every computer. `test_graphics.py` switches it on again
 
@@ -23,9 +30,11 @@ def no_real_windows(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture(autouse=True)
 def no_real_settings(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The lists of labels of whoever runs the tests stay as they are."""
-    place = tmp_path_factory.mktemp("settings") / "labels.json"
-    monkeypatch.setattr("ultrasound_deidentification.app.label_lists.settings_file", lambda: place)
+    """The lists of labels and the known patients of whoever runs the tests stay as they are, and every test begins
+    without any."""
+    place = tmp_path_factory.mktemp("settings")
+    monkeypatch.setattr("ultrasound_deidentification.app.label_lists.settings_file", lambda: place / "labels.json")
+    monkeypatch.setattr(known_patients, "known_patients_file", lambda: place / "PRIVATE_known_patients.json")
 
 
 @pytest.fixture(scope="session")

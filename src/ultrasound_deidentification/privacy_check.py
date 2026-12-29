@@ -54,6 +54,7 @@ from ultrasound_deidentification.files import (
 )
 from ultrasound_deidentification.geometry import FAN_COLUMNS, FANS_FILE, read_fans
 from ultrasound_deidentification.hidden_parts import dicom_parts, listed, nifti_parts, photo_parts, video_parts
+from ultrasound_deidentification.known_patients import KNOWN_PATIENTS_TEXT
 from ultrasound_deidentification.labels import BETWEEN, LABELS_FILE, why_not
 from ultrasound_deidentification.names import (
     NEW_FILE,
@@ -402,6 +403,8 @@ def _private_list(path: Path) -> str:
         return "THE PRIVATE LIST OF DETECTION RESULTS for the originals. Never share it"
     if start.startswith(UID_KEY_TEXT[:40].encode()):
         return "THE PRIVATE KEY of the new UIDs. Never share it"
+    if start.startswith(b'{"about":"' + KNOWN_PATIENTS_TEXT.encode()):
+        return "THE PRIVATE LIST OF KNOWN PATIENTS of earlier sessions. Never share it"
     return ""
 
 

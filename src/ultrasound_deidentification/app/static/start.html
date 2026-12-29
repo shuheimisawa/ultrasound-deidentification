@@ -40,6 +40,7 @@
       <div>
         <div class="place"><input id="to" type="text" autocomplete="off" spellcheck="false" placeholder="Next to the input folder"><button type="button" data-for="to">Change folder</button></div>
         <p id="to-says" class="quiet">Original files are never modified.</p>
+        <p id="study-says" role="status" hidden></p>
       </div>
     </section>
     <section>
@@ -55,6 +56,7 @@
       <div class="choices">
         <label class="tick"><input type="radio" name="layout" value="renamed"><span>Keep the original structure, rename folders and files<span class="quiet">Same folders inside folders, with new names. A subfolder carries the name of its folder.</span></span></label>
         <label class="tick"><input type="radio" name="layout" value="original"><span>Keep the original structure and names<span class="tag">May contain PHI</span><span class="quiet">Folders and files keep the names they have now.</span></span></label>
+        <label class="tick"><input type="radio" name="layout" value="by patient"><span>Make one folder for each patient<span class="quiet">A folder has the new name of its patient, and holds the files of all visits. Files get new names.</span></span></label>
         <label class="tick"><input type="radio" name="layout" value="one folder"><span>Put all files in one folder<span class="quiet">Files get new names, and no folders are made.</span></span></label>
         <p id="folders-say" class="caution" role="status" hidden></p>
         <div id="tree" hidden>

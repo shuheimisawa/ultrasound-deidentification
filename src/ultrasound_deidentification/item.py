@@ -83,6 +83,7 @@ class Item:
     _place: Place | None = field(default=None, repr=False)  # of a DICOM picture in its exam
     _patient: str = field(default="", repr=False)  # what identifies the patient in the source
     _person: str = field(default="", repr=False)  # name and birth date
+    _born: str = field(default="", repr=False)  # the birth date alone, as the header has it
     _issuer: str = field(default="", repr=False)  # who gave out the patient ID
     _people: tuple[str, str] = field(default=("", ""), repr=False)  # see `dicom_header.people`
     _digest: str = field(default="", repr=False)

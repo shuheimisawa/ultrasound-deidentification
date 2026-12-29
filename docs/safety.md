@@ -12,7 +12,7 @@ number.
 | Burned-in text (part of the pixel data) | Only the region approved by a person is retained, without the text detected in it. Every pixel outside the region and all such text, with a margin, is set to 0 in every frame before the copy is written. A text can be retained by clicking on it. Text that is almost as dark as the surrounding screen is always removed, because a brighter copy would reveal it. |
 | DICOM header | A new header is built from an empty one. A field that is not listed below cannot be transferred, whether it is private, nested, a comment, an overlay or unknown to the program. |
 | Parts of a file that no viewer displays (EXIF, thumbnails, captions, sound, data after the end) | The copy is created from the pixels alone, as DICOM, PNG or AVI. No byte of the original is transferred, even if its images were already JPEG-compressed. |
-| Names of files and folders | The copy receives a name such as `patient482913_1f0c9a7e.dcm`, with random numbers; it begins with `unknown` if the file does not indicate its patient. The structure of the folders is kept, and each folder receives a number: `folder_01/folder_01_02`. The numbers are drawn at random, because the order of the original names could reveal something. A folder name such as `healthy` stays only if the user selects it, and the Setup page offers this only for names that consist of known generic words. |
+| Names of files and folders | The copy receives a name such as `patient482913_1f0c9a7e.dcm`, with random numbers; it begins with `unknown` if the file does not indicate its patient. The structure of the folders is kept, and each folder receives a number: `folder_01/folder_01_02`. With *Make one folder for each patient*, a folder has the new random name of its patient. The numbers are drawn at random, because the order of the original names could reveal something. A folder name such as `healthy` stays only if the user selects it, and the Setup page offers this only for names that consist of known generic words. |
 | Order in which the copies are written | The order is random, so the file times do not reveal the order of the original names. |
 
 **Settings that retain more.** All of the above describes the default settings. The Setup page can switch off the
@@ -71,7 +71,7 @@ selected as described below:
 | `PatientName`, `PatientID` | the new random name |
 | `PatientAge`, `PatientSex` | only if selected: the original values, if in standard form; ages from 90 are set to 90 |
 | `StudyInstanceUID`, `SeriesInstanceUID`, `SOPInstanceUID` | new unique identifiers, see below |
-| `SeriesNumber`, `InstanceNumber` | 1, 2, 3 in the original order, because an original number can be that of a patient |
+| `SeriesNumber`, `InstanceNumber` | 1, 2, 3 in the original order, because an original number can be that of a patient. Each input folder is counted on its own |
 | `ImageType`, `BodyPartExamined`, `Laterality`, `ImageLaterality`, `TransducerType` | type of examination, mode, body part, side and transducer, each only if it is a term defined by the standard |
 | `StageNumber`, `NumberOfStages`, `ViewNumber`, `NumberOfViewsInStage` | the stage of a stress test, if these are numbers from 1 to 99 |
 | `SequenceOfUltrasoundRegions`, `PixelSpacing` or `PixelAspectRatio` | one region around the approved area with the pixel size, if the applicable size is unambiguous |
@@ -87,7 +87,7 @@ selected as described below:
 The new UIDs of a study and a series are derived from the original ones, and that of an image from the content of the
 file, the new name, the region and the settings, each with a secret key and HMAC-SHA-256; without the key, no guess can
 be verified. The key is stored in the private folder, so the files of one study remain linked even if some of them are
-de-identified later.
+de-identified later. A patient who comes again in another input folder keeps the key of the first one.
 
 **Selection of the fields.** The Setup page determines which of the following fields are retained. *Standard* is the
 default. *Research* retains all of them, and *Custom* any selection.
@@ -98,7 +98,7 @@ default. *Research* retains all of them, and *Custom* any selection.
 | Pixel size | yes | yes | if omitted, a `PixelAspectRatio` preserves the proportions of the image |
 | Age, sex | no | yes | in standard form only; ages from 90 are set to 90 |
 | Manufacturer, model | no | yes | unless they contain a date, a long number, a title such as *Dr* or a word from the names in the header. The retained values are displayed before saving. |
-| Study, acquisition and content date | no | yes | shifted back by 1 to 10 years. The number of days is random and the same for all files of a patient, so intervals between visits are preserved. |
+| Study, acquisition and content date | no | yes | shifted back by 1 to 10 years. The number of days is random and the same for all files of a patient, so intervals between visits are preserved, also between input folders that are saved to the same output folder. |
 
 The original patient name, patient ID and date of birth cannot be selected. The Setup page also lists every field that
 occurs in the original files, by name and without its value, and states whether it is removed, replaced or retained.
@@ -137,9 +137,26 @@ can open the folder from Python 3.12.4 on; with earlier versions, it has the per
 The app runs only on the local computer. Its server listens on 127.0.0.1, responds only to requests with the random key
 in the address, and instructs the browser to store no copies and to load nothing from other sources. During
 de-identification, messages mask the names of files, because terminals and log files store them. The optional package
-for graphics cards reports its use to Microsoft on Windows; the program switches this off. Outside the two folders, the
-program saves only the lists of labels that were made on the Setup page, in the settings folder of the user. They hold no
-data of any file. Dates, long numbers and titles such as Dr are refused in them.
+for graphics cards reports its use to Microsoft on Windows; the program switches this off.
+
+Outside the two folders, the program saves two files in the settings folder of the user:
+`~/.config/ultrasound-deidentification` on Linux, `~/Library/Application Support/ultrasound-deidentification` on macOS
+and `%APPDATA%\ultrasound-deidentification` on Windows.
+
+- `labels.json` holds the lists of labels that were made on the Setup page, and no data of any file. Dates, long numbers
+  and titles such as Dr are refused in them.
+- **`PRIVATE_known_patients.json` recognizes patients who come again** in another input folder, and is as confidential as
+  the private folder. For every patient, it holds the random new name, the shift of the dates and the key of the UIDs in
+  clear text. The patient ID, birth date, issuer, words of the name and checksums of the files are stored only as keyed
+  hashes (HMAC-SHA-256): it contains no name, ID, birth date or path that can be read. Its key is in the same file,
+  because the program needs it, so anyone who has the file can test whether a known ID is in it, and could try out all
+  short IDs. Only the user can open it on Linux and macOS. On Windows, the settings folder belongs to the user as well;
+  where a hospital uses roaming profiles, Windows copies it to the server of the hospital with the other settings.
+
+None of these hashes and keys enters a copy. The new names are drawn at random and are not derived from the ID, not even
+with a key, as 45 CFR 164.514(c) requires of codes in de-identified data. The file can be deleted at any time. The copies and
+the private folders stay valid; only, patients of earlier sessions are not recognized until their input folders were
+opened again.
 
 ## Rationale for removing all burned-in text
 
@@ -197,6 +214,22 @@ image and contains no identifier.
 - **Files can be assigned to the wrong patient.** The program relies on the patient ID, the name or the file name
   ([README](../README.md#output)). A patient with two IDs becomes two patients, and patients who share a placeholder
   such as `ANONYMOUS` become one. The summary points out such cases where the files show them.
+- **A patient can be split over several input folders.** Patients are recognized only if the same way of identification
+  is present in both: the patient ID; or the full name with the birth date, if there is no ID; or the name in the user's
+  `patients.csv`. They become two patients if the ID was typed in another way, if the birth date is wrong in one of the
+  folders, if one of the sessions was saved with another computer or user account, or if the second folder had been saved
+  to another output folder before. The summary reports each case that the program can see. To join two of them, copy the
+  scans of the patient into one of the two input folders, where the same ID is one patient, skip them in the other one,
+  and save both again. If there is no ID, add a `patients.csv` with the same patient name to both input folders
+  instead. Such a table does not join patients whose birth dates in the headers differ.
+- **Two persons with the same ID can become one.** Between input folders, this happens if the headers contain nothing
+  else to compare: no birth date, no name and no issuer of the ID. Within one input folder, the same ID is always one
+  patient, and the summary says if the names, birth dates or institutions differ. If the IDs of two sources can overlap,
+  use an input folder and an output folder for each, or a `patients.csv`.
+- **An exam in two halves is counted twice.** `SeriesNumber` and `InstanceNumber` of the second half begin with 1 again,
+  so two images of a series can have the same number. Their UIDs differ, and those of the study and the series match.
+  If the order of the images matters, add the second half to the first input folder instead: then all are counted
+  together.
 - **Scanner names.** If manufacturer and model are retained, short additions can pass the automatic rule, for example
   `E95 SN 4711`, or a surname that occurs nowhere else in the header, as in `E95 Smithers`. The values are displayed for
   this reason.

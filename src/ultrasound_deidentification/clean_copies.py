@@ -35,6 +35,7 @@ from ultrasound_deidentification._slicer.dicom_header import OPTIONS, Copy, clea
 from ultrasound_deidentification.files import AT_ONCE, CUT_OFF, DEFAULT_FPS, DataError, file_stem, read_pixels
 from ultrasound_deidentification.geometry import FANS_FILE, read_fans, write_fans
 from ultrasound_deidentification.item import APPROVED, SKIPPED, TO_REVIEW, Item
+from ultrasound_deidentification.known_patients import NOT_FOUND, Study, files_of_patients, remember
 from ultrasound_deidentification.labels import LABELS_FILE, read_labels, write_labels
 from ultrasound_deidentification.names import label, new_ending, shown_name
 from ultrasound_deidentification.originals import (
@@ -50,6 +51,7 @@ from ultrasound_deidentification.originals import (
     unchanged,
 )
 from ultrasound_deidentification.output_folders import (
+    BY_PATIENT,
     FOLDERS_FILE,
     LAYOUTS,
     MARK,
@@ -57,12 +59,14 @@ from ultrasound_deidentification.output_folders import (
     RENAMED,
     as_on_disk,
     folder_of,
+    folders_of,
     new_folders,
     number_folders,
     read_numbers,
     usable,
     with_earlier,
     with_original_name,
+    without_taken,
     write_folders,
 )
 from ultrasound_deidentification.privacy_check import field_report, removed_fields
@@ -77,6 +81,7 @@ from ultrasound_deidentification.who_is_who import (
     WRITTEN,
     as_compared,
     as_recorded,
+    can_be_recognised,
     claim_copies,
     copies_in,
     counted,
@@ -89,6 +94,7 @@ from ultrasound_deidentification.who_is_who import (
     read_keys,
     recorded_place,
     uid_key,
+    uid_keys,
     write_patients,
     written_path,
 )
@@ -132,6 +138,8 @@ class Summary:
     source: Path = field(repr=False)
     fields: str = ""  # what the clean files hold, read back from them
     kept: int = 0  # of the exported: how many were in the folder already, just as they would be written now
+    continued: int = 0  # of the patients: how many have copies from another input folder there as well
+    study: str = ""  # the same in words, if there is any other input folder
 
     def __str__(self) -> str:
         beside = self.out_dir.parent == self.source.parent
@@ -145,6 +153,7 @@ class Summary:
                 + f" Of these, {self.kept} had not changed since the last time and were kept."
                 * bool(self.kept)
             ),
+            *([self.study] if self.study else []),
             (
                 f"NOT written: {counted(self.skipped, 'skipped file')}, {counted(self.not_reviewed, 'file')} not yet "
                 f"reviewed, and {counted(len(self.problems), 'file')} that cannot be processed"
@@ -263,10 +272,10 @@ def _replace_copies(
 ) -> Summary:
     key_file, here = keys_dir / KEY_FILE, as_recorded(out_dir, session.folder)
     earlier = copies_in(here, rows)
-    secret = uid_key(keys_dir) if any(item._place for item in approved) else b""
+    secret = uid_key(keys_dir)
     # Both tables first, as they are: if Excel has them open, they cannot be replaced, and then nothing may change
     write_table(key_file, KEY_COLUMNS, rows)
-    others = _listed_by_others(out_dir, here, rows)
+    study = Study(others := _listed_by_others(out_dir, here, rows))
     write_patients(out_dir, earlier, others)
     try:
         (out_dir / REPORT_FILE).unlink(missing_ok=True)  # after a crash, an old report would describe other files
@@ -277,8 +286,10 @@ def _replace_copies(
     unchanged, changed, missing = look_at_copies(earlier, out_dir)
     unchanged, orphans = _split(session.items, unchanged)
     replaceable = {row["new_file"] for row in unchanged}
-    numbers, new_folder = _new_folders(session, keys_dir) if folders == RENAMED else ({}, {})
-    _choose_names(session, approved, rows, out_dir, folders, new_folder, set(others.values()), replaceable)
+    mine = folders_of(row["new_file"] for row in earlier)
+    numbers, new_folder = _new_folders(session, keys_dir, folders_of(others), mine) if folders == RENAMED else ({}, {})
+    who = _choose_names(session, approved, rows, out_dir, folders, new_folder, study, replaceable)
+    keys = uid_keys(keys_dir, who.keys)
 
     if numbers:  # before any copy is touched: it cannot be written while Excel has it open
         write_folders(keys_dir, numbers, new_folder)
@@ -294,7 +305,13 @@ def _replace_copies(
     try:
         there = {row["new_file"]: row for row in as_before if row.get("written_as")}
         written, failed, unclear, refused, removed = _write_all(
-            approved, out_dir, staging, progress, _dicom_copies(session, approved, secret, options), options, there
+            approved,
+            out_dir,
+            staging,
+            progress,
+            _dicom_copies(session, approved, secret, keys, options),
+            options,
+            there,
         )
         kept = {item.new_file for item, copy, _ in written if copy is None}
         new = {
@@ -346,6 +363,12 @@ def _replace_copies(
             f"CAUTION: the files were written, but not {' and '.join(unfinished)}. If the disk is full, free some "
             "space; if a table is open in Excel, close it. Then save again.",
         )
+    if not remember(session, rows, secret, keys):
+        notes.append(
+            "The new names of the patients could not be saved for later sessions. If the scans of a patient come in "
+            "another input folder, they receive another new name. To avoid that, open this input folder again before, "
+            "until all its files are loaded."
+        )
     if session.unsaved:
         notes.append(
             "The review decisions could not be saved in the private folder. They are lost when this session ends."
@@ -355,6 +378,7 @@ def _replace_copies(
             f"{counted(refused, 'DICOM file')}: scanner manufacturer or model omitted, because the value "
             "resembles a name, a date or a number."
         )
+    notes += _notes_on_the_study(items, study, who)
     notes += _notes_on_the_folder(
         out_dir, copies_in(here, rows), others, new, outdated, as_before, changed, missing, orphans
     )
@@ -372,13 +396,15 @@ def _replace_copies(
         states[SKIPPED],
         failed,
         list(session.problems),
-        len({item.patient for item in items}),
+        len(patients := {item.patient for item in items}),
         out_dir,
         key_file,
         notes,
         session.folder,
         fields,
         len(kept),
+        len(patients & study.names),
+        _about_the_study(len(patients & study.names), study),
     )
 
 
@@ -440,12 +466,6 @@ def _notes_on_the_folder(
         *others,
         *(row["new_file"] for row in copies),
     }
-    if others:
-        notes.append(
-            f"The output folder also holds {counted(len(others), 'copy', 'copies')} that the private table of this "
-            f"input folder does not list: made from another input folder, or before {PRIVATE_FOLDER} was removed. They "
-            "can belong to the same patients under other names."
-        )
     if other := [
         path.relative_to(out_dir).as_posix()
         for path in list_files(out_dir)
@@ -455,6 +475,71 @@ def _notes_on_the_folder(
         notes.append(
             f"WARNING: {counted(len(other), 'other file')} in the output folder {were} not written by this program "
             f"and not checked: {_some(other)}."
+        )
+    return notes
+
+
+def _about_the_study(continued: int, study: Study) -> str:
+    """How many patients of an earlier session came again. Also if there is none: it can be the wrong output folder."""
+    if not study.others:
+        return ""
+    if continued:
+        one = continued == 1
+        return (
+            f"{counted(continued, 'patient')} {'was' if one else 'were'} in the output folder already, from another "
+            f"input folder, and {'keeps the new name' if one else 'keep their new names'}, so all visits stay together."
+        )
+    lost = "" if study.names == study.recorded else f", or from before {PRIVATE_FOLDER} was removed"
+    return (
+        f"The output folder also holds {counted(len(study.others), 'copy', 'copies')} of "
+        f"{counted(len(study.names), 'patient')} from other input folders{lost}. None of these patients was recognised "
+        "in this one."
+    )
+
+
+def _notes_on_the_study(written: list[Item], study: Study, who: Names) -> list[str]:
+    """Whom of the patients from other input folders this program could not recognise, or not tell apart."""
+    notes, patients = [], {as_compared(item._patient) for item in written}
+    table = "a patients.csv (columns file and patient)"
+    if not study.others:
+        return []
+    if n := len(study.unrecorded - {item.patient for item in written}):
+        why = (
+            "this computer has no record of them: they were saved on another computer, by an earlier version, or "
+            f"before {PRIVATE_FOLDER} was removed"
+            if study.known.problem in ("", NOT_FOUND)
+            else "the file in which this computer keeps the patients of earlier sessions is damaged or cannot be read"
+        )
+        notes.append(
+            f"{counted(n, 'patient')} from other input folders could not be recognised, because {why}. If one of them "
+            "came again, the same person has two new names in the output folder. Before you save the next input folder "
+            "there, open each of the earlier ones here until all its files are loaded: then their patients are known."
+        )
+    if n := len(who.doubled & patients):
+        notes.append(
+            f"{counted(n, 'patient')} {'has' if n == 1 else 'have'} two new names in the output folder, with different "
+            "shifts of the dates: one from this input folder and one from another. Each input folder keeps the names "
+            "with which it was saved first."
+        )
+    if n := len(alike := who.mistakable & patients):
+        # Not a table for both folders: a birth date tells the patients of a table apart as well
+        rows = ", with their rows of patients.csv," * any(each.startswith("listed") for each in alike)
+        notes.append(
+            f"{counted(n, 'patient')} {'has' if n == 1 else 'have'} the same ID as a patient from another input "
+            "folder, but another birth date, name or issuer of the ID: treated as different patients. If they are one, "
+            f"copy the scans of the patient{rows} into one of the two input folders, where the same ID is one patient. "
+            "Skip them in the other one, and save both again."
+        )
+    if n := len(who.without_id & patients):
+        notes.append(
+            f"{counted(n, 'patient')} without a patient ID could not be compared with those from other input folders. "
+            f"If one of them came again, add {table} with the same patient name to both input folders, and save both "
+            "again."
+        )
+    if n := sum(study.holds(item._digest) for item in written):
+        notes.append(
+            f"{counted(n, 'file')} {'is' if n == 1 else 'are'} the same as in another input folder, so the output "
+            "folder holds two copies."
         )
     return notes
 
@@ -573,11 +658,15 @@ def _listed_by_others(out_dir: Path, here: str, rows: list[dict]) -> dict[str, s
     }
 
 
-def _new_folders(session: Session, keys_dir: Path) -> tuple[dict[str, int], dict[str, str]]:
-    # The number and the new path of every folder. Those of earlier exports stay the same, also if it holds nothing now
-    before = with_earlier(session.folder_numbers, read_numbers(keys_dir))
+def _new_folders(
+    session: Session, keys_dir: Path, there: set[str], mine: set[str]
+) -> tuple[dict[str, int], dict[str, str]]:
+    # The number and the new path of every folder. Those of earlier exports stay the same, also if it holds nothing now,
+    # unless another input folder has one of this name in the output folder (`there`), and this one has not (`mine`)
+    every = with_earlier(session.folder_numbers, read_numbers(keys_dir))
     here = {folder_of(item.source.relative_to(session.folder)) for item in session.items}
-    numbers = before | number_folders(here | before.keys(), before)
+    before = without_taken(every, there, mine)
+    numbers = before | number_folders(here | every.keys(), before, there)
     session.folder_numbers = numbers
     return numbers, new_folders(numbers, session.kept_folders)
 
@@ -594,22 +683,74 @@ def _original_names(session: Session) -> dict[Path, tuple[str, str]]:
     return {source: (folder, stem if same[alike[source]] == 1 else "") for source, (folder, stem) in names.items()}
 
 
-def _name_patients(session: Session, rows: list[dict], others: set[str]) -> None:
-    """Give all files of a patient the new name of earlier exports, and the same shift of dates."""
-    new_name = {}
+@dataclass
+class Names:
+    """What `_name_patients` found out about the patients, each as `as_compared` gives it."""
+
+    keys: dict[str, bytes] = field(default_factory=dict)  # new names of those who came from an earlier session -> keys
+    doubled: set[str] = field(default_factory=set)  # who has another new name in the output folder as well
+    mistakable: set[str] = field(default_factory=set)  # whose ID somebody else in the output folder has
+    without_id: set[str] = field(default_factory=set)  # who cannot be recognised in another input folder
+
+
+def _name_patients(session: Session, rows: list[dict], here: str, study: Study) -> Names:
+    """Give all files of a patient the same new name and the same shift of dates: those of the private table of this
+    input folder, else those of an earlier session in the output folder, else new ones."""
+    new_name, who = {}, Names()
     for row in rows:
-        new_name[as_compared(row["original_patient"])] = row["patient"]
+        new_name[patient := as_compared(row["original_patient"])] = row["patient"]
         if row.get("date_shift_days"):
-            session.shifts[as_compared(row["original_patient"])] = int(row["date_shift_days"])
-    taken = set(new_name.values()) | others
-    for item in session.items:
-        patient = as_compared(item._patient)
-        if patient not in new_name:
-            new_name[patient] = new_patient(taken, is_known(patient)) if item.patient in taken else item.patient
-            taken.add(new_name[patient])
+            session.shifts[patient] = int(row["date_shift_days"])
+    # Whom this input folder has brought to the output folder. Of the others, a name that is there by now can have been
+    # drawn for two people: here, before this output folder was chosen, and there
+    mine = {
+        row["patient"]
+        for row in rows
+        if row["clean_folder"] == here or study.others.get(row["new_file"]) == row["patient"]
+    }
+    used = {*new_name.values()}
+    taken, files_of = used | study.names | study.known.names, files_of_patients(session)
+    for patient, items in files_of.items():
+        found, name = [], new_name.get(patient)
+        if can_be_recognised(patient, alone=len(files_of) == 1):
+            found, somebody_else = study.find(patient, items)
+            who.mistakable |= {patient} if somebody_else else set()
+        else:
+            who.without_id.add(patient)
+        if name in study.names - mine and all(each.name != name for each in found):
+            name = None
+        if name is None and found and found[0].name not in used:
+            name, session.shifts[patient] = found[0].name, found[0].shift
+            who.keys[name] = bytes.fromhex(found[0].uid_key)
+        if name is None:
+            name = new_patient(taken, is_known(patient)) if items[0].patient in taken else items[0].patient
+        who.doubled |= {patient} if any(each.name != name for each in found) else set()
+        used.add(name)
+        taken.add(name)
         # Drawn even if dates are not kept: a later export that keeps them must move them the same for this patient
         session.shifts.setdefault(patient, new_shift())
-        item.name = f"{new_name[patient]}_{item.name.split('_')[1]}"
+        for item in items:
+            item.name = f"{name}_{item.name.split('_')[1]}"
+    return who
+
+
+def remember_patients(session: Session) -> None:
+    """Keep the patients of an input folder that was saved before, for later sessions with other input folders: it can
+    have been saved by an earlier version, or on another computer."""
+    keys_dir = session.folder / PRIVATE_FOLDER
+    with contextlib.suppress(DataError, OSError):  # the next export says what is wrong with the tables
+        if rows := read_keys(keys_dir / KEY_FILE):
+            remember(session, rows, uid_key(keys_dir), uid_keys(keys_dir))
+
+
+def study_in(folder: Path, out_dir: Path) -> tuple[Study, set[str]]:
+    """What other input folders than this one have in an output folder, and the folders of this one there. For the front
+    page, before any file is opened."""
+    with contextlib.suppress(DataError, OSError):
+        rows, here = read_keys(folder / PRIVATE_FOLDER / KEY_FILE), as_recorded(out_dir, folder)
+        mine = folders_of(row["new_file"] for row in copies_in(here, rows))
+        return Study(_listed_by_others(out_dir, here, rows)), mine
+    return Study({}), set()
 
 
 def new_header(session: Session, item: Item, out_dir: Path | None, options: frozenset[str]) -> tuple[Dataset, Dataset]:
@@ -622,10 +763,12 @@ def new_header(session: Session, item: Item, out_dir: Path | None, options: froz
     session.make_private(keys_dir)  # nobody may have decided anything yet
     rows = read_keys(keys_dir / KEY_FILE)
     out_dir = Path(out_dir).resolve() if out_dir else usual_folder(session.folder, rows)
-    _name_patients(session, rows, {*_listed_by_others(out_dir, as_recorded(out_dir, session.folder), rows).values()})
+    here = as_recorded(out_dir, session.folder)
+    who = _name_patients(session, rows, here, Study(_listed_by_others(out_dir, here, rows)))
     # Text that stays in another file of the same patient is told in all of them
     same = [each for each in session.items if each is item or each.status == APPROVED and each.patient == item.patient]
-    copy = _dicom_copies(session, same, uid_key(keys_dir), options)[item.source]
+    keys = uid_keys(keys_dir) | who.keys
+    copy = _dicom_copies(session, same, uid_key(keys_dir), keys, options)[item.source]
     with quiet:
         source = header_of(item.source)
         shape = (item.n_frames, *item.shape, *([3] * item._colour))
@@ -640,12 +783,12 @@ def _choose_names(
     out_dir: Path,
     folders: str,
     new_folder: dict[str, str],
-    others: set[str],
+    study: Study,
     replaceable: set[str],
-) -> None:
+) -> Names:
     # The same patient keeps the new name of earlier exports, and so does the same file. `replaceable`: copies of this
     # program that make room for new ones.
-    _name_patients(session, rows, others)
+    who = _name_patients(session, rows, as_recorded(out_dir, session.folder), study)
     endings = defaultdict(list)
     for row in rows:
         if (stem := Path(row["new_file"]).stem).startswith(f"{row['patient']}_"):
@@ -659,6 +802,7 @@ def _choose_names(
         if known := endings[item._digest]:
             item.name = f"{item.patient}_{known.pop(0)}"
         place = new_folder.get(folder_of(item.source.relative_to(session.folder)), "")
+        place = item.patient if folders == BY_PATIENT else place
         item.folder, item.kept_name = originals.get(item.source, (place, ""))
         while (
             item.new_file in given
@@ -669,6 +813,7 @@ def _choose_names(
             # Or a file of this name exists that this program did not write
             item.kept_name, item.name = "", f"{item.patient}_{new_ending()}"
         given.add(item.new_file)
+    return who
 
 
 def _row(item: Item, content: str, here: str, options: frozenset[str], shifts: dict[str, int], written_as: str) -> dict:
@@ -692,8 +837,10 @@ def _row(item: Item, content: str, here: str, options: frozenset[str], shifts: d
     )
 
 
-def _dicom_copies(session: Session, approved: list[Item], secret: bytes, options: frozenset[str]) -> dict[Path, Copy]:
-    # What the new headers have to say, by original file
+def _dicom_copies(
+    session: Session, approved: list[Item], secret: bytes, keys: dict[str, bytes], options: frozenset[str]
+) -> dict[Path, Copy]:
+    # What the new headers have to say, by original file. `secret`, `keys`: see `uid_key` and `uid_keys`
     # All files count, also those that are not approved, so that a number does not change with a later decision
     numbers = count_anew(
         {item.source: (as_compared(item._patient), item._place) for item in session.items if item._place}
@@ -704,7 +851,7 @@ def _dicom_copies(session: Session, approved: list[Item], secret: bytes, options
         item.source: Copy(
             item.patient,
             item._digest,
-            secret,
+            keys.get(item.patient, secret),
             numbers[item.source],
             item.source in text_stays,
             item.patient in patients,

@@ -52,8 +52,9 @@ function showImage() {
     : "Text inside the scan area stays, including any names. It is not searched for, and not marked in the review.";
 }
 
-/** The folders of another input folder. */
+/** The folders of another input folder, or their numbers in another output folder. */
 export function showTree(rows) {
+  if (JSON.stringify(rows) === JSON.stringify(tree)) return; // a click on one of the rows must not miss it
   tree = rows;
   const names = new Set(rows.filter(({ may_stay }) => may_stay).map(({ name }) => name));
   if (rows.length) kept = new Set([...kept].filter(name => names.has(name) || classes.includes(name)));

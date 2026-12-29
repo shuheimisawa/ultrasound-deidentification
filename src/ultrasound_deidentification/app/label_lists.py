@@ -4,11 +4,10 @@ user, so that a list is made once and not for every folder of scans. They hold l
 from __future__ import annotations
 
 import json
-import os
-import sys
 import threading
 from pathlib import Path
 
+from ultrasound_deidentification.config import settings_folder
 from ultrasound_deidentification.files import DataError
 from ultrasound_deidentification.labels import LONGEST, STARTERS, Groups, checked, tidy
 from ultrasound_deidentification.tables import whole_or_nothing
@@ -19,15 +18,7 @@ MANY = 12  # lists
 
 
 def settings_file() -> Path:
-    """Where programs keep their settings on this system."""
-    home = Path.home()
-    if sys.platform == "win32":
-        folder = Path(os.environ.get("APPDATA") or home / "AppData" / "Roaming")
-    elif sys.platform == "darwin":
-        folder = home / "Library" / "Application Support"
-    else:
-        folder = Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config")
-    return folder / "ultrasound-deidentification" / "labels.json"
+    return settings_folder() / "labels.json"
 
 
 class LabelLists:

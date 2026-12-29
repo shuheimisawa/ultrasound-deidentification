@@ -20,7 +20,7 @@ from pathlib import Path
 
 import numpy as np
 
-from ultrasound_deidentification import graphics
+from ultrasound_deidentification import graphics, known_patients
 from ultrasound_deidentification.deidentify import load_files
 from ultrasound_deidentification.privacy_check import find_patient_details
 
@@ -76,6 +76,7 @@ def main() -> None:
     chosen = parser.parse_args().folder
     graphics.tell(print)
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temporary:
+        known_patients.known_patients_file = lambda: Path(temporary) / "known.json"  # they are no patients of a study
         folder = chosen or make_scans(Path(temporary) / "scans")
         out, private, found = Path(temporary) / "clean", Path(temporary) / "private", []
 

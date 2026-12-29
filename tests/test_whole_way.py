@@ -74,6 +74,7 @@ def test_from_the_command_to_the_copies(raw_scans, tmp_path):
     originals = {path: hashlib.sha256(path.read_bytes()).hexdigest() for path in scans.rglob("*") if path.is_file()}
     # In a process of its own, because only the command does everything that happens at the start and at the end
     settings = os.environ | {"PYTHONPATH": str(SOURCE), "CUDA_VISIBLE_DEVICES": "-1", "PYTHONUNBUFFERED": "1"}
+    settings["HOME"] = str(tmp_path)  # where macOS keeps the settings
     command = [sys.executable, "-m", "ultrasound_deidentification", "clean", str(scans), "--no-browser"]
     program = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=settings)
     try:

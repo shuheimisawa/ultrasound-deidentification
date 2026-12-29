@@ -22,9 +22,10 @@ from ultrasound_deidentification.app.folders import (
 from ultrasound_deidentification.app.header_fields import HeaderFields
 from ultrasound_deidentification.app.label_lists import LabelLists
 from ultrasound_deidentification.app.server import OldPage, Page, changes, reads
-from ultrasound_deidentification.clean_copies import check_new_folder, usual_folder
+from ultrasound_deidentification.clean_copies import check_new_folder, study_in, usual_folder
 from ultrasound_deidentification.deidentify import Session, check_folder, load_in_background
 from ultrasound_deidentification.files import DataError
+from ultrasound_deidentification.known_patients import Study
 from ultrasound_deidentification.labels import Groups, read_list
 from ultrasound_deidentification.names import folded, is_harmless
 from ultrasound_deidentification.output_folders import (
@@ -32,13 +33,15 @@ from ultrasound_deidentification.output_folders import (
     MARK,
     ORIGINAL,
     RENAMED,
+    folders_of,
     number_folders,
     read_numbers,
     rows_to_show,
     with_earlier,
+    without_taken,
 )
 from ultrasound_deidentification.session import reviewed_before
-from ultrasound_deidentification.who_is_who import PRIVATE_FOLDER
+from ultrasound_deidentification.who_is_who import PATIENTS_FILE, PRIVATE_FOLDER, counted
 
 LONGEST_LIST = 100_000  # characters
 
@@ -57,7 +60,9 @@ class StartPage(FolderPage):
         self.classes = tuple(classes)
         self.kept_folders = self.classes  # names of folders that stay
         self.outside, self.text, self.layout = True, True, RENAMED  # what is removed from the image, and the folders
-        self._numbers: tuple[Path | None, dict[str, int]] = None, {}  # of the folders, as the page shows them
+        self._numbers: tuple[Path | None, dict[str, int]] = None, {}  # of the folders in the input folder
+        # The same in an output folder that has some from other input folders, as the page shows them
+        self._numbers_there: dict[Path, dict[str, int]] = {}
         self.folders: tuple[Path, Path] | None = None  # the originals and the copies of the last time
         self.folder = Path(folder or Path.home())  # where choosing begins
         self.keep = STANDARD  # the DICOM fields that stay
@@ -148,6 +153,7 @@ class StartPage(FolderPage):
         look = look_at(path)
         self._looked = path, look
         shown = self._numbers[1] if self._numbers[0] == path else {}
+        self._numbers_there = self._numbers_there if shown else {}
         numbers = number_folders(look.folders, with_earlier(shown, read_numbers(path / PRIVATE_FOLDER)))
         self._numbers = path, numbers
         return {
@@ -161,6 +167,24 @@ class StartPage(FolderPage):
                 for (around, text), counts in reviewed_before(path, look.names).items()
             },
         }
+
+    @changes
+    def study(self, folder: str, to: str) -> dict:
+        """The output folder was chosen. `says`: what follows from the patients that it has from other input folders, or
+        "". `tree`: as in `usual`, with the numbers that the folders get there."""
+        path, out = existing_folder(folder), typed(to)
+        study, numbers = self._numbers_in(path, out.resolve()) if out.is_absolute() else (Study({}), self._numbers[1])
+        has_table = any(each.name.lower() == PATIENTS_FILE for each in path.iterdir())
+        return {"says": _about(study, has_table), "tree": rows_to_show(numbers, {*map(folded, self.classes)})}
+
+    def _numbers_in(self, folder: Path, out: Path) -> tuple[Study, dict[str, int]]:
+        study, mine = study_in(folder, out)
+        if self._numbers[0] != folder or not study.others:
+            return study, self._numbers[1]
+        there, drawn = folders_of(study.others), self._numbers_there.get(out, self._numbers[1])
+        before = without_taken(with_earlier(drawn, read_numbers(folder / PRIVATE_FOLDER)), there, mine)
+        self._numbers_there[out] = before | number_folders(drawn, before, there)
+        return study, self._numbers_there[out]
 
     @changes
     def read_fields(self, folder: str) -> None:
@@ -234,7 +258,7 @@ class StartPage(FolderPage):
         session = load_in_background(path, self.kept_folders, self.outside, self.text, suggest)
         session.use_labels(groups)
         if self._numbers[0] == path:
-            session.folder_numbers = self._numbers[1]
+            session.folder_numbers = self._numbers_in(path, out)[1]
         with session.lock:  # it may be complete already, with notes of its own
             session.notes += [warning] if warning else []
         self._opening.add(session)
@@ -268,6 +292,24 @@ class StartPage(FolderPage):
     def _goes_on(self, folder: Path, out: Path | None) -> None:
         self.folder = folder.parent
         self.folders = folder, out or usual_folder(folder)
+
+
+def _about(study: Study, has_table: bool) -> str:
+    if not study.others:
+        return ""
+    says = f"This folder already holds {counted(len(study.names), 'patient')} from other input folders."
+    if study.recorded:
+        same = "the same patient ID" + ", or the same name in patients.csv," * has_table
+        says += (
+            f" A patient with {same} keeps the new name, and the time between visits stays the same if dates are kept."
+        )
+    if n := len(study.unrecorded):
+        who = "They are" if n == len(study.names) else "1 of them is" if n == 1 else f"{n} of them are"
+        says += (
+            f" {who} not known on this computer, so somebody who comes again gets a second new name. To avoid that, "
+            "first open the earlier input folder here, until all its files are loaded."
+        )
+    return says
 
 
 def _groups(sent: object) -> Groups | None:

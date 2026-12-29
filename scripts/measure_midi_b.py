@@ -22,6 +22,7 @@ from pathlib import Path
 
 import pydicom
 
+from ultrasound_deidentification import known_patients
 from ultrasound_deidentification.deidentify import WHOLE, load_files
 
 ALWAYS = (
@@ -60,6 +61,7 @@ def main() -> None:
         curated[header.SOPInstanceUID] = header
 
     with tempfile.TemporaryDirectory() as folder:
+        known_patients.known_patients_file = lambda: Path(folder) / "known.json"  # they are no patients of a study
         # A copy, because the program keeps its private table beside the originals
         originals = shutil.copytree(args.synthetic, Path(folder) / "originals")
         session = load_files(originals)

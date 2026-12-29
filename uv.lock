@@ -1741,7 +1741,7 @@ wheels = [
 
 [[package]]
 name = "ultrasound-deidentification"
-version = "0.2.3"
+version = "0.3.0"
 source = { editable = "." }
 dependencies = [
     { name = "nibabel", version = "5.4.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },

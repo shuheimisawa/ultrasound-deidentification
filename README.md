@@ -73,7 +73,8 @@ other options, for example for a browser on another computer.
 
 The copies are written to `clean_files` next to the folder with the originals, or to a folder of your choice. Original
 files are never modified. The folder structure is kept, and folders receive neutral names such as `folder_01`, because
-their names are often those of patients. The Setup page offers the original names, or one folder for all files, instead.
+their names are often those of patients. The Setup page offers the original names, one folder for each patient, or one
+folder for all files, instead.
 After saving, *Open folder* shows the new files.
 
 | Written | Content |
@@ -89,6 +90,20 @@ After saving, *Open folder* shows the new files.
 birth date. For other files, it is taken from a file or folder name such as `patient012`. A file without any of these
 counts as a patient of its own. A table `patients.csv` with the columns `file` and `patient` in the input folder takes
 precedence.
+
+**Several visits, or an exam in two halves (longitudinal studies).** Save every session to the same output folder, from
+an input folder of its own or from the same one. A patient who is there already keeps the new name, and the time between
+the visits stays exact if the dates are retained (*Research*, or *Custom*). The Setup page says when an output folder
+holds patients of other input folders, and *Make one folder for each patient* puts all visits of a patient together.
+Good to know:
+
+- Patients are recognized by the patient ID, by a full name with the birth date, or by their name in your `patients.csv`,
+  and never by the name of a file or folder. If the ID is the same but the birth date, the name or the issuer of the ID
+  is another, they stay two patients, and the summary says so.
+- This computer remembers the patients, so use the same computer and user account for all sessions. For sessions that
+  were saved elsewhere or with a version before 0.3.0, open their input folders here once, until all files are loaded.
+- Save each session to the output folder of the study first. An input folder that was saved to another place before
+  keeps the names from there.
 
 **Labels (optional).** Zones, views and maneuvers are often typed on the image, and are removed with all other text. Both
 settings for them are off at first:

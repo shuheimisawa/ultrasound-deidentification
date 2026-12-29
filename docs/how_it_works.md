@@ -36,7 +36,7 @@ flowchart LR
 | 5. Text | `text_search.text_in_frames`, `text_search.places`, then `Session.searched` | frames → the pixels of all text, bool `(H, W)`, and a box `(x0, y0, x1, y1)` around each line, with the frames that show it | none |
 | 5b. Labels, if they are to be suggested | `label_reader.read`, called in `deidentify._read`; `label_reader.labels_in`, called in `Session.suggested` | the places with text → scores of the letters, float32 `(steps, letters)` → the labels of the list that are in it, or none | none: a suggestion counts only once a person has approved the file with it, in step 6 |
 | 6. Review | `CleanPage` in `app/clean.py`, displayed by `app/static/clean.js` | clicks and keys → `Session.set_corners`, `set_shape`, `set_layout`, `keep_text`, `approve`, `skip`, `take_back`, `label` | region, shape, layout, text to retain, labels, approve or skip |
-| 7. Save | `CleanPage.save` → `Session.export` → `clean_copies.export` | session → `Summary` | file names. The DICOM fields to retain are selected on the front page (`dicom_header.OPTIONS`) |
+| 7. Save | `CleanPage.save` → `Session.export` → `clean_copies.export` | session → `Summary`. `clean_copies._name_patients` gives every patient the new name of earlier exports, see [One patient in several sessions](#one-patient-in-several-sessions) | file names. The DICOM fields to retain are selected on the front page (`dicom_header.OPTIONS`) |
 | 8. Write | `clean_copies._write` | approved `Item` → copy in a temporary folder inside the output folder; pixels outside `Item.keep` are 0 | none |
 | 9. Read again | `clean_copies._verify` | copy → refused if frames are missing or content remains outside the region | none |
 | 10. Tables | end of `clean_copies._export` | copies → private linkage table, then the copies move to their names, then `patients.csv`, `fans.csv`, `labels.csv`, `fields_report.csv` | none |
@@ -158,12 +158,48 @@ closed once its text is known, and only its decision and a small picture of abou
 A file can be approved before its text is known. `Session.searched` then sets the text found to black, and
 `Session._check_approval` withdraws the approval if the search failed or nothing would be left.
 
+## One patient in several sessions
+
+The output folder is the study: a second input folder that is saved into it continues it. `clean_copies._name_patients`
+chooses the new name, the shift of the dates and the key of the UIDs of a patient from the first of these that has one:
+
+1. the private table of this input folder. It always wins, and one input folder has one name for a patient, whichever
+   output folder it is saved to. Exception: somebody else in the output folder has got the same random name by chance;
+2. `known_patients.Study`: the patients of other input folders in this output folder, as this computer remembers them;
+3. a new random name, which no patient on this computer has ever had.
+
+`known_patients.py` keeps the second one in `PRIVATE_known_patients.json`, after every export and when a folder with a
+private table was opened (`clean_copies.remember_patients`). So sessions of earlier versions, or of another computer, are
+added once their folder is opened. The output folder says which of the remembered patients belong to the study: a name
+counts only if `patients.csv` lists it with a file that this computer has written for this patient. No path is stored,
+so the output folder can be moved. The name alone would not do, because there are only a million of them: two studies can
+have drawn the same one.
+
+| Patient known by (`Item._patient`) | Recognized in another input folder | Reason |
+|---|---|---|
+| ID in the DICOM header | yes | not if it stands for nobody, as `ANONYMOUS` or `000`, or is a lone `1` |
+| the user's `patients.csv` | yes | a person has said who it is |
+| name and birth date in the header, without an ID | yes, if the name has two words and the date is a full one | the same rule joins files within one folder; portable scanners often have no ID |
+| name alone, name of a file or folder, nothing | no | `patient01` is somebody else in every folder |
+
+`Traits.contradict` separates two people with the same ID: both have a birth date, or an issuer of the ID, and these
+differ. If no birth date agrees, names without any common word separate them as well, because small sites count their
+patients from 1. Of the patients in a `patients.csv`, only the birth dates are compared, because the table is there where
+the rest of a header does not say who is who. If the files do not say which of two such patients it is, the patient gets
+a new name: nobody guesses.
+
+UIDs are derived with a key, and each input folder has its own (`who_is_who.uid_key`). A patient who comes again keeps
+the key of the first session, or the halves of one exam would not belong together. `PRIVATE_uid_key.txt` lists these keys
+by the new names (`who_is_who.uid_keys`), so that the private folder is complete without the file of this computer.
+`count_anew` sees only the files of one input folder, so the numbers of series and images begin with 1 in each.
+
 ## Where identifiers are
 
 | Place | Holds | Leaves the computer |
 |---|---|---|
 | Folder of the originals | everything; the program opens these files for reading only | no |
-| `PRIVATE_do_not_share/` inside it | `PRIVATE_who_is_who.csv` (new name ↔ original file and patient), `PRIVATE_folder_names.csv` (new ↔ original folder), `PRIVATE_uid_key.txt` (key of the new UIDs), `PRIVATE_review_decisions.json` (paths of the originals, decisions) and, if a review was started over, `PRIVATE_review_decisions_before.json` (the earlier ones), `PRIVATE_found.json` (SHA-256, regions, position and outline of the text), `PRIVATE_labels.json` (SHA-256, labels), `PRIVATE_checked.json` (SHA-256 of the copies, findings in them). Beside the decisions, the detection results and the labels, a file that ends in `_changes.jsonl` can hold what was added since | no; `.gitignore` lists the folder |
+| `PRIVATE_do_not_share/` inside it | `PRIVATE_who_is_who.csv` (new name ↔ original file and patient), `PRIVATE_folder_names.csv` (new ↔ original folder), `PRIVATE_uid_key.txt` (key of the new UIDs, and the keys of patients who came from an earlier session), `PRIVATE_review_decisions.json` (paths of the originals, decisions) and, if a review was started over, `PRIVATE_review_decisions_before.json` (the earlier ones), `PRIVATE_found.json` (SHA-256, regions, position and outline of the text), `PRIVATE_labels.json` (SHA-256, labels), `PRIVATE_checked.json` (SHA-256 of the copies, findings in them). Beside the decisions, the detection results and the labels, a file that ends in `_changes.jsonl` can hold what was added since | no; `.gitignore` lists the folder |
+| `PRIVATE_known_patients.json` in the settings folder of the user (`config.settings_folder`) | of every patient saved on this computer: the new name, the shift of the dates, the key of the UIDs, and keyed hashes of the ID, birth date, issuer, words of the name, new file names and checksums of the originals. Its key is in it, so it is as private as the folder above | no. On Windows, a roaming profile copies it to the server of the institution |
 | Memory of the program | frames, the DICOM header, the patient of each file (`Item._patient`) and the people in its header (`Item._people`), and with suggested labels the scores of the letters in each place with text (`Item._read`) | no |
 | Browser page | frames with their burned-in text, and file names with every word masked that is not known to be harmless (`names.shown_name`). Of the header, the fields of the new file, and the original values only after a click on *Show original values* (`app/inspection.py`). The front page shows the original names of the folders, for the choice of their new names | only to 127.0.0.1, with a random key in the address; the browser is told to store nothing |
 | Messages, terminal, exceptions passed to the page | a number and the masked name (`names.label`), and a reason in fixed words (`originals.reason`) | they may: assume that they are copied into reports |
@@ -187,6 +223,10 @@ Each rule has one place that enforces it, and a test that fails without it.
 | Once the copies are there, no message says that nothing was written, and they are always searched | `clean_copies._unless_it_fails` | `test_trouble.py::test_tables_that_fail_after_the_copies_are_there` |
 | A copy does not claim to be free of names if a setting leaves more in it | `Item.text_may_stay` | `test_output.py::test_a_copy_with_more_in_it_does_not_claim_to_be_free_of_names` |
 | No original folder name in the output, unless it was selected | `output_folders.new_folders` | `test_output.py::test_folders_stay_inside_folders_and_get_new_names` |
+| Folders of two input folders do not get the same number | `output_folders.number_folders`, `without_taken` | `test_study.py::test_folders_of_a_later_session_get_the_next_numbers`, `test_study.py::test_folders_that_had_a_number_elsewhere_do_not_get_mixed` |
+| A patient who comes again in another input folder keeps name, shift of the dates and UIDs | `clean_copies._name_patients` | `test_study.py::test_a_second_input_folder_goes_on_with_the_study`, `test_study.py::test_two_halves_of_an_exam_stay_one_exam` |
+| Two people do not become one because of the same ID or the same random name | `known_patients.Traits.contradict`, `who_is_who.can_be_recognised`, `known_patients.Study` | `test_study.py::test_the_same_id_for_two_people`, `test_study.py::test_who_can_be_recognised`, `test_study.py::test_a_new_name_that_somebody_else_got_by_chance` |
+| The file of known patients holds no name, ID, birth date or path, and nothing of it enters the output | `KnownPatients.mark` | `test_study.py::test_the_private_file_names_nobody_and_is_for_the_user_alone` |
 | Original names go only into an output folder whose name says so | `clean_copies._check_folders`: `MARK` | `test_output.py::test_original_names_go_only_into_a_folder_that_says_so` |
 | No copy of an original that changed after the review | `originals.unchanged`: SHA-256; a copy that stays: `originals.stamp` | `test_cleaning.py::test_a_file_that_changed_after_approval_is_not_written` |
 | Outside the retained region, every pixel of the copy is black | `clean_copies._write`: `_blacken(frames, keep)`; `clean_copies._verify` reads the copy again | `test_safety.py::test_every_pixel_outside_the_approved_region_is_black_in_the_copy`, `test_cleaning.py::test_a_copy_with_anything_left_outside_the_area_is_refused`, `test_cleaning.py::test_a_copy_with_text_left_in_a_black_box_is_refused` |
@@ -251,7 +291,7 @@ determines what is approved.
 | Part | Start here | Further modules |
 |---|---|---|
 | Shared | `config.py`: shared types, and the number of usable cores | `files.py` reads images and videos, `decoder.py` decodes rare DICOM formats in a separate process, `tables.py` reads and writes tables, `pictures.py` draws contours, `geometry.py` sector and its table `fans.csv` |
-| De-identification | `deidentify.py`: use from Python; `session.py`: files and decisions | `item.py` one file, `reel.py` the frames of the file on the screen, `originals.py` lists and opens the originals, `search.py` saved results of the detection, `find_area.py` and `fit_area.py` retained region, `whole_top.py` its upper border, `text_search.py` burned-in text, `graphics.py` runs both networks on a graphics card, `labels.py` the labels that a person gives, and their table, `label_reader.py` compares text on the image with them, `clean_copies.py` writes the copies, `_slicer/dicom_header.py` new header, `_slicer/image_area.py` corners and pixels of a region, and the rules for finding one, `_slicer/annotation_file.py` regions from SlicerUltrasound, `who_is_who.py` new names and private table, `output_folders.py` the folders of the output and their new names, `names.py` file names without identifiers |
+| De-identification | `deidentify.py`: use from Python; `session.py`: files and decisions | `item.py` one file, `reel.py` the frames of the file on the screen, `originals.py` lists and opens the originals, `search.py` saved results of the detection, `find_area.py` and `fit_area.py` retained region, `whole_top.py` its upper border, `text_search.py` burned-in text, `graphics.py` runs both networks on a graphics card, `labels.py` the labels that a person gives, and their table, `label_reader.py` compares text on the image with them, `clean_copies.py` writes the copies, `_slicer/dicom_header.py` new header, `_slicer/image_area.py` corners and pixels of a region, and the rules for finding one, `_slicer/annotation_file.py` regions from SlicerUltrasound, `who_is_who.py` new names and private table, `known_patients.py` the patients of earlier sessions on this computer, `output_folders.py` the folders of the output and their new names, `names.py` file names without identifiers |
 | Residual-identifier check | `privacy_check.py`: the check, and the field report | `hidden_parts.py` parts of a file that no viewer displays |
 | App | `app/server.py`: web server, `app/start.py`: front page | `app/clean.py` the page for the review. Parts: `app/folders.py`, `app/folder_window.py`, `app/gallery.py`, `app/header_fields.py`, `app/inspection.py` the header of a new file before it is saved, `app/last_search.py` |
 | Pages | `app/static/start.js`, `app/static/clean.js` | no external libraries and no build step. `app/static/fields.js` metadata and `app/static/output.js` images and folders and `app/static/lists.js` the lists of labels on the front page, which `app/label_lists.py` keeps in the settings folder of the user, `app/static/viewer.js` one file on the screen, `app/static/labels.js` its labels, `app/static/inspect.js` its new header, `app/static/saving.js` the windows before and after an export, `app/static/several.js` six at once, `app/static/kept.js` draws the retained region, `app/static/common.js` requests to the server, `app/static/unsupported.js` the message of a browser that cannot run the others. The other scripts each draw one part of a page |

@@ -665,17 +665,19 @@ def _item(
         item._notes += [RENDERED] * is_rendered(header)
         item._place = place_of(header)
         # split and join: a line break inside a name would break the private table
-        name, born, number, item._issuer = (
+        name, item._born, number, item._issuer = (
             " ".join(str(header.get(keyword) or "").split()).strip("^ ")
             for keyword in ("PatientName", "PatientBirthDate", "PatientID", "IssuerOfPatientID")
         )
         item.scanner = scanner_names(header)[0]
         item._people = people(header)
-        item._person = " ".join(re.findall(r"\w+", f"{name} {born}".casefold()))
+        item._person = " ".join(re.findall(r"\w+", f"{name} {item._born}".casefold()))
         if number:
             item._patient = f"DICOM patient ID {number}"
         elif name:
-            item._patient = f"DICOM patient name {name} {born}".strip()  # tables are read without spaces at the end
+            item._patient = (
+                f"DICOM patient name {name} {item._born}".strip()
+            )  # tables are read without spaces at the end
     return item
 
 

@@ -166,6 +166,7 @@ class Session:
         """All files are here, and all are searched. What there is to say about the folder as a whole."""
         for folder in tuple(self._only_mine):  # without the lock: this looks at every file once more
             self._share(folder)
+        clean_copies.remember_patients(self)  # the same
         with self.lock:
             self.to_come, self.is_complete = 0, True
             self.problems += problems
@@ -624,7 +625,11 @@ class Session:
 
         `folders`: one of `output_folders.LAYOUTS`. RENAMED keeps the folders inside folders and gives them new names,
         except `kept_folders`. ORIGINAL keeps the names of all folders and files, which may name patients, so the output
-        folder has to say so with `output_folders.MARK` in its name. ONE_FOLDER makes no folders.
+        folder has to say so with `output_folders.MARK` in its name. BY_PATIENT makes one folder for each patient, with
+        the new name of the patient. ONE_FOLDER makes none.
+
+        An output folder that holds copies from another input folder is one study with it: patients who are known by an
+        ID keep the new name and the shift of the dates that they got there, see `known_patients.py`.
         """
         if not self.is_complete:
             raise DataError(

@@ -8,7 +8,7 @@ import os
 import re
 import secrets
 from collections import Counter, defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
@@ -25,6 +25,7 @@ UID_KEY_TEXT = (
     "Never share this file. From this key and the old identity numbers (UIDs) of your DICOM files, the new ones are "
     "made, so that they are the same in every export."
 )
+UID_KEY_OF = re.compile(r"(patient[0-9]{6}) ([0-9a-f]{64})")  # a line about one patient, see `uid_keys`
 KEY_COLUMNS = (
     "new_file",
     "patient",
@@ -48,6 +49,7 @@ NOBODY = re.compile(
     r"[\W_]*",
     re.IGNORECASE,
 )
+BIRTH_DATE = re.compile(r"(19(?!00)|20)[0-9]{2}(0[1-9]|1[0-2])(0[1-9]|[12][0-9]|3[01])")  # 1900 is a scanner's guess
 KNOWN_ID = re.compile(r"(DICOM patient ID|named|listed) (.*)", re.DOTALL)
 NAME_ONLY = re.compile(r"DICOM patient name (.*?)( [0-9]{8})?", re.DOTALL)
 
@@ -186,7 +188,7 @@ def new_shift() -> int:
     return -(SHIFT[0] + secrets.randbelow(SHIFT[1] - SHIFT[0] + 1))
 
 
-def _is_shift(text: str) -> bool:
+def is_shift(text: str) -> bool:
     return text == "" or bool(re.fullmatch(r"-[0-9]{1,5}", text)) and SHIFT[0] <= -int(text) <= SHIFT[1]
 
 
@@ -277,6 +279,21 @@ def is_known(patient: str) -> bool:
     return not patient.startswith("file ")
 
 
+def can_be_recognised(patient: str, alone: bool) -> bool:
+    """Whether a patient, as `as_compared` gives it, is known well enough to be the same person in another input folder:
+    by an ID in the header, by the table that a person made, or by a name of several words with a birth date.
+
+    Not by the name of a file or folder: patient01 can be somebody else in every folder. `alone`: the folder holds no
+    other patient. Then the ID 1 is more often what a scanner fills in.
+    """
+    if known := KNOWN_ID.fullmatch(patient):
+        return known[1] != "named" and not _names_nobody(patient, only_one=alone and known[1] != "listed")
+    if (known := NAME_ONLY.fullmatch(patient)) and BIRTH_DATE.fullmatch((known[2] or "").strip()):
+        words = {*re.findall(r"[^\W\d_]+", known[1].casefold())}
+        return len(words) > 1 and not any(map(NOBODY.fullmatch, words))
+    return False
+
+
 def named_patient(path: Path, root: Path, short: bool = False) -> str:
     """The patient named in a path, or "". `short`: see `patient_in_name`."""
     patient = patient_in_name(path.relative_to(root).with_suffix("").as_posix(), short)
@@ -348,7 +365,7 @@ def read_keys(path: Path) -> list[dict]:
     if not set(KEY_COLUMNS[:-3]) <= set(header) or not all(
         NEW_PATIENT.fullmatch(row["patient"])
         and (_is_whole_path(name := row["clean_folder"]) or Path(name).name == name != "")
-        and _is_shift(row.get("date_shift_days", ""))
+        and is_shift(row.get("date_shift_days", ""))
         # It comes after the original patient. In a line that breaks off before, that could be the start of another ID
         and re.fullmatch("[0-9a-f]{64}", row["sha256"])
         for row in rows
@@ -392,3 +409,16 @@ def uid_key(keys_dir: Path) -> bytes:
             "new DICOM files then receive different UIDs than before."
         )
     return key
+
+
+def uid_keys(keys_dir: Path, more: Mapping[str, bytes] | None = None) -> dict[str, bytes]:
+    """The keys of those patients whose UIDs are not made with `uid_key`, by their new names: they came from an earlier
+    session, whose key they keep. Otherwise, the two halves of one exam would not belong together. `more`: to be added.
+    """
+    path, own = keys_dir / UID_KEY_FILE, uid_key(keys_dir)
+    before = {line[1]: line[2] for line in UID_KEY_OF.finditer(path.read_text(encoding="ascii"))}
+    now = before | {name: key.hex() for name, key in (more or {}).items() if key != own}
+    if now != before:
+        with whole_or_nothing(path) as file:  # the own key stays the last word, where earlier versions look for it
+            file.write("\n".join([UID_KEY_TEXT, *map(" ".join, now.items()), own.hex(), ""]))
+    return {name: bytes.fromhex(key) for name, key in now.items()}

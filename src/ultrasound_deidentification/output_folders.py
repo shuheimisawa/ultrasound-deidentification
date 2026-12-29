@@ -19,8 +19,9 @@ from ultrasound_deidentification.names import folded, is_harmless
 from ultrasound_deidentification.tables import read_rows, write_table
 from ultrasound_deidentification.who_is_who import written_path
 
-# The same folders with new names, the same folders and files with their own names, or no folders
-RENAMED, ORIGINAL, ONE_FOLDER = LAYOUTS = ("renamed", "original", "one folder")
+# The same folders with new names, the same folders and files with their own names, one for each patient with the new
+# name of the patient, or no folders
+RENAMED, ORIGINAL, BY_PATIENT, ONE_FOLDER = LAYOUTS = ("renamed", "original", "by patient", "one folder")
 MARK = "MAY_CONTAIN_PHI"  # in the name of an output folder with the original names
 FOLDERS_FILE = "PRIVATE_folder_names.csv"  # in the private folder
 COLUMNS = ("original_folder", "new_folder", "number")
@@ -59,12 +60,14 @@ def as_on_disk(name: str) -> str:
     return unicodedata.normalize("NFD", unicodedata.normalize("NFD", name).upper().casefold())
 
 
-def number_folders(folders: Iterable[str], before: Mapping[str, int]) -> dict[str, int]:
+def number_folders(folders: Iterable[str], before: Mapping[str, int], there: Collection[str] = ()) -> dict[str, int]:
     """The number of each folder, and of all folders around them, among those beside it. `before`: numbers that stay.
+    `there`: new names of folders that other input folders have in the output folder. New numbers come after theirs, or
+    folder_01 would hold the scans of two input folders.
 
     New numbers are drawn, because the order of the original names would say something about them.
     """
-    beside, taken = defaultdict(set), defaultdict(set)
+    beside, taken, theirs = defaultdict(set), defaultdict(set), _numbers_in(there)
     for folder in {*folders} - {""}:
         for each in (PurePosixPath(folder), *PurePosixPath(folder).parents[:-1]):
             beside[_around(str(each))].add(str(each))
@@ -78,13 +81,43 @@ def number_folders(folders: Iterable[str], before: Mapping[str, int]) -> dict[st
         secrets.SystemRandom().shuffle(new)
         free = (
             number
-            for number in count(1)
+            for number in count(1 + max(theirs[folded(around)], default=0))
             if number not in taken[around]
             and not 1900 <= number < 2100  # it would look like a year of birth
             and not {folded(_new_name(PurePosixPath(around).name, number)), _new_name("", number)} & names
         )
         numbers |= {folder: before[folder] for folder in inside & before.keys()} | dict(zip(new, free))
     return numbers
+
+
+def without_taken(numbers: Mapping[str, int], there: Collection[str], mine: Collection[str] = ()) -> dict[str, int]:
+    """The numbers that folders can keep in an output folder where other input folders have the folders `there`. `mine`:
+    those that this input folder has there already. They stay, whatever else is in them by now."""
+    theirs, ours = _numbers_in(there), _numbers_in(mine)
+    return {
+        folder: number
+        for folder, number in numbers.items()
+        if number not in theirs[at := folded(_around(folder))] or number in ours[at]
+    }
+
+
+def _numbers_in(new: Iterable[str]) -> dict[str, set[int]]:
+    """The numbers in the new names of folders, by the `folded` path of the folder around them.
+
+    An original folder is compared with the one of the same path. This is right at the top, and for a folder that keeps
+    its name, as healthy can in the output of every input folder. Any other gets a new name, and nobody else's is in it.
+    """
+    numbers = defaultdict(set)
+    for folder in new:
+        around = _around(folder)
+        if match := re.fullmatch(rf"{re.escape(_numbered(around))}([0-9]{{2,6}})", PurePosixPath(folder).name):
+            numbers[folded(around)].add(int(match[1]))
+    return numbers
+
+
+def folders_of(files: Iterable[str]) -> set[str]:
+    """All folders on the way to these files of an output folder."""
+    return {str(folder) for file in {*files} for folder in [*PurePosixPath(file).parents][:-1]}
 
 
 def with_earlier(drawn: Mapping[str, int], earlier: Mapping[str, int]) -> dict[str, int]:
@@ -176,4 +209,9 @@ def _around(folder: str) -> str:
 
 
 def _new_name(around: str, number: int) -> str:
-    return f"{around or 'folder'}_{number:02d}"
+    return f"{_numbered(around)}{number:02d}"
+
+
+def _numbered(around: str) -> str:
+    # What stands before the number, in a folder with this name or path
+    return f"{PurePosixPath(around).name or 'folder'}_"

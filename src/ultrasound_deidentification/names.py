@@ -67,9 +67,11 @@ def folded(name: str) -> str:
 
 
 def is_new_folder(name: str, around: str) -> bool:
-    """Whether a folder has a name that this tool gives: a number, after the name of the folder `around` it if it has
-    one. A number such as 1950 would look like a year."""
-    return bool(re.fullmatch(rf"(?:folder|{re.escape(around) or 'folder'})_(?!(?:19|20)[0-9]{{2}}$)[0-9]{{2,4}}", name))
+    """Whether a folder has a name that this tool gives: the new name of a patient, or a number after the name of the
+    folder `around` it if it has one. A number such as 1950 would look like a year."""
+    return bool(not around and NEW_PATIENT.fullmatch(name)) or bool(
+        re.fullmatch(rf"(?:folder|{re.escape(around) or 'folder'})_(?!(?:19|20)[0-9]{{2}}$)[0-9]{{2,4}}", name)
+    )
 
 
 def new_ending() -> str:

@@ -40,9 +40,8 @@ from ultrasound_deidentification.app.last_search import LastSearch
 from ultrasound_deidentification.files import DataError
 from ultrasound_deidentification.originals import quiet
 
-# Hardly packed: the way from server to browser is short, and packing would make playing jerky. The second pair is
-# IMWRITE_PNG_FILTER, IMWRITE_PNG_FILTER_NONE, by number because OpenCV 4.11 has no such names, and then ignores them
-QUICKLY = [cv2.IMWRITE_PNG_COMPRESSION, 1, 19, 8]
+# Hardly packed: the way from server to browser is short, and packing would make playing jerky
+QUICKLY = [cv2.IMWRITE_PNG_COMPRESSION, 1, cv2.IMWRITE_PNG_FILTER, cv2.IMWRITE_PNG_FILTER_NONE]
 LARGEST_REQUEST = 1 << 20  # bytes; the approval of six files with all their text is a few thousand
 KINDS = {
     ".css": "text/css; charset=utf-8",

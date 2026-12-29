@@ -22,11 +22,12 @@ classifiers = [
 ]
 dependencies = [
     "nibabel>=5.2",
-    "numpy>=1.26",
-    "opencv-python-headless>=4.11 ; sys_platform != 'darwin'",
+    "numpy>=2.0",
+    # OpenCV 4 cannot run the network that reads labels
+    "opencv-python-headless>=5.0 ; sys_platform != 'darwin'",
     # OpenCV 5.1 has packages for macOS 15 and later only. On macOS 13 (Apple silicon) and 14, it would be built from
     # its source
-    "opencv-python-headless>=4.11,<5.1 ; sys_platform == 'darwin'",
+    "opencv-python-headless>=5.0,<5.1 ; sys_platform == 'darwin'",
     # Runs the text network in half the time, see processor.py. Without it, OpenCV does it: on macOS and ARM processors,
     # where nobody has measured it, and with Python 3.10, for which there is no package. About 180 MB
     "openvino>=2026.5 ; python_version >= '3.11' and platform_machine == 'x86_64' and sys_platform == 'linux'",

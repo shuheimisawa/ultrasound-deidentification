@@ -1134,11 +1134,11 @@ full = [
 [package.metadata]
 requires-dist = [
     { name = "nibabel", specifier = ">=5.2" },
-    { name = "numpy", specifier = ">=1.26" },
+    { name = "numpy", specifier = ">=2.0" },
     { name = "onnxruntime-gpu", extras = ["cuda", "cudnn"], marker = "python_full_version >= '3.11' and platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'gpu'", specifier = ">=1.32" },
     { name = "onnxruntime-gpu", extras = ["cuda", "cudnn"], marker = "python_full_version >= '3.11' and platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'gpu'", specifier = ">=1.32" },
-    { name = "opencv-python-headless", marker = "sys_platform != 'darwin'", specifier = ">=4.11" },
-    { name = "opencv-python-headless", marker = "sys_platform == 'darwin'", specifier = ">=4.11,<5.1" },
+    { name = "opencv-python-headless", marker = "sys_platform != 'darwin'", specifier = ">=5.0" },
+    { name = "opencv-python-headless", marker = "sys_platform == 'darwin'", specifier = ">=5.0,<5.1" },
     { name = "openvino", marker = "python_full_version >= '3.11' and platform_machine == 'x86_64' and sys_platform == 'linux'", specifier = ">=2026.5" },
     { name = "openvino", marker = "python_full_version >= '3.11' and platform_machine == 'AMD64' and sys_platform == 'win32'", specifier = ">=2026.5" },
     { name = "pillow", specifier = ">=10.2" },

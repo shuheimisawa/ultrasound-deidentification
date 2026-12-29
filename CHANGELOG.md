@@ -40,6 +40,8 @@ de-identified today and the other half tomorrow.
 
 **Fixed**
 
+- The package needs OpenCV 5 now. With OpenCV 4, which it allowed, no label could be suggested. `uv sync` has always
+  installed version 5.
 - In the large view of an image, *Close* and the arrows moved when a video arrived, so a click could miss them.
 - Scanners call the first image of every exam `IM_0001`. If the next visit was put into the same input folder in place of
   the last one, saving removed the copies of the last visit. They stay now.

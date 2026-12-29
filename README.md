@@ -42,7 +42,7 @@ uv run ultrasound-deidentification
 The last command starts the app, which opens in the browser. `uv sync` installs exactly the versions of the packages that
 were tested.
 
-**With an NVIDIA graphics card**, 40 test files were opened 4 times and checked 7 times as fast
+**With an NVIDIA graphics card**, files are opened about 3 times and checked about 4 times as fast
 ([measurements](docs/measurements.md#processing-time-and-memory)). This needs a GeForce GTX 16, RTX 20 or a later card,
 driver 580 or later, Linux or Windows on a 64-bit Intel or AMD processor, Python 3.11 or later, and additional packages
 of 2.3 GB:

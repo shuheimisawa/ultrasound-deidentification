@@ -18,7 +18,7 @@ from ultrasound_deidentification.who_is_who import as_recorded, recorded_place
 
 CHECKED_FILE = "PRIVATE_checked.json"  # in the private folder
 # Beside the known patients, what the checks of all input folders have found: with 20,000 copies of others in the output
-# folder, searching them again for 20 new files takes five minutes on a graphics card, and hours without one
+# folder, searching them again for 20 new files takes nine minutes on a fast processor
 EVERY_CHECK = "PRIVATE_checked_copies.json"
 AT_MOST = 200_000  # results in it, the newest, which are 15 MB
 NOW_AND_THEN = 30  # seconds between two times that it is saved

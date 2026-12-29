@@ -350,26 +350,31 @@ files of the University of Iowa named below, which were used for no training.
 
 **De-identification.** `scripts/measure_speed.py` opens a folder, approves every file without a look, writes the copies to
 a temporary folder and checks them. Without a folder, it makes 4 cine loops of 200 frames and 40 images, all uncompressed
-with 1024 x 768 pixels. On the processor only, version 0.2.1:
+with 1024 x 768 pixels. On the processor only, with OpenVINO:
 
 ```bash
 uv run python scripts/measure_speed.py FOLDER
 ```
 
-| Step | 4 cine loops and 40 images, two runs | One cine loop of 200 frames | Highest memory |
-|---|---:|---:|---:|
-| Read the files, detect the region and the text | 20 and 22 ms per frame | 18 ms per frame | 1.7 GB |
-| Write the copies, and compare each with what was approved | 1.3 and 1.4 ms per frame | 1.4 ms per frame | 0.8 GB |
-| Search the copies for residual identifiers | 18 ms per frame | 17 ms per frame | 1.2 GB |
+| Step, in ms per frame | 4 cine loops and 40 images, two runs | One cine loop | 24 files from scanners, 1,755 frames | Highest memory |
+|---|---:|---:|---:|---:|
+| Read the files, detect the region and the text | 11.4 and 11.3 | 10.0 | 10.0 | 2.7 GB |
+| Write the copies, and compare each with what was approved | 1.2 and 1.2 | 1.4 | 1.2 | 1.4 GB |
+| Search the copies for residual identifiers | 8.2 and 8.4 | 8.9 | 8.3 | 1.6 GB |
 
 The last step looks for text in every frame of the copies once more, so it takes almost as long as the first. In the app,
 it runs in the background after saving.
 
+**OpenVINO and OpenCV.** Without OpenVINO, as on macOS and on ARM processors, OpenCV runs the text network. On the same
+computer, it took 20.5 and 17.1 ms per frame to read and to search the made-up files, and 19.5 and 17.8 ms for those from
+scanners. Both found the same text and the same regions in 144 of 144 files.
+
 **With a graphics card.** 40 cine loops and images from scanners, chosen at random, with 2,168 frames in total, on the
 computer above, timed by a script that is not in the repository. The two runs with the card differed by less than 10%;
-the first of them is shown:
+the first of them is shown. The processor was measured with version 0.2.1, which used OpenCV. With OpenVINO, it needs
+about half of that, so the card is about 3 times as fast to open files and 4 times as fast to check them:
 
-| Step | Processor only | With the graphics card |
+| Step | Processor only, OpenCV | With the graphics card |
 |---|---:|---:|
 | Open the files, detect the regions and the text | 44.0 s | 8.0 s |
 | Write the copies | 3.0 s | 2.9 s |
@@ -393,21 +398,25 @@ computer, once each. The compressed files have 64 to 200 frames with 1024 x 768 
 
 **Every button, with 20 to 20,000 files.** From the key until the screen shows the result, in Chromium on the same
 computer without a graphics card, timed by scripts that are not in the repository. The first column has 24 cine loops and
-images from scanners, the other one 20,000 made-up images of 640 x 480 pixels in 23 folders that an earlier session had
-searched. One run each, and the median of up to three presses:
+images from scanners, the other one 20,000 made-up images of 640 x 480 pixels that an earlier session had searched. One
+run each, and the median of up to three presses:
 
 | Step | 24 files | 20,000 files | 20,000 files, version 0.2.1 |
 |---|---:|---:|---:|
-| *Approve*, six files at a time | 0.05 s | 0.03 s | 0.10 s |
-| Next six files | 0.04 s | 0.05 s | 0.03 s |
+| *Approve*, six files at a time | 0.03 s | 0.05 s | 0.10 s |
+| Next six files | 0.05 s | 0.03 s | 0.03 s |
 | *Approve*, one file | 0.06 s | 0.05 s | 0.11 s |
-| A label | 0.05 s | 0.03 s | 0.05 s |
-| *Undo* | 0.11 s | 0.05 s | 0.11 s |
-| Another shape of the region | 0.05 s | 0.01 s | 0.10 s |
+| A label | 0.03 s | 0.05 s | 0.05 s |
+| *Undo* | 0.11 s | 0.07 s | 0.11 s |
+| Another shape of the region | 0.05 s | 0.05 s | 0.10 s |
+| *Inspect* | 0.05 s | 0.05 s | |
 | *All files* | 0.08 s | 0.5 s | 0.7 s |
 | *All files*, to the end of the list | | 0.2 s | 1.8 s |
 | Go on with a review, until the first six files are displayed | | 1.3 s | 2.8 s |
-| The same, until all files are listed | | 42 s | 66 s |
+| The same, until all files are listed | | 25 s | 66 s |
+
+The 24 files were new to the program: the first six were displayed after 3.4 s, and the search for text in all 1,755 frames
+had ended after 18 s.
 
 **Large recordings.** Cine loops of 220 frames with 1024 x 768 pixels in color, 519 MB each if they are not compressed. A
 script approved six files every 1.5 seconds, faster than a person can look at them:

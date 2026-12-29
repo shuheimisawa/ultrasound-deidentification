@@ -187,8 +187,14 @@ print(summary, summary.fields)
 [Apache License 2.0](LICENSE). `src/ultrasound_deidentification/_slicer/` is adapted from
 [SlicerUltrasound](https://github.com/SlicerUltrasound/SlicerUltrasound)
 ([MIT](src/ultrasound_deidentification/_slicer/LICENSE)), with a stricter DICOM header. The three networks, for text, region
-and labels, were trained for this project; [their model card](src/ultrasound_deidentification/_models/README.md) lists the
-public training images and their authors. They are included in the program, and also available
+and labels, were trained for this project. They are included in the program, and also available
 on [Hugging Face](https://huggingface.co/shuheimisawa/ultrasound-deidentification).
+
+**Training images.** The networks were trained on about 11,400 public images. The
+[model card](src/ultrasound_deidentification/_models/README.md#training-images) credits their authors and says which
+network was trained with which source, and [training_images.csv](docs/training_images.csv) lists every image.
+
+**Written with the help of AI.** Claude, an AI model by Anthropic, helped Shuhei Misawa to develop this project
+([who did what](CONTRIBUTING.md#who-has-contributed)).
 
 For citation, see [CITATION.cff](CITATION.cff).

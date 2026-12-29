@@ -39,6 +39,17 @@ works without them. `tests/test_structure.py` checks these rules.
 use are listed in `tests/test_structure.py`. Names with a leading underscore, and the modules `_slicer` and `_models`,
 can change at any time.
 
+## Who has contributed
+
+| Contributor | Contribution |
+|---|---|
+| Shuhei Misawa, author | The idea, the requirements and the decisions about what the program does and how it looks; trials of the program; responsible for the project |
+| Claude, an AI model by Anthropic | Under the direction of the author: much of the code, the tests and the documentation, the training of the networks, and the marks in their training images |
+
+The authors of the training images are credited in the
+[model card](src/ultrasound_deidentification/_models/README.md#training-images). An AI model cannot take responsibility for
+a work, so journals ask to name it like this, and not as an author.
+
 ## Principles
 
 - **Nothing is copied by default.** A new field in a de-identified DICOM file requires a reason, a check of its content

@@ -13,6 +13,16 @@ Tested on Linux: every version. Tested last on Windows and macOS: the state of 2
 - If there are too many files or images for one screen, *All* and *View all images* begin with images of at least 180
   pixels instead of 100.
 
+**Documentation**
+
+- [training_images.csv](docs/training_images.csv) lists every image that trained a network, and the
+  [model card](src/ultrasound_deidentification/_models/README.md#training-images) says in one table which source trained
+  which network. The numbers were counted again from the training files. For the text network, the card had counted 1,321
+  images that were set aside for tests, and for the label network 223 figures of which no part was used.
+- The 1,535 case reports were compared with the register of PubMed Central: 31 titles were completed and one year was
+  corrected. 36 articles of which no image was used were removed from the list.
+- The README and CONTRIBUTING.md say that Claude, an AI model, helped to develop the project.
+
 ## 0.3.0 (2026-12-29)
 
 One patient whose scans come in several sessions stays one patient: in a longitudinal study, or if half of an exam is

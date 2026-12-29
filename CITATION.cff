@@ -1,13 +1,18 @@
 cff-version: 1.2.0
 message: If you use this software, please cite it.
+abstract: >-
+  De-identification of B-mode ultrasound images and cine loops. The program proposes what to retain of each file, a
+  person approves every file, and only then is a copy written.
 title: Ultrasound de-identification
 type: software
 authors:
   - family-names: Misawa
     given-names: Shuhei
 version: 0.3.1
+date-released: 2026-12-29
 license: Apache-2.0
 repository-code: https://github.com/shuheimisawa/ultrasound-deidentification
+repository-artifact: https://huggingface.co/shuheimisawa/ultrasound-deidentification
 keywords:
   - ultrasound
   - de-identification

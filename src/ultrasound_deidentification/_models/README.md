@@ -2,6 +2,65 @@
 
 The networks are part of the package, so it works without an internet connection and no image leaves the computer.
 
+## Training images
+
+All images are public. The columns *Text*, *Region* and *Labels* say how many images of each source trained which
+network; one image can have trained more than one. [training_images.csv](../../../docs/training_images.csv) names every
+single file, by the DOI of its dataset or article and its path there. For 89 region images from The Cancer Imaging
+Archive, it has the patient and the last digits of the image UID instead.
+[training_case_reports.csv](training_case_reports.csv) names the authors of each case report. Images that were set aside
+for tests are not counted. The program does not contain any of the images.
+
+| Source | Authors | License | Text | Region | Labels |
+|---|---|---|---:|---:|---:|
+| Figures of 1,535 case reports in [PubMed Central](https://pmc.ncbi.nlm.nih.gov/tools/openftlist/) | See the [list of articles](training_case_reports.csv) | CC BY, version 2.0 to 4.0, as listed | 2,189 | | 1,724 |
+| [A Pulmonary Ultrasound Dataset for Tumor Segmentation and Classification](https://doi.org/10.6084/m9.figshare.32672274) | Wang, 2026 | CC BY 4.0 | 2,362 | 858 | 900 |
+| [Ultrasound Benchmark Dataset for Automatic Segmentation of Endometriotic Lesions](https://doi.org/10.6084/m9.figshare.31927908) | Liu et al., 2026 | CC0 1.0 | 658 | 465 | 700 |
+| [PSFHS](https://doi.org/10.5281/zenodo.10969427) | Bai, 2024 | CC BY 4.0 | 1,015 | 497 | |
+| [GastricUS-Seg](https://doi.org/10.6084/m9.figshare.34033485) | Zhao et al., 2026 | CC BY 4.0 | 528 | 279 | 500 |
+| [B-mode-and-CEUS-Liver](https://doi.org/10.7937/TCIA.2021.v4z7-tc39) | Eisenbrey, Lyshchik and Wessner, 2021, The Cancer Imaging Archive | CC BY 4.0 | 722 | 31 | |
+| [FOCUS](https://doi.org/10.5281/zenodo.14597550) | Wu et al., 2025 | CC BY 4.0 | 237 | 177 | 300 |
+| [Lung Ultrasound Imaging Dataset](https://doi.org/10.17632/h923m366sf.2) | Katumba et al., 2025 | CC BY 4.0 | 348 | 193 | |
+| [Fetal Ultrasound Grand Challenge: Cervical Segmentation](https://doi.org/10.5281/zenodo.16893174) | Bai, 2025 | CC BY 4.0 | | 382 | |
+| [Common Carotid Artery Ultrasound Images](https://doi.org/10.17632/d4xt63mgjm.1) | Momot, 2022 | CC BY 4.0 | 236 | 137 | |
+| [CMB-CRC](https://doi.org/10.7937/DJG7-GZ87) | Cancer Moonshot Biobank, 2022 | CC BY 4.0 | 355 | 8 | |
+| [CPTAC-PDA](https://doi.org/10.7937/K9/TCIA.2018.SC20FO18) | National Cancer Institute Clinical Proteomic Tumor Analysis Consortium (CPTAC), 2018 | CC BY 4.0 | 228 | 5 | |
+| [BiElast-CTS](https://doi.org/10.6084/m9.figshare.32316171) | Mohebbi, 2026 | CC BY 4.0 | 126 | 75 | |
+| [CPTAC-AML](https://doi.org/10.7937/TCIA.2019.B6FOE619) | CPTAC, 2019 | CC BY 4.0 | 182 | 3 | |
+| [CMB-MEL](https://doi.org/10.7937/GWSP-WH72) | Cancer Moonshot Biobank, 2022 | CC BY 4.0 | 106 | 11 | |
+| [VAREPOP-APOLLO](https://doi.org/10.7937/ghkn-md15) | Research for Precision Oncology Program and APOLLO Research Network, 2024 | CC BY 4.0 | 86 | 2 | |
+| [CMB-LCA](https://doi.org/10.7937/3CX3-S132) | Cancer Moonshot Biobank, 2022 | CC BY 4.0 | 61 | 19 | |
+| [CPTAC-STAD](https://doi.org/10.7937/jw9a-8k71) | CPTAC, 2026 | CC BY 4.0 | 74 | 2 | |
+| [Transverse musculoskeletal ultrasound images](https://doi.org/10.17632/3jykz7wz8d.1) | Meiburger, 2021 | CC BY 4.0 | | 63 | |
+| [NInFEA](https://doi.org/10.13026/c4n5-3b04) | Pani et al., 2020, PhysioNet | Open Data Commons Attribution License 1.0 | 60 | | |
+| [FETAL_PLANES_DB](https://doi.org/10.5281/zenodo.3904280) | Burgos-Artizzu et al., 2020 | CC BY 4.0 | | 54 | |
+| [Fetal Abdominal Structures Segmentation Dataset](https://doi.org/10.17632/4gcpm9dsc3.1) | Santos, 2023 | CC BY 4.0 | | 54 | |
+| [Impact of pulsed-wave-Doppler velocity-envelope extraction techniques](https://doi.org/10.17632/pg2djw3sjc.1) | Sulas et al., 2021 | CC BY 4.0 | 43 | | |
+| [PFUS1](https://doi.org/10.5281/zenodo.10800787) | David et al., 2024 | CC BY 4.0 | | 42 | |
+| [CPTAC-UCEC](https://doi.org/10.7937/K9/TCIA.2018.3R3JUISW) | CPTAC, 2019 | CC BY 4.0 | 32 | 3 | |
+| [Maternal fetal planes, five African countries](https://doi.org/10.5281/zenodo.7540448) | Sendra-Balcells et al., 2023 | CC BY 4.0 | | 30 | |
+| [Dataset of B-mode fatty liver ultrasound images](https://doi.org/10.5281/zenodo.1009146) | Byra et al., 2018 | CC BY 4.0 | | 30 | |
+| [CMB-BRCA](https://doi.org/10.7937/dx22-8j71) | Cancer Moonshot Biobank, 2024 | CC BY 4.0 | 24 | 5 | |
+| [LUS-7Seg](https://doi.org/10.17632/cwc37g672d.1) | Chen and Zhou, 2026 | CC BY 4.0 | | 25 | |
+| [HC18](https://doi.org/10.5281/zenodo.1327317) | van den Heuvel et al., 2018 | CC BY 4.0 | | 20 | |
+| [ThrombUS+ Ultrasound Dataset #1](https://doi.org/10.5281/zenodo.17664207) | Didaskalou, Portokallidis and Kaldoudi, 2025 | CC BY 4.0 | | 20 | |
+| [Breast-Lesions-USG](https://doi.org/10.7937/9WKK-Q141) | Pawłowska et al., 2024, The Cancer Imaging Archive | CC BY 4.0 | | 15 | |
+| [Point-of-Care Gastric Ultrasound in Healthy Volunteers](https://doi.org/10.13026/xpj0-mv11) | Singleton and Wall, 2026, PhysioNet | CC BY 4.0 | | 12 | |
+| Wikimedia Commons | schomynv (2) and Kjetil Lenes (3); A. A. Hagege, from Germain, Orphanet J Rare Dis 2010 (1) | Public domain (5), CC BY 2.0 (1) | | 6 | |
+| **All** | | | **9,672** | **3,523** | **4,124** |
+
+Licenses: [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/),
+[CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) and
+[Open Data Commons Attribution License 1.0](https://opendatacommons.org/licenses/by/1-0/). For the training, the images
+were changed: among other things resized, cut and covered with synthetic text.
+
+Some of the data were generated by the National Cancer Institute's Cancer Moonshot Biobank, and some by the National
+Cancer Institute Clinical Proteomic Tumor Analysis Consortium (CPTAC).
+
+**Marks.** Claude, an AI model by Anthropic, marked the text and the borders of the regions in these images, in part by
+correcting the proposals of a text detector and of earlier networks. No clinician has checked the marks. Where this file
+says *AI models*, it means Claude.
+
 ## Text detection
 
 `burned_in_text.onnx` marks the lines of burned-in text in an ultrasound image. It does not read the text.
@@ -10,34 +69,22 @@ The networks are part of the package, so it works without an internet connection
 |---|---|
 | Architecture | Fully convolutional encoder-decoder with 0.44 million parameters (1.8 MB), designed for this task. Input: the image, and how much each pixel changes between the frames of a video. One score for 4 x 4 pixels |
 | Authors | This project, see [training procedure](#training-procedure-of-the-text-detection) |
-| Training data | 11,049 public ultrasound images from the sources below, with synthetic text and with the text that scanners and authors wrote into them. The identifiers are synthetic, apart from dates, numbers and names that remain visible in single published case reports. The network learns where text is, not what it says |
+| Training data | 9,672 [public ultrasound images](#training-images), with synthetic text and with the text that scanners and authors wrote into them. The identifiers are synthetic, apart from dates, numbers and names that remain visible in single published case reports. The network learns where text is, not what it says |
 | Performance | See [measurements.md](../../../docs/measurements.md#detection-of-burned-in-text) |
 | SHA-256 | `3e8cb566ba0f2a83321e460407c638ff1fe8cd12e3380f03c603745b15e20dfa` |
 | License | Apache 2.0, as the rest of the project |
 
-| Source | Images | Authors | License |
-|---|---:|---|---|
-| [A Pulmonary Ultrasound Dataset for Tumor Segmentation and Classification](https://doi.org/10.6084/m9.figshare.32672274) | 2,756 | Wang, 2026 | CC BY 4.0 |
-| [PSFHS](https://doi.org/10.5281/zenodo.10969427) | 1,358 | Bai, 2024 | CC BY 4.0 |
-| [Ultrasound Benchmark Dataset for Automatic Segmentation of Endometriotic Lesions](https://doi.org/10.6084/m9.figshare.31927908) | 781 | Liu et al., 2026 | CC0 1.0 |
-| [GastricUS-Seg](https://doi.org/10.6084/m9.figshare.34033485) | 616 | Zhao et al., 2026 | CC BY 4.0 |
-| [Lung Ultrasound Imaging Dataset](https://doi.org/10.17632/h923m366sf.2) | 401 | Katumba et al., 2025 | CC BY 4.0 |
-| [FOCUS](https://doi.org/10.5281/zenodo.14597550) | 300 | Wu et al., 2025 | CC BY 4.0 |
-| [Common Carotid Artery Ultrasound Images](https://doi.org/10.17632/d4xt63mgjm.1) | 268 | Momot, 2022 | CC BY 4.0 |
-| [BiElast-CTS](https://doi.org/10.6084/m9.figshare.32316171) | 147 | Mohebbi, 2026 | CC BY 4.0 |
-| [CMB-LCA](https://doi.org/10.7937/3CX3-S132), [CMB-MEL](https://doi.org/10.7937/GWSP-WH72), [CMB-CRC](https://doi.org/10.7937/DJG7-GZ87), [CMB-BRCA](https://doi.org/10.7937/dx22-8j71), [CPTAC-PDA](https://doi.org/10.7937/K9/TCIA.2018.SC20FO18), [CPTAC-UCEC](https://doi.org/10.7937/K9/TCIA.2018.3R3JUISW), [CPTAC-AML](https://doi.org/10.7937/TCIA.2019.B6FOE619), [CPTAC-STAD](https://doi.org/10.7937/jw9a-8k71), [VAREPOP-APOLLO](https://doi.org/10.7937/ghkn-md15): color Doppler, spectral Doppler and B-mode images of 35 patients, and combined frames of 39 cine loops | 1,408 | See [region detection](#region-detection) | CC BY 4.0 |
-| Figures of 1,392 case reports in [PubMed Central](https://pmc.ncbi.nlm.nih.gov/tools/openftlist/): echocardiography, spectral Doppler and M-mode, many with an ECG curve, calipers, arrows and labels | 2,189 | See the [list of articles](training_case_reports.csv) | CC BY, version 2.0 to 4.0, as listed |
-| [B-mode-and-CEUS-Liver](https://doi.org/10.7937/TCIA.2021.v4z7-tc39), 79 patients | 722 | Eisenbrey, Lyshchik and Wessner, 2021, The Cancer Imaging Archive | CC BY 4.0 |
-| [NInFEA](https://doi.org/10.13026/c4n5-3b04), fetal spectral Doppler | 60 | Pani et al., 2020, PhysioNet | Open Data Commons Attribution License 1.0 |
-| [Impact of pulsed-wave-Doppler velocity-envelope extraction techniques](https://doi.org/10.17632/pg2djw3sjc.1), fetal spectral Doppler | 43 | Sulas et al., 2021 | CC BY 4.0 |
+The images from CMB, CPTAC and VAREPOP-APOLLO are B-mode, color Doppler and spectral Doppler images of 27 patients, with
+combined frames of 36 cine loops. The case reports show echocardiography, spectral Doppler and M-mode, many with an ECG
+curve, calipers, arrows and labels. NInFEA and the dataset of Sulas et al. contain fetal spectral Doppler.
 
 ### Training procedure of the text detection
 
 The scripts are not in the repository; the settings are listed here. Training took 414,000 steps, about 10 hours on an
 RTX 5080, from randomly initialized weights. Each stage continued with the weights of the one before, except the fifth,
 which started from the average of the weights of stages 3 and 4, with the statistics of the batch normalization measured
-again. 1,321 of the older images and 616 of the case reports and liver images were set aside from the start. The
-settings below are those of the last stage.
+again. 1,321 more of the older images and 616 more of the case reports and liver images were set aside for tests from
+the start. The settings below are those of the last stage.
 
 | Stage | Steps | Highest learning rate | Added in this stage |
 |---:|---:|---:|---|
@@ -131,39 +178,10 @@ sector or a rectangle to the result. The app proposes this retained region, and 
 | Architecture | U-Net with a [ConvNeXt](https://arxiv.org/abs/2201.03545) nano encoder, 17.1 million parameters (18 MB, weights stored with 8 bits), input size 256 pixels, square |
 | Authors | This project, see [training procedure](#training-procedure-of-the-region-detection) |
 | Initial weights | Encoder: [`convnext_nano.in12k_ft_in1k`](https://huggingface.co/timm/convnext_nano.in12k_ft_in1k) by Ross Wightman, Apache 2.0, trained on ImageNet-12k and ImageNet-1k. The images of ImageNet were released for non-commercial research |
-| Training data | 3,523 images from the 23 sources below, and synthetic screenshots composed of their parts. The true regions were marked by AI models, not by clinicians |
+| Training data | 3,523 [public ultrasound images](#training-images), and synthetic screenshots composed of their parts. The true regions were marked by AI models, not by clinicians |
 | Performance | See [measurements.md](../../../docs/measurements.md#retained-region) |
 | SHA-256 | `8165f250e10bc698751d9d97f348314c3a45743e65126e984b0d0e951bad4d81` |
 | License | Apache 2.0, as the rest of the project |
-
-All of these images are public. The license is [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) unless stated
-otherwise:
-
-| Source | Images | Authors |
-|---|---:|---|
-| [A Pulmonary Ultrasound Dataset for Tumor Segmentation and Classification](https://doi.org/10.6084/m9.figshare.32672274) | 858 | Wang, 2026 |
-| [PSFHS](https://doi.org/10.5281/zenodo.10969427) | 497 | Bai, 2024 |
-| [Ultrasound Benchmark Dataset for Automatic Segmentation of Endometriotic Lesions](https://doi.org/10.6084/m9.figshare.31927908) | 465 | Liu et al., 2026, CC0 1.0 |
-| [Fetal Ultrasound Grand Challenge: Cervical Segmentation](https://doi.org/10.5281/zenodo.16893174) | 382 | Bai, 2025 |
-| [GastricUS-Seg](https://doi.org/10.6084/m9.figshare.34033485) | 279 | Zhao et al., 2026 |
-| [Lung Ultrasound Imaging Dataset](https://doi.org/10.17632/h923m366sf.2) | 193 | Katumba et al., 2025 |
-| [FOCUS](https://doi.org/10.5281/zenodo.14597550) | 177 | Wu et al., 2025 |
-| [Common Carotid Artery Ultrasound Images](https://doi.org/10.17632/d4xt63mgjm.1) | 137 | Momot, 2022 |
-| [BiElast-CTS](https://doi.org/10.6084/m9.figshare.32316171) | 75 | Mohebbi, 2026 |
-| [Transverse musculoskeletal ultrasound images](https://doi.org/10.17632/3jykz7wz8d.1) | 63 | Meiburger, 2021 |
-| [CMB-LCA](https://doi.org/10.7937/3CX3-S132), [CMB-MEL](https://doi.org/10.7937/GWSP-WH72), [CMB-CRC](https://doi.org/10.7937/DJG7-GZ87), [CMB-BRCA](https://doi.org/10.7937/dx22-8j71), [CPTAC-PDA](https://doi.org/10.7937/K9/TCIA.2018.SC20FO18), [CPTAC-UCEC](https://doi.org/10.7937/K9/TCIA.2018.3R3JUISW), [CPTAC-AML](https://doi.org/10.7937/TCIA.2019.B6FOE619), [CPTAC-STAD](https://doi.org/10.7937/jw9a-8k71), [VAREPOP-APOLLO](https://doi.org/10.7937/ghkn-md15) | 58 | Cancer Moonshot Biobank; National Cancer Institute Clinical Proteomic Tumor Analysis Consortium (CPTAC); APOLLO Research Network, 2018 to 2026, The Cancer Imaging Archive |
-| [FETAL_PLANES_DB](https://doi.org/10.5281/zenodo.3904280) | 54 | Burgos-Artizzu et al., 2020 |
-| [Fetal Abdominal Structures Segmentation Dataset](https://doi.org/10.17632/4gcpm9dsc3.1) | 54 | Santos, 2023 |
-| [PFUS1](https://doi.org/10.5281/zenodo.10800787) | 42 | David et al., 2024 |
-| [B-mode-and-CEUS-Liver](https://doi.org/10.7937/TCIA.2021.v4z7-tc39) | 31 | Eisenbrey, Lyshchik and Wessner, 2021, The Cancer Imaging Archive |
-| [Maternal fetal planes, five African countries](https://doi.org/10.5281/zenodo.7540448) | 30 | Sendra-Balcells et al., 2023 |
-| [Dataset of B-mode fatty liver ultrasound images](https://doi.org/10.5281/zenodo.1009146) | 30 | Byra et al., 2018 |
-| [LUS-7Seg](https://doi.org/10.17632/cwc37g672d.1) | 25 | Chen and Zhou, 2026 |
-| [HC18](https://doi.org/10.5281/zenodo.1327317) | 20 | van den Heuvel et al., 2018 |
-| [ThrombUS+ Ultrasound Dataset #1](https://doi.org/10.5281/zenodo.17664207) | 20 | Didaskalou, Portokallidis and Kaldoudi, 2025 |
-| [Breast-Lesions-USG](https://doi.org/10.7937/9WKK-Q141) | 15 | Pawłowska et al., 2024, The Cancer Imaging Archive |
-| [Point-of-Care Gastric Ultrasound in Healthy Volunteers](https://doi.org/10.13026/xpj0-mv11) | 12 | Singleton and Wall, 2026, PhysioNet |
-| Wikimedia Commons | 6 | schomynv (2) and Kjetil Lenes (3), public domain; A. A. Hagege, from Germain, Orphanet J Rare Dis 2010 (1), CC BY 2.0 |
 
 ### Training procedure of the region detection
 
@@ -199,9 +217,6 @@ The pretrained weights are essential: with random initial weights, 50.0 instead 
 an earlier network and 523 training images: without it, 14.0 instead of 10.8% were incorrect in 171 images from unseen
 sources (difference 3.2 percentage points, 95% CI 0.6 to 6.1).
 
-Some of the data were generated by the National Cancer Institute's Cancer Moonshot Biobank, and some by the National
-Cancer Institute Clinical Proteomic Tumor Analysis Consortium (CPTAC).
-
 ## Suggestions for labels
 
 `label_reader.onnx` compares text that a sonographer typed on the image with the list of labels that a person entered.
@@ -212,18 +227,10 @@ sees is never written down as text.
 |---|---|
 | Architecture | Convolutional network with 0.36 million parameters (1.5 MB), designed for this task. Input: one line of text, 32 pixels high. Output, for every second column: one of 37 letters and digits, a space, a sign, another letter, or nothing. The program then looks for the labels that explain the output best, and suggests none if another text explains it clearly better, or if the line has words that are neither labels nor usual beside them |
 | Authors | This project |
-| Training data | Synthetic text only, on 11,936 sections without text from the public ultrasound images below. No text of a patient, no label of a real image |
+| Training data | Synthetic text only, on 11,936 sections without text from 4,124 [public ultrasound images](#training-images). No text of a patient, no label of a real image |
 | Performance | 99.1% of neatly typed labels found and 1 of 1,304 wrong; on 700 synthetic screens 85% found, 3 screens with a wrong suggestion; on real images 82 of 96 labels found and 1 of 86 suggestions wrong; on 600 headers without labels 5 wrong suggestions from 15 lists. See [the measurements](../../../docs/measurements.md#suggestion-of-labels) |
 | SHA-256 | `62aec018abad2b126c7c42dee6fde65c90e8ac3a7a52f9f06e174b14e9670b29` |
 | License | Apache 2.0, as the rest of the project |
-
-| Source of the backgrounds | Images | Authors | License |
-|---|---:|---|---|
-| Figures of 1,211 case reports in [PubMed Central](https://pmc.ncbi.nlm.nih.gov/tools/openftlist/) | 1,947 | See the [list of articles](training_case_reports.csv) | CC BY, version 2.0 to 4.0, as listed |
-| [A Pulmonary Ultrasound Dataset for Tumor Segmentation and Classification](https://doi.org/10.6084/m9.figshare.32672274) | 900 | Wang, 2026 | CC BY 4.0 |
-| [Ultrasound Benchmark Dataset for Automatic Segmentation of Endometriotic Lesions](https://doi.org/10.6084/m9.figshare.31927908) | 700 | Liu et al., 2026 | CC0 1.0 |
-| [GastricUS-Seg](https://doi.org/10.6084/m9.figshare.34033485) | 500 | Zhao et al., 2026 | CC BY 4.0 |
-| [FOCUS](https://doi.org/10.5281/zenodo.14597550) | 300 | Wu et al., 2025 | CC BY 4.0 |
 
 397 of these images are set aside for the tests of the text detection. That network has not seen them; only this one
 has, and only sections without text.

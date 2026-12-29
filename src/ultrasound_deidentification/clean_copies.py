@@ -31,13 +31,20 @@ import numpy as np
 from pydicom.dataset import Dataset
 
 from ultrasound_deidentification import __version__
-from ultrasound_deidentification._slicer.dicom_header import OPTIONS, Copy, clean_header, count_anew, write_clean_dicom
+from ultrasound_deidentification._slicer.dicom_header import (
+    OPTIONS,
+    Copy,
+    clean_header,
+    count_anew,
+    new_place,
+    write_clean_dicom,
+)
 from ultrasound_deidentification.files import AT_ONCE, CUT_OFF, DEFAULT_FPS, DataError, file_stem, read_pixels
 from ultrasound_deidentification.geometry import FANS_FILE, read_fans, write_fans
 from ultrasound_deidentification.item import APPROVED, SKIPPED, TO_REVIEW, Item
 from ultrasound_deidentification.known_patients import NOT_FOUND, Study, files_of_patients, remember
 from ultrasound_deidentification.labels import LABELS_FILE, read_labels, write_labels
-from ultrasound_deidentification.names import label, new_ending, shown_name
+from ultrasound_deidentification.names import NEW_FILE, label, new_ending, shown_name
 from ultrasound_deidentification.originals import (
     WORKERS,
     FileProblem,
@@ -78,6 +85,7 @@ from ultrasound_deidentification.who_is_who import (
     PATIENTS_FILE,
     PRIVATE_FOLDER,
     REPORT_FILE,
+    UID_KEY_FILE,
     WRITTEN,
     as_compared,
     as_recorded,
@@ -284,7 +292,7 @@ def _replace_copies(
 
     # Also of the copies whose original is gone: or the tables would speak of one that is no longer there, or not ours
     unchanged, changed, missing = look_at_copies(earlier, out_dir)
-    unchanged, orphans = _split(session.items, unchanged)
+    unchanged, orphans = _split(session.items, unchanged, keys_dir, out_dir)
     replaceable = {row["new_file"] for row in unchanged}
     mine = folders_of(row["new_file"] for row in earlier)
     numbers, new_folder = _new_folders(session, keys_dir, folders_of(others), mine) if folders == RENAMED else ({}, {})
@@ -380,11 +388,20 @@ def _replace_copies(
         )
     notes += _notes_on_the_study(items, study, who)
     notes += _notes_on_the_folder(
-        out_dir, copies_in(here, rows), others, new, outdated, as_before, changed, missing, orphans
+        out_dir,
+        copies_in(here, rows),
+        others,
+        new,
+        outdated,
+        as_before,
+        changed,
+        missing,
+        orphans,
+        {item._digest for item in session.items},
     )
     elsewhere = [row for row in rows if row["clean_folder"] != here and row["state"] == WRITTEN]
     # As in the output folder: of two files with the same content, one that is approved is enough
-    if withdrawn := _split(approved, _split(session.items, elsewhere)[0])[1]:
+    if withdrawn := _split(approved, _split(session.items, elsewhere, keys_dir)[0], keys_dir)[1]:
         notes.append(
             f"CAUTION: another output folder, used earlier, received {counted(len(withdrawn), 'copy', 'copies')} of "
             "files that are not approved any more. If they are still there, delete them, or save to that folder again."
@@ -426,6 +443,7 @@ def _notes_on_the_folder(
     changed: list[str],
     missing: list[str],
     orphans: list[dict],
+    contents: set[str],
 ) -> list[str]:
     """What became of the copies of earlier exports, and what else is in the clean folder."""
     notes = []
@@ -433,6 +451,13 @@ def _notes_on_the_folder(
         notes.append(
             f"{counted(n, 'file')} of an earlier export {'was' if n == 1 else 'were'} removed from the output "
             "folder, because the original is no longer approved or its copy has a new name."
+        )
+    # Of a DICOM file, `_split` knows whether it is another exam
+    if n := len({row["sha256"] for row in outdated if not row["new_file"].endswith(".dcm")} - contents):
+        notes.append(
+            f"CAUTION: of these, {n} {'was' if n == 1 else 'were'} the copy of a file whose place in the input folder "
+            "was taken by another one with the same name. If it was another visit, put its scans into an input folder "
+            "of its own, and save that one to the same output folder."
         )
     if n := len({row["new_file"] for row in as_before} - new.keys()):
         notes.append(
@@ -501,8 +526,15 @@ def _notes_on_the_study(written: list[Item], study: Study, who: Names) -> list[s
     """Whom of the patients from other input folders this program could not recognise, or not tell apart."""
     notes, patients = [], {as_compared(item._patient) for item in written}
     table = "a patients.csv (columns file and patient)"
+    if n := len(who.replaced & patients):
+        notes.append(
+            f"CAUTION: {counted(n, 'patient ID')} had another birth date, name or issuer in an earlier session from "
+            "this input folder. Within one input folder, the same ID is one patient, so both have the same new name. "
+            "If they are two, copy the scans of one of them into an input folder of its own, skip them in this one, "
+            "and save both again."
+        )
     if not study.others:
-        return []
+        return notes
     if n := len(study.unrecorded - {item.patient for item in written}):
         why = (
             "this computer has no record of them: they were saved on another computer, by an earlier version, or "
@@ -529,6 +561,19 @@ def _notes_on_the_study(written: list[Item], study: Study, who: Names) -> list[s
             "folder, but another birth date, name or issuer of the ID: treated as different patients. If they are one, "
             f"copy the scans of the patient{rows} into one of the two input folders, where the same ID is one patient. "
             "Skip them in the other one, and save both again."
+        )
+    if n := len((who.alike - who.doubled - who.mistakable) & patients):
+        notes.append(
+            f"{counted(n, 'patient')} {'seems' if n == 1 else 'seem'} to be in the output folder already, from another "
+            "input folder: with the same name and birth date but another or no patient ID, or with the same ID in "
+            f"another spelling. Treated as different patients. If they are one, add {table} with the same patient name "
+            "to both input folders, and save both again."
+        )
+    if n := len(who.renamed & patients):
+        notes.append(
+            f"CAUTION: {counted(n, 'patient')} {'keeps' if n == 1 else 'keep'} the new name from another input folder "
+            "because of the same ID and birth date, although the name in the header is another one. If they are two "
+            f"people, add {table} with two names to both input folders, and save both again."
         )
     if n := len(who.without_id & patients):
         notes.append(
@@ -589,8 +634,9 @@ def withdrawn_copies(session: Session, out_dir: Path | None, folders: str = RENA
     """How many copies of earlier exports the next one only takes away, because their file is not approved any more."""
     rows = read_keys(session.folder / PRIVATE_FOLDER / KEY_FILE)
     out_dir = Path(out_dir).resolve() if out_dir else usual_folder(session.folder, rows, folders)
-    mine, _ = _split(session.items, copies_in(claim_copies(rows, out_dir, session.folder), rows))
-    _, withdrawn = _split([item for item in session.items if item.status == APPROVED], mine)
+    here, keys_dir = copies_in(claim_copies(rows, out_dir, session.folder), rows), session.folder / PRIVATE_FOLDER
+    mine, _ = _split(session.items, here, keys_dir, out_dir)
+    _, withdrawn = _split([item for item in session.items if item.status == APPROVED], mine, keys_dir, out_dir)
     return sum((out_dir / row["new_file"]).is_file() for row in withdrawn)
 
 
@@ -637,13 +683,34 @@ def _is_inside(path: Path, folder: Path) -> bool:
     return False
 
 
-def _split(items: list[Item], earlier: list[dict]) -> tuple[list[dict], list[dict]]:
-    # The path as well as the content: a file that was edited since is still the same original
-    known = {item._digest for item in items} | {written_path(item.source) for item in items}
-    mine, orphans = [], []
+def _split(
+    items: list[Item], earlier: list[dict], keys_dir: Path, out_dir: Path | None = None
+) -> tuple[list[dict], list[dict]]:
+    """The rows of earlier copies whose original is one of `items`, and those of the others. `out_dir`: where the copies
+    are, if it is the folder of all these rows."""
+    contents, there = {item._digest for item in items}, {written_path(item.source): item for item in items}
+    mine, orphans, keys = [], [], None
     for row in earlier:
-        (mine if known & {row["sha256"], row["original_file"]} else orphans).append(row)
+        # The path as well as the content: a file that was edited since is still the same original
+        item = None if row["sha256"] in contents else there.get(row["original_file"])
+        if item and item._place and (keys_dir / UID_KEY_FILE).exists():
+            keys = keys or (uid_keys(keys_dir), uid_key(keys_dir))
+            patient, folder = row["patient"], out_dir or recorded_place(row["clean_folder"], keys_dir.parent)
+            exam = new_place("StudyInstanceUID", patient, item._place.study, keys[0].get(patient, keys[1]))
+            if folder and item._place.study and _is_of_another_exam(folder / row["new_file"], exam):
+                item = None
+        (mine if item or row["sha256"] in contents else orphans).append(row)
     return mine, orphans
+
+
+def _is_of_another_exam(copy: Path, exam: str) -> bool:
+    """Whether an earlier copy is not of the exam (new UID) of the file that has the place of its original now. Many
+    scanners call the first image of every exam IM_0001: whoever puts the next visit into the same folder must not lose
+    the copies of the last one."""
+    try:
+        return copy.suffix == ".dcm" and header_of(copy).get("StudyInstanceUID") != exam
+    except (OSError, FileProblem):
+        return False
 
 
 def _listed_by_others(out_dir: Path, here: str, rows: list[dict]) -> dict[str, str]:
@@ -651,11 +718,17 @@ def _listed_by_others(out_dir: Path, here: str, rows: list[dict]) -> dict[str, s
     table = out_dir / PATIENTS_FILE
     ours = {row["new_file"] for row in rows if row["clean_folder"] == here} | {"", None}
     listed = read_rows(table)[1] if table.exists() else []
-    return {
+    found = {
         row["file"]: row["patient"]
         for row in listed
         if row.get("patient") and row.get("file") not in ours and (out_dir / row["file"]).is_file()
     }
+    # A copy without a row, as if the table was deleted, or the program ended before it was written: its random name
+    # says whose it is
+    for path in list_files(out_dir) if out_dir.is_dir() else ():
+        if NEW_FILE.fullmatch(path.stem) and (name := path.relative_to(out_dir).as_posix()) not in ours:
+            found.setdefault(name, path.stem.split("_")[0])
+    return found
 
 
 def _new_folders(
@@ -691,6 +764,9 @@ class Names:
     doubled: set[str] = field(default_factory=set)  # who has another new name in the output folder as well
     mistakable: set[str] = field(default_factory=set)  # whose ID somebody else in the output folder has
     without_id: set[str] = field(default_factory=set)  # who cannot be recognised in another input folder
+    alike: set[str] = field(default_factory=set)  # who seems to be there already, but is not known for sure
+    renamed: set[str] = field(default_factory=set)  # who was recognised, but has another name in the header now
+    replaced: set[str] = field(default_factory=set)  # whose new name somebody else with the same ID had before
 
 
 def _name_patients(session: Session, rows: list[dict], here: str, study: Study) -> Names:
@@ -715,16 +791,22 @@ def _name_patients(session: Session, rows: list[dict], here: str, study: Study) 
         if can_be_recognised(patient, alone=len(files_of) == 1):
             found, somebody_else = study.find(patient, items)
             who.mistakable |= {patient} if somebody_else else set()
+            who.replaced |= {patient} if name and study.was_somebody_else(patient, name, items) else set()
         else:
             who.without_id.add(patient)
         if name in study.names - mine and all(each.name != name for each in found):
             name = None
         if name is None and found and found[0].name not in used:
             name, session.shifts[patient] = found[0].name, found[0].shift
-            who.keys[name] = bytes.fromhex(found[0].uid_key)
+        # Also of a name that is known here already: the file with the keys can have been lost since
+        who.keys |= {each.name: bytes.fromhex(each.uid_key) for each in found if each.name == name}
         if name is None:
             name = new_patient(taken, is_known(patient)) if items[0].patient in taken else items[0].patient
         who.doubled |= {patient} if any(each.name != name for each in found) else set()
+        if study.looks_like(patient, items) - {name, *(each.name for each in found)}:
+            who.alike.add(patient)
+        if found and found[0].traits.has_another_name(study.known.traits_of(patient, items)):
+            who.renamed.add(patient)
         used.add(name)
         taken.add(name)
         # Drawn even if dates are not kept: a later export that keeps them must move them the same for this patient
@@ -739,7 +821,8 @@ def remember_patients(session: Session) -> None:
     have been saved by an earlier version, or on another computer."""
     keys_dir = session.folder / PRIVATE_FOLDER
     with contextlib.suppress(DataError, OSError):  # the next export says what is wrong with the tables
-        if rows := read_keys(keys_dir / KEY_FILE):
+        # Not if the key was lost: a new one would take the place of the one that this computer still knows
+        if (rows := read_keys(keys_dir / KEY_FILE)) and (keys_dir / UID_KEY_FILE).exists():
             remember(session, rows, uid_key(keys_dir), uid_keys(keys_dir))
 
 

@@ -17,7 +17,8 @@ de-identified today and the other half tomorrow.
   IDs and birth dates ([Confidential data](docs/safety.md#confidential-data)). The new names stay random, and are not
   derived from the ID.
 - Two patients with the same ID, but another birth date, name or issuer of the ID, stay two, and the summary says so.
-  Patients who are known only by the name of a file or folder are never joined across input folders.
+  Patients who are known only by the name of a file or folder, and newborns without a name, are never joined across
+  input folders. The summary also says if somebody seems to be there already under another spelling of the ID.
 - A fourth choice for the folders of the output: one folder for each patient, with all visits.
 
 **Changed**
@@ -35,6 +36,9 @@ de-identified today and the other half tomorrow.
 
 **Fixed**
 
+- Scanners call the first image of every exam `IM_0001`. If the next visit was put into the same input folder in place of
+  the last one, saving removed the copies of the last visit. They stay now.
+- After the output folder was renamed, a copy that was withdrawn stayed in it.
 - A network file with damaged numbers inside was used, and no text was found. The app now compares each of the three files
   with its checksum, and treats any other content like a missing file.
 

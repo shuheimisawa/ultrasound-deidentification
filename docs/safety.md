@@ -152,7 +152,8 @@ macOS. On Windows, the first is in `%APPDATA%\ultrasound-deidentification`, and 
   clear text. The patient ID, birth date, issuer, words of the name and checksums of the files are stored only as keyed
   hashes (HMAC-SHA-256): it contains no name, ID, birth date or path that can be read. Its key is in the same file,
   because the program needs it, so anyone who has the file can test whether a known ID is in it, and could try out all
-  short IDs. Only the user can open it on Linux and macOS, and on Windows it lies in a folder of the user.
+  short IDs. Only the user can open it on Linux and macOS, and on Windows it lies in a folder of the user. If it is ever
+  damaged, the program begins a new one, and keeps the old one beside it as `PRIVATE_known_patients_damaged.json`.
 
 None of these hashes and keys enters a copy. The new names are drawn at random and are not derived from the ID, not even
 with a key, as 45 CFR 164.514(c) requires of codes in de-identified data. The file can be deleted at any time. The copies and
@@ -217,15 +218,16 @@ image and contains no identifier.
   such as `ANONYMOUS` become one. The summary points out such cases where the files show them.
 - **A patient can be split over several input folders.** Patients are recognized only if the same way of identification
   is present in both: the patient ID; or the full name with the birth date, if there is no ID; or the name in the user's
-  `patients.csv`. They become two patients if the ID was typed in another way, if the birth date is wrong in one of the
+  `patients.csv`. A name such as Baby or Twin is not enough. They become two patients if the ID was typed in another way, if the birth date is wrong in one of the
   folders, if one of the sessions was saved with another computer or user account, or if the second folder had been saved
   to another output folder before. The summary reports each case that the program can see. To join two of them, copy the
   scans of the patient into one of the two input folders, where the same ID is one patient, skip them in the other one,
   and save both again. If there is no ID, add a `patients.csv` with the same patient name to both input folders
   instead. Such a table does not join patients whose birth dates in the headers differ.
 - **Two persons with the same ID can become one.** Between input folders, this happens if the headers contain nothing
-  else to compare: no birth date, no name and no issuer of the ID. Within one input folder, the same ID is always one
-  patient, and the summary says if the names, birth dates or institutions differ. If the IDs of two sources can overlap,
+  else that tells them apart: no birth date, no other name and no issuer of the ID. If the ID and the birth date are the
+  same but the name is another, they become one as well, because names change, and the summary has a caution. Within one
+  input folder, the same ID is always one patient, and the summary says if the names, birth dates or institutions differ. If the IDs of two sources can overlap,
   use an input folder and an output folder for each, or a `patients.csv`.
 - **An exam in two halves is counted twice.** `SeriesNumber` and `InstanceNumber` of the second half begin with 1 again,
   so two images of a series can have the same number. Their UIDs differ, and those of the study and the series match.

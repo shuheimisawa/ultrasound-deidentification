@@ -99,6 +99,38 @@ def test_the_earlier_input_folder_need_not_be_there_and_the_study_can_be_moved(t
     assert len(set(names(out))) == 1 and days(out) == [0, 182, 366] and done.continued == 1
 
 
+def test_a_withdrawn_file_goes_also_after_the_output_folder_got_another_name(tmp_path):
+    first, out = visit(visit(tmp_path / "one"), seed=1), tmp_path / "study"
+    save(first, out)
+    out = out.rename(tmp_path / "study of 2020")
+    session = approved(first)
+    session.skip(0)
+    assert session.export(out, options=WITH_DATES).kept == 1
+    assert len(listed(out)) == len(names(out)) == 1
+
+
+@pytest.mark.parametrize("lost", ["deleted", "never written"])
+def test_without_the_table_in_the_output_folder_the_study_goes_on(lost, tmp_path, monkeypatch):
+    out = tmp_path / "study"
+    save(visit(tmp_path / "one"), out)
+    if lost == "deleted":
+        (out / "patients.csv").unlink()
+    else:
+        (out / "patients.csv").write_text("file,patient\n")
+    done = save(visit(tmp_path / "two", "20200710", 1), out)
+    assert done.continued == 1 and days(out) == [0, 182] and len(listed(out)) == 2
+
+
+def test_a_lost_key_does_not_split_an_exam(tmp_path):
+    out = tmp_path / "study"
+    for k in range(2):
+        save(visit(tmp_path / f"{k}", seed=k, **EXAM), out)
+    for k in range(2):
+        (tmp_path / f"{k}" / PRIVATE_FOLDER / UID_KEY_FILE).unlink()
+        save(tmp_path / f"{k}", out)
+        assert len({ds.StudyInstanceUID for ds in headers(out)}) == 1
+
+
 def test_two_halves_of_an_exam_stay_one_exam(tmp_path):
     out, picture = tmp_path / "study", {**EXAM, "SeriesNumber": 1}
     save(visit(tmp_path / "today", seed=1, InstanceNumber=1, **picture), out)
@@ -290,6 +322,109 @@ def test_one_person_in_other_words(one, other, tmp_path):
     assert save(visit(tmp_path / "two", seed=1, **other), tmp_path / "study").continued == 1
 
 
+@pytest.mark.parametrize(
+    "one, other", [("Smith^John", "Miller^John"), ("Smith^John", "Smith^Mary"), ("Doe^Jane^^Mrs", "Roe^Mary^^Mrs")]
+)
+def test_a_part_of_a_name_makes_nobody_the_same_person(one, other, tmp_path):
+    out = tmp_path / "study"
+    save(visit(tmp_path / "one", number="12", born="", name=one), out)
+    done = save(visit(tmp_path / "two", seed=1, number="12", born="", name=other), out)
+    assert len(set(names(out))) == 2 and "has the same ID as a patient from another input folder" in str(done)
+
+
+def test_the_same_id_and_birth_date_with_another_name_is_told(tmp_path):
+    out = tmp_path / "study"
+    save(visit(tmp_path / "one", number="12", born="19700101"), out)
+    done = save(visit(tmp_path / "two", seed=1, number="12", born="19700101", name="Roe^Richard"), out)
+    assert "although the name in the header is another one" in str(done)
+    assert "another one" not in str(save(visit(tmp_path / "three", seed=2, number="12", born="19700101"), out))
+
+
+@pytest.mark.parametrize("saved_before", [False, True])
+def test_a_skipped_file_says_nothing_about_a_patient(saved_before, tmp_path):
+    """The file of somebody else with the same ID was left out, and comes in an input folder of its own."""
+    one, out = visit(tmp_path / "one", number="12"), tmp_path / "study"
+    dicom(one / "roe.dcm", 1, "Roe^Richard", "12", "19620304", StudyDate="20200110")
+    session = approved(one)
+    if saved_before:
+        session.export(out)
+    session.skip(next(i for i, item in enumerate(session.items) if item._born == "19620304"))
+    session.export(out)
+    save(visit(tmp_path / "two", seed=2, number="12", name="Roe^Richard", born="19620304"), out)
+    assert len(names(out)) == len(set(names(out))) == 2
+
+
+def test_an_input_folder_that_is_filled_again_with_somebody_else(tmp_path):
+    folder, out = visit(tmp_path / "incoming", number="12"), tmp_path / "study"
+    save(folder, out)
+    (folder / "scan_0.dcm").unlink()
+    roe = {"number": "12", "name": "Roe^Richard", "born": "19620304", **EXAM}
+    for _ in range(2):  # it is said until it is solved
+        done = save(visit(folder, "20200710", 1, **roe), out)
+        assert "1 patient ID had another birth date, name or issuer in an earlier session" in str(done)
+    # What it advises works
+    save(visit(tmp_path / "own", "20200710", 1, **roe), out)
+    session = approved(folder)
+    session.skip(0)
+    session.export(out)
+    assert len(names(out)) == len(set(names(out))) == 2
+
+
+@pytest.mark.parametrize("somebody_else", [False, True])
+def test_a_visit_that_takes_the_place_of_another_leaves_its_copies(somebody_else, tmp_path):
+    """Scanners call the first file of every exam IM_0001. Whoever put the next visit into the same folder lost the
+    copies of the last one."""
+    folder, out, exam = tmp_path / "incoming", tmp_path / "study", {"StudyInstanceUID": "1.2.826.1.1"}
+    who = {"number": "88000", "name": "Roe^Richard", "born": "19620304"} if somebody_else else {}
+    save(dicom(folder / "IM_0001", 0, StudyDate="20200110", **exam).parent, out)
+    session = approved(dicom(folder / "IM_0001", 1, **who, StudyDate="20200710", StudyInstanceUID="1.2.826.1.2").parent)
+    assert clean_copies.withdrawn_copies(session, out) == 0
+    for _ in range(2):
+        done = session.export(out, options=WITH_DATES)
+        assert len(names(out)) == 2 and len(set(names(out))) == 1 + somebody_else
+        assert "1 file of an earlier export belongs to an original that is no longer in the input folder" in str(done)
+    assert somebody_else or days(out) == [0, 182]
+    assert {*listed(out)} == {path.relative_to(out).as_posix() for path in out.rglob("*.dcm")}
+
+
+def test_a_corrected_file_of_the_same_exam_still_replaces_its_copy(tmp_path):
+    folder, out, exam = tmp_path / "scans", tmp_path / "study", {"StudyInstanceUID": "1.2.826.1.1"}
+    save(dicom(folder / "IM_0001", 0, **exam).parent, out)
+    save(dicom(folder / "IM_0001", 1, number="88000", **exam).parent, out)  # with the right ID now
+    assert len(names(out)) == len(listed(out)) == 1
+
+
+def test_a_photo_that_takes_the_place_of_another_is_told(tmp_path):
+    """It does not say to which exam it belongs."""
+    folder, out = tmp_path / "incoming", tmp_path / "study"
+    save(photo(folder / "IM_0001.png", 0).parent, out)
+    done = save(photo(folder / "IM_0001.png", 1).parent, out)
+    assert len(listed(out)) == 1 and "was taken by another one with the same name" in str(done)
+
+
+@pytest.mark.parametrize(
+    "one, other",
+    [
+        ({"number": "77123"}, {"number": "077123"}),
+        ({"number": "ab-77123"}, {"number": "AB77123"}),
+        ({}, {"number": ""}),
+        ({"number": ""}, {"number": "", "name": "DOE^JANE"}),
+    ],
+)
+def test_somebody_who_seems_to_be_there_already_is_told(one, other, tmp_path):
+    out = tmp_path / "study"
+    save(visit(tmp_path / "one", **one), out)
+    done = save(visit(tmp_path / "two", seed=1, **other), out)
+    assert len(set(names(out))) == 2 and "1 patient seems to be in the output folder already" in str(done)
+
+
+def test_newborns_without_a_name_are_not_joined(tmp_path):
+    out, baby = tmp_path / "study", {"number": "", "name": "Doe^Baby", "born": "20200101"}
+    save(visit(tmp_path / "one", **baby), out)
+    done = save(visit(tmp_path / "two", seed=1, **baby), out)
+    assert len(set(names(out))) == 2 and "could not be compared" in str(done)
+
+
 @pytest.mark.parametrize("number", ["ANONYMOUS", "000", "test", "1"])
 def test_an_id_that_stands_for_nobody_is_not_recognised(number, tmp_path):
     out = tmp_path / "study"
@@ -427,6 +562,24 @@ def test_without_the_private_file_saving_works_and_says_what_is_missing(content,
     assert save(visit(tmp_path / "three", seed=2, number="5", name="Roe^Richard"), out).exported == 1
     load_files(tmp_path / "one")
     assert "no record" not in str(save(tmp_path / "three", out))
+
+
+@pytest.mark.parametrize("key", ["", "00", "ab" * 31])
+def test_a_damaged_key_is_replaced(key, tmp_path):
+    out, place = tmp_path / "study", known_patients.known_patients_file()
+    save(visit(tmp_path / "one"), out)
+    place.write_text(json.dumps(json.loads(saved()) | {"key": key}))
+    save(visit(tmp_path / "two", seed=1), out)
+    done = save(visit(tmp_path / "three", seed=2), out)
+    assert done.continued == 1 and len(json.loads(saved())["key"]) == 64 and "is damaged" not in str(done)
+
+
+def test_what_a_crash_left_beside_the_private_file_goes_with_the_next_save(tmp_path):
+    save(visit(tmp_path / "one"), tmp_path / "study")
+    left = known_patients.known_patients_file().with_name("PRIVATE_known_patients.json.0a1b2c3d.tmp")
+    left.write_text("half of it")
+    save(visit(tmp_path / "two", seed=1), tmp_path / "study")
+    assert not left.exists() and len(set(names(tmp_path / "study"))) == 1
 
 
 def test_where_the_private_file_cannot_be_written(tmp_path, monkeypatch):

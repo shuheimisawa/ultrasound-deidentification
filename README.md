@@ -98,8 +98,8 @@ holds patients of other input folders, and *Make one folder for each patient* pu
 Good to know:
 
 - Patients are recognized by the patient ID, by a full name with the birth date, or by their name in your `patients.csv`,
-  and never by the name of a file or folder. If the ID is the same but the birth date, the name or the issuer of the ID
-  is another, they stay two patients, and the summary says so.
+  and never by the name of a file or folder. If two input folders have the same ID, but not the same birth date, name or
+  issuer of the ID, they stay two patients, and the summary says so. Within one input folder, one ID is one patient.
 - This computer remembers the patients, so use the same computer and user account for all sessions. For sessions that
   were saved elsewhere or with a version before 0.3.0, open their input folders here once, until all files are loaded.
 - Save each session to the output folder of the study first. An input folder that was saved to another place before

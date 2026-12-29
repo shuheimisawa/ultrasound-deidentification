@@ -20,6 +20,7 @@ import json
 import os
 import re
 import secrets
+import unicodedata
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
@@ -61,11 +62,15 @@ class Traits:
     words: set[str] = field(default_factory=set)  # of the name
 
     def contradict(self, other: Traits) -> bool:
-        """Whether these must be two people. The name counts only where no birth date says that they are one: it can be
-        written in another way, or change with a marriage, but then a part of it is still the same as a rule."""
+        """Whether these must be two people. The name counts only where no birth date says that they are one, because it
+        can change with a marriage. There, one name has to hold all words of the other: John or Mrs alone says nothing,
+        and small sites count their patients from 1."""
         if _differ(self.births, other.births) or _differ(self.issuers, other.issuers):
             return True
-        return self.births.isdisjoint(other.births) and _differ(self.words, other.words)
+        return self.births.isdisjoint(other.births) and self.has_another_name(other)
+
+    def has_another_name(self, other: Traits) -> bool:
+        return bool(self.words and other.words) and not (self.words <= other.words or other.words <= self.words)
 
 
 def _differ(one: set[str], other: set[str]) -> bool:
@@ -82,6 +87,7 @@ class Patient:
     uid_key: str  # hexadecimal, see `who_is_who.uid_key`
     traits: Traits
     files: dict[str, str] = field(default_factory=dict)  # new file -> its original, both as keyed hashes
+    alike: set[str] = field(default_factory=set)  # see `KnownPatients.looks_of`
 
 
 class KnownPatients:
@@ -100,7 +106,7 @@ class KnownPatients:
         except OSError:
             self.problem = CLOSED
         except (ValueError, TypeError, KeyError, AttributeError):
-            self.patients, self.problem = [], DAMAGED
+            self.patients, self.problem, self._key = [], DAMAGED, secrets.token_bytes(32)
 
     @property
     def names(self) -> set[str]:
@@ -132,11 +138,27 @@ class KnownPatients:
             {self.mark("word", patient, each) for each in words},
         )
 
+    def looks_of(self, patient: str, items: Iterable[Item]) -> set[str]:
+        """What a person would notice about somebody whom the ID does not tell, as keyed hashes: the same name and birth
+        date, or the same ID in another spelling. It joins nobody, and only the summary speaks of it."""
+        looks = set()
+        for item in items:
+            born, words = re.sub(r"\D", "", item._born), re.findall(r"[^\W\d_]+", item._person)
+            if BIRTH_DATE.fullmatch(born) and len(words) > 1 and not any(map(NOBODY.fullmatch, words)):
+                looks.add(self.mark("person", born, *sorted(words)))
+        if patient.startswith("DICOM patient ID "):
+            number = unicodedata.normalize("NFKC", patient.removeprefix("DICOM patient ID ")).casefold()
+            looks.add(self.mark("spelling", re.sub(r"(?<!\d)0+(?=\d)", "", re.sub(r"[\W_]", "", number))))
+        return looks
+
     def _add(self, session: Session, rows: list[dict], own_key: bytes, keys: Mapping[str, bytes]) -> None:
         files_of, known = files_of_patients(session), {(each.who, each.name): each for each in self.patients}
         compared = {name: as_compared(name) for name in {row["original_patient"] for row in rows}}
         alone = len({*compared.values()} | files_of.keys()) == 1
         now: dict[str, Patient] = {}
+        ours, written = {self.mark("file", row["new_file"]) for row in rows}, defaultdict(set)
+        for row in rows:
+            written[row["patient"]] |= {row["sha256"]} if row["state"] == WRITTEN else set()
         for row in rows:
             if row["state"] != WRITTEN or not row.get("date_shift_days"):
                 continue
@@ -151,10 +173,16 @@ class KnownPatients:
                 each = now[name] = known[who, name]
                 # The private table is always right
                 each.shift, each.uid_key = int(row["date_shift_days"]), keys.get(name, own_key).hex()
-                more = self.traits_of(patient, files_of.get(patient, ())) if who else Traits()
-                each.traits.births |= more.births
-                each.traits.issuers |= more.issuers
-                each.traits.words |= more.words
+                # A file that was skipped or withdrawn can be the one of somebody else with the same ID
+                items = [item for item in files_of.get(patient, ()) if item._digest in written[name]]
+                more = self.traits_of(patient, items) if who else Traits()
+                if each.files.keys() <= ours and written[name] <= {item._digest for item in items}:
+                    each.traits = Traits()  # all copies are of these files
+                each.alike |= self.looks_of(patient, items)
+                if not each.traits.contradict(more):  # see `Study.was_somebody_else`
+                    each.traits.births |= more.births
+                    each.traits.issuers |= more.issuers
+                    each.traits.words |= more.words
             now[name].files[self.mark("file", row["new_file"])] = self.mark("original", row["sha256"])
 
     def _as_text(self) -> str:
@@ -164,7 +192,8 @@ class KnownPatients:
 
 
 def _checked(saved: dict) -> Patient:
-    each = Patient(**saved | {"traits": Traits(**{name: set(marks) for name, marks in saved["traits"].items()})})
+    traits = Traits(**{name: set(marks) for name, marks in saved["traits"].items()})
+    each = Patient(**saved | {"traits": traits, "alike": set(saved.get("alike", ()))})
     if not (
         NEW_PATIENT.fullmatch(each.name)
         and is_shift(str(each.shift))
@@ -193,6 +222,8 @@ def remember(session: Session, rows: list[dict], own_key: bytes, keys: Mapping[s
             known = KnownPatients()  # read here, because another program may have saved its patients in the meantime
             if not is_mine or known.problem == CLOSED:
                 return False
+            for left in place.parent.glob(f"{place.name}.*.tmp"):  # the program ended while it was writing
+                left.unlink()
             if known.problem == DAMAGED:
                 os.replace(place, place.with_name(f"{place.stem}_damaged.json"))
             before = known._as_text()
@@ -215,6 +246,8 @@ class Study:
         self.recorded: set[str] = set()  # those of them whom this computer has saved
         self.originals: set[str] = set()  # of their files, see `Patient.files`
         self._by_id: dict[str, list[Patient]] = defaultdict(list)
+        self._under = {(each.who, each.name): each for each in self.known.patients}
+        self._looks: dict[str, set[str]] = defaultdict(set)  # see `KnownPatients.looks_of` -> new names
         files_of = defaultdict(set)
         for file, name in others.items():
             files_of[name].add(self.known.mark("file", file))
@@ -222,6 +255,8 @@ class Study:
             if there := each.files.keys() & files_of.get(each.name, ()):
                 self._by_id[each.who].append(each)
                 self.recorded.add(each.name)
+                for look in each.alike:
+                    self._looks[look].add(each.name)
                 self.originals |= {each.files[file] for file in there}
 
     @property
@@ -232,6 +267,16 @@ class Study:
     def holds(self, digest: str) -> bool:
         """Whether a copy of an original with this checksum came from another input folder."""
         return self.known.mark("original", digest) in self.originals
+
+    def looks_like(self, patient: str, items: Iterable[Item]) -> set[str]:
+        """The new names of those who seem to be this patient, although nothing says it for sure."""
+        return set().union(*(self._looks.get(look, ()) for look in self.known.looks_of(patient, items)))
+
+    def was_somebody_else(self, patient: str, name: str, items: Iterable[Item]) -> bool:
+        """Whether an earlier session gave this new name to another person with the same ID, as far as this computer
+        remembers: the input folder was emptied, and filled again."""
+        before = self._under.get((self.known.mark("patient", patient), name))
+        return before is not None and before.traits.contradict(self.known.traits_of(patient, items))
 
     def find(self, patient: str, items: Iterable[Item]) -> tuple[list[Patient], bool]:
         """Who of them this patient is: nobody or one, or the same person under several names. The second value says

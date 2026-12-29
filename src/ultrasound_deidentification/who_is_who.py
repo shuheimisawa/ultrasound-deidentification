@@ -49,6 +49,8 @@ NOBODY = re.compile(
     r"[\W_]*",
     re.IGNORECASE,
 )
+# In the name of a newborn who has none yet: two of them can have the same birthday, as twins have
+UNNAMED = re.compile(r"baby|boy|girl|newborn|neonate|infant|twin", re.IGNORECASE)
 BIRTH_DATE = re.compile(r"(19(?!00)|20)[0-9]{2}(0[1-9]|1[0-2])(0[1-9]|[12][0-9]|3[01])")  # 1900 is a scanner's guess
 KNOWN_ID = re.compile(r"(DICOM patient ID|named|listed) (.*)", re.DOTALL)
 NAME_ONLY = re.compile(r"DICOM patient name (.*?)( [0-9]{8})?", re.DOTALL)
@@ -145,13 +147,14 @@ def claim_copies(rows: list[dict], out_dir: Path, folder: Path) -> str:
     known = {row["new_file"] for row in copies_in(here, rows)}
     alike = re.compile(rf"(.*[/\\])?{re.escape(written_path(Path(out_dir.name)))}", re.DOTALL)
     for row in rows[::-1]:  # the newest first
-        name, copy = row["clean_folder"], out_dir / row["new_file"]
-        if row["new_file"] in known or not alike.fullmatch(name) or not copy.is_file():
+        name, copy, place = row["clean_folder"], out_dir / row["new_file"], places.get(row["clean_folder"])
+        # A folder that is gone can have been renamed: the study goes on in it all the same
+        may_be_it = alike.fullmatch(name) or place and not os.path.isdir(place)
+        if row["new_file"] in known or not may_be_it or not copy.is_file():
             continue
         if digest_of(copy) != row["clean_sha256"]:
             continue
         known.add(row["new_file"])
-        place = recorded_place(name, folder)
         # Another copy may be there, or in a folder that is only away for now, as on a drive that is not connected: then
         # that one keeps its row, and a later export still tells about it
         if name != here and (not place or not os.path.isdir(place) or os.path.isfile(place / row["new_file"])):
@@ -290,7 +293,7 @@ def can_be_recognised(patient: str, alone: bool) -> bool:
         return known[1] != "named" and not _names_nobody(patient, only_one=alone and known[1] != "listed")
     if (known := NAME_ONLY.fullmatch(patient)) and BIRTH_DATE.fullmatch((known[2] or "").strip()):
         words = {*re.findall(r"[^\W\d_]+", known[1].casefold())}
-        return len(words) > 1 and not any(map(NOBODY.fullmatch, words))
+        return len(words) > 1 and not any(NOBODY.fullmatch(word) or UNNAMED.fullmatch(word) for word in words)
     return False
 
 

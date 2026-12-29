@@ -156,7 +156,7 @@ body:not(.several) #how-moving { display: none; }
 }
 /* A small window, or a large one at 200 %: the pictures stand below each other, and the buttons need the room */
 @media (max-width: 960px) and (min-height: 400px) {
-  #far, #coming, #help-button { display: none; }
+  #coming, #help-button { display: none; }
   #about-button { overflow: hidden; text-overflow: ellipsis; }
   #bar { gap: 8px; }
   #how-moving { display: none; }
@@ -168,6 +168,9 @@ body:not(.several) #how-moving { display: none; }
   aside .choice { flex-wrap: wrap; }
   #film { flex-wrap: wrap; height: auto; }
   .several #several { gap: 8px 16px; }
+}
+@media (max-width: 780px) {
+  #far { display: none; }
 }
 /* A low window: everything else gets smaller before the pictures do */
 @media (max-height: 420px) {

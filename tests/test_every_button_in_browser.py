@@ -309,7 +309,7 @@ def test_going_on_with_an_earlier_review_or_beginning_anew(visit, raw_scans, tmp
         expect(page.locator("#before")).to_be_hidden()
         page.locator("#from").fill(str(folder))
         page.locator("#from").press("Tab")
-        expect(page.locator("#before-says")).to_have_text("2 files approved, 2 to review. New files are included.")
+        expect(page.locator("#before-says")).to_have_text("2 files approved, 2 not reviewed. New files are included.")
         expect(page.get_by_role("radio", name="Continue")).to_be_checked()
         return page
 

@@ -51,7 +51,7 @@ jobs:
       - run: uv pip install -e . --group dev
       - run: uv run --no-sync pytest
 
-  # The wheel as a user installs it, used outside the repository: with the two networks and the pages of the app
+  # The wheel as a user installs it, used outside the repository: with the networks and the pages of the app
   package:
     name: Wheel and sdist
     runs-on: ubuntu-latest

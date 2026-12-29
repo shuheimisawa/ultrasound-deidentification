@@ -6,23 +6,29 @@ Reports, questions and changes are welcome. **Never attach patient files**, not 
 
 ```bash
 uv sync
-uv run pytest                 # all tests without further requirements
-uv run ruff check .           # style
+uv run pytest -n 4
+uv run ruff check .
 uv run ruff format .
-npx prettier@3.10.3 --write "src/ultrasound_deidentification/app/static/*.js"   # only after a change to these files; requires Node.js
 ```
+
+`pytest -n 4` runs all tests without further requirements in four processes, which takes about 6 minutes. After a change
+to a page, `npx prettier@3.10.3 --write "src/ultrasound_deidentification/app/static/*.js"` formats it; this requires
+Node.js.
 
 Some tests require a browser or dicom-validator. They are skipped if these are missing:
 
 ```bash
 uv run --group full playwright install chromium firefox
-uv run --group full pytest
-TEST_BROWSER=firefox uv run --group full pytest tests/test_*_in_browser.py
+uv run --group full pytest -n 4
+TEST_BROWSER=firefox uv run --group full pytest -n 4 tests/test_*_in_browser.py
 ```
+
+Run them before a commit. The workflow in `.github/workflows` does the same on Linux, Windows and macOS, but is switched
+off while the repository is private.
 
 ## Code structure
 
-[docs/how_it_works.md](docs/how_it_works.md) follows one file through the program: the functions, the two networks, the
+[docs/how_it_works.md](docs/how_it_works.md) follows one file through the program: the functions, the three networks, the
 work in the background, the rules that the code enforces with their tests, and the list of modules.
 
 **Dependencies point one way.** No module imports itself through others, and `config.py` imports no other module. The

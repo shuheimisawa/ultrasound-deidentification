@@ -50,6 +50,7 @@ ultrasound-deidentification = "ultrasound_deidentification.__main__:main"
 dev = [
     "matplotlib>=3.10",  # for its fonts only, in tests/test_text_search.py and scripts/measure_text_search.py
     "pytest>=8.0",
+    "pytest-xdist>=3.6",
     "ruff>=0.17",
 ]
 # The tests that need a real browser or the DICOM standard: uv run --group full pytest

@@ -55,11 +55,8 @@ The app then uses the card by itself, and says so in the terminal. If the card g
 or fails, the processor does the work, and the terminal shows the reason.
 
 **Update.** Close the app, and run in its folder `git pull`, then `uv sync`, or `uv sync --extra gpu` with a graphics
-card. `uv run ultrasound-deidentification --version` says which version is installed.
-
-**Without a clone**, `uv tool install https://github.com/shuheimisawa/ultrasound-deidentification/archive/main.zip`
-installs the command `ultrasound-deidentification` for all folders, with the newest versions of the packages. This needs
-a public repository. Later, the same line with `--reinstall` updates it; without that, the old version stays.
+card. `uv run ultrasound-deidentification --version` says which version is installed, and [CHANGELOG.md](CHANGELOG.md)
+what has changed.
 
 Two commands start with a folder. The first one opens the review and writes `clean_files`. The second one searches any
 folder for residual identifiers, and changes nothing:
@@ -149,6 +146,8 @@ print(summary, summary.fields)
 - **No algorithm detects all burned-in text.** For this reason, a person approves every file before a copy is written.
   [De-identification](docs/safety.md) lists what is retained, and what can be missed.
 - Whether data count as anonymous is determined by local regulations and the institution, not by software.
+- Each version is tested on Linux. Windows and macOS are tested from time to time;
+  [CHANGELOG.md](CHANGELOG.md) names the version that was tested there last.
 - 2D images and cine loops only, no 3D volumes.
 - Region detection covers a sector, a curvilinear region and a rectangle, also upside down or twice side by side. The
   page offers no other shape: such a file keeps the nearest of these, or the whole image.

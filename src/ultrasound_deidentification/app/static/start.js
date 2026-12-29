@@ -42,7 +42,7 @@ function check() {
 function showBefore({ approved = 0, skipped = 0, left = 0 } = {}) {
   get("before").hidden = !approved && !skipped;
   get("before-says").textContent =
-    `${count(approved, "file")} approved, ${skipped ? `${skipped} skipped, ` : ""}${left} to review. New files are included.`;
+    `${count(approved, "file")} approved, ${skipped ? `${skipped} skipped, ` : ""}${left} not reviewed. New files are included.`;
   for (const each of reviews) each.checked = each.value === "continue";
   get("anew-says").hidden = true;
 }

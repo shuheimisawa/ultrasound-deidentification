@@ -25,6 +25,7 @@ from ultrasound_deidentification.app.server import File, Page, changes, picture,
 from ultrasound_deidentification.clean_copies import (
     NO_RATE,
     copies_there,
+    names_there,
     new_header,
     usual_folder,
     withdrawn_copies,
@@ -33,7 +34,7 @@ from ultrasound_deidentification.deidentify import APPROVED, SKIPPED, TO_REVIEW,
 from ultrasound_deidentification.files import DataError
 from ultrasound_deidentification.item import BRIGHTEST, DARKEST, SHAPES, Item, borders, overview
 from ultrasound_deidentification.labels import UNCLEAR, read_labels, takes_one
-from ultrasound_deidentification.names import label
+from ultrasound_deidentification.names import folded, label
 from ultrasound_deidentification.originals import reason
 from ultrasound_deidentification.output_folders import RENAMED
 from ultrasound_deidentification.reel import Reel, Replaced
@@ -73,6 +74,13 @@ class CleanPage(Page):
         self._one_at_a_time = session.lock
         self._overviews: dict[tuple[int, str], File] = {}
         self._one_video_at_a_time, self._one_tries_again = threading.Lock(), threading.Lock()
+
+    def save_in(self, out_dir: Path, options: Iterable[str], folders: str, kept_folders: Iterable[str]) -> None:
+        """Something else was chosen for the copies. The pictures and all decisions stay as they are."""
+        with self._one_at_a_time:  # after a save that still goes on
+            self.out_dir, self.options, self.folders = out_dir, frozenset(options), folders
+            self.session.kept_folders = {folded(name): name for name in kept_folders}
+            self._copied = self._copies()
 
     def close(self) -> None:
         """Open no more files, and search no more."""
@@ -411,8 +419,10 @@ class CleanPage(Page):
             return {i: self._decided(i) | (self._labelled(i) if self.session.labels else {}) for i in files}
 
     def _headers(self, i: int) -> tuple[Dataset, Dataset]:
-        with self._one_at_a_time, _in_our_words("The metadata of this file cannot be shown: {}."):
-            return new_header(self.session, self.session.items[i], self.out_dir, self.options)
+        with _in_our_words("The metadata of this file cannot be shown: {}."):
+            names_there(self.session, self.out_dir)  # without the lock: an approval must not wait until they are read
+            with self._one_at_a_time:
+                return new_header(self.session, self.session.items[i], self.out_dir, self.options)
 
     def _with_labels(self) -> None:
         if self.session.labels is None:

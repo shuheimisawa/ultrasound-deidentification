@@ -284,3 +284,31 @@ def test_the_list_of_checked_copies_is_private(tmp_path):
     when(lambda: page.searched()["over"])
     shutil.copy(tmp_path / "scans" / PRIVATE_FOLDER / CHECKED_FILE, page.last_search.folder / "a.json")
     assert "THE PRIVATE LIST" in str(find_patient_details(page.last_search.folder))
+
+
+def test_copies_of_other_input_folders_are_searched_once(tmp_path, monkeypatch):
+    """Whoever added 24 files to a study with 20,000 copies waited until all of these were searched again."""
+    out, looked_at, really = tmp_path / "study", [], privacy_check.text_in_frames
+    monkeypatch.setattr(privacy_check, "text_in_frames", lambda each: looked_at.append(1) or really(each))
+    for name, count, seed in (("one", 5, 0), ("two", 2, 50)):
+        for k in range(count):
+            photo(tmp_path / name / f"{k}.png", seed + k)
+        looked_at.clear()
+        page = CleanPage(approved(tmp_path / name), out)
+        page.save()
+        when(lambda page=page: page.searched()["over"])
+        assert page.searched()["total"] == {"one": 5, "two": 7}[name] + len([*out.glob("*.csv")])
+        assert len(looked_at) == count
+        page.close()
+    known = (tmp_path / "two" / PRIVATE_FOLDER / CHECKED_FILE).read_text()
+    assert known.count(" .png") == 2  # the private folder holds only what it adds
+
+
+def test_saving_again_does_not_read_the_headers_of_what_stays(scans, monkeypatch):
+    """With 20,000 files, that took most of a minute."""
+    session = approved(scans)
+    first = session.export()
+    monkeypatch.setattr(clean_copies, "_as_written", lambda *_: pytest.fail("this is known"))
+    monkeypatch.setattr(privacy_check, "_held", lambda *_: pytest.fail("this is known"))
+    again = session.export()
+    assert again.kept == 4 and again.fields == first.fields and again.notes == first.notes

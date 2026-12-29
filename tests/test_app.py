@@ -47,6 +47,7 @@ from ultrasound_deidentification.deidentify import (
 )
 from ultrasound_deidentification.files import DataError
 from ultrasound_deidentification.item import BRIGHTEST, GLANCE, MOVING, SHAPES, overview
+from ultrasound_deidentification.output_folders import BY_PATIENT
 from ultrasound_deidentification.who_is_who import PRIVATE_FOLDER
 
 SECRET = "Testcase_Anna_1950"
@@ -796,16 +797,19 @@ def test_the_review_stays_open_behind_the_front_page(raw_scans, tmp_path):
         assert not first.session.stopped
         page.send("resume")
         assert server.page is first
-        back()
-        page.send("clean", folder=str(scans), to=str(tmp_path / "clean_files"), may_resume=True)
-        assert server.page is first
-        opened = [first]
-        for more in ({}, {"may_resume": True, "anew": True}, {"may_resume": True, "keep": ["sex"]}, {"to": "other"}):
+        for more in (
+            {"to": str(tmp_path / "clean_files")},
+            {"keep": ["sex"]},
+            {"to": str(tmp_path / "other"), "layout": BY_PATIENT},
+        ):  # the pictures are the same
             back()
-            asked = {"folder": str(scans)} | more
-            if "to" in more:
-                asked |= {"to": str(tmp_path / "other"), "keep": ["sex"], "may_resume": True}
-            page.send("clean", **asked)
+            page.send("clean", folder=str(scans), may_resume=True, **more)
+            assert server.page is first and (first.options == {"sex"}) == ("keep" in more)
+        assert (first.out_dir, first.folders) == (tmp_path / "other", BY_PATIENT)
+        opened = [first]
+        for more in ({}, {"may_resume": True, "anew": True}, {"may_resume": True, "outside": False}):
+            back()
+            page.send("clean", **{"folder": str(scans)} | more)
             assert server.page not in opened and opened[-1].session.stopped and not server.page.session.stopped
             opened.append(server.page)
         back()
@@ -816,6 +820,31 @@ def test_the_review_stays_open_behind_the_front_page(raw_scans, tmp_path):
         last = server.page
         back()
     assert last.session.stopped  # the app has ended
+
+
+def test_other_choices_for_the_copies_keep_the_review(raw_scans, tmp_path):
+    """With 20,000 files, it took most of a minute until all of them were open again."""
+    scans, front, other = shutil.copytree(raw_scans, tmp_path / "scans"), StartPage(tmp_path), tmp_path / "other"
+    with Server(front) as server:
+        page = Browser(server)
+        page.send("clean", folder=str(scans))
+        review = server.page
+        when(lambda: review.session.is_complete)
+        for i, item in enumerate(review.session.items):
+            if not item.undecided:
+                review.session.approve(i)
+        review.save()
+        page.load()
+        page.send("leave")
+        page.load()
+        page.send("clean", folder=str(scans), to=str(other), keep=["sex"], layout=BY_PATIENT, may_resume=True)
+        page.load()
+        said = page.get("before_saving")
+        assert (said["to"], said["folders"], said["withdrawn"]) == (str(other), BY_PATIENT, 0)
+        assert said["fields"] == [OPTIONS["sex"].label] and said["approved"] == review.save()["written"] > 0
+        copies = [*other.rglob("*.dcm")]
+        assert copies and all(path.parent.name.startswith("patient") for path in copies)
+        assert not any(pydicom.dcmread(path).get("Manufacturer") for path in copies)
 
 
 def test_the_app_ends_during_a_review_that_was_left_once(raw_scans, tmp_path):

@@ -140,13 +140,15 @@ de-identification, messages mask the names of files, because terminals and log f
 for graphics cards reports its use to Microsoft on Windows, and OpenVINO, which runs the text detection, can report its
 use to Google; the program switches both off.
 
-Outside the two folders, the program saves two files in the settings folder of the user:
+Outside the two folders, the program saves three files in the settings folder of the user:
 `~/.config/ultrasound-deidentification` on Linux and `~/Library/Application Support/ultrasound-deidentification` on
-macOS. On Windows, the first is in `%APPDATA%\ultrasound-deidentification`, and the second in
+macOS. On Windows, the first is in `%APPDATA%\ultrasound-deidentification`, and the others in
 `%LOCALAPPDATA%\ultrasound-deidentification`, which Windows never copies to the server of a hospital.
 
 - `labels.json` holds the lists of labels that were made on the Setup page, and no data of any file. Dates, long numbers
   and titles such as Dr are refused in them.
+- `PRIVATE_checked_copies.json` holds the checksums of de-identified copies that were searched for text, with the kind of
+  finding and never the text itself, so that a growing study is not searched again as a whole.
 - **`PRIVATE_known_patients.json` recognizes patients who come again** in another input folder, and is as confidential as
   the private folder. For every patient, it holds the random new name, the shift of the dates and the key of the UIDs in
   clear text. The patient ID, birth date, issuer, words of the name and checksums of the files are stored only as keyed

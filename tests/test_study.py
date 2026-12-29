@@ -79,7 +79,7 @@ def test_a_second_input_folder_goes_on_with_the_study(tmp_path):
     assert days(out, doe) == [0, 182]
     assert set(listed(out).values()) == set(names(out)) and len(listed(out)) == 3
     assert done.continued == 1
-    assert "1 patient was in the output folder already, from another input folder, and keeps the new name" in str(done)
+    assert "1 patient was there already, from another input folder, and keeps the new name" in str(done)
     assert "private table" not in str(done).split("KEEP PRIVATE")[0] and "could not be" not in str(done)
     # Each private table alone still tells whose every copy of its folder is
     for folder, number in ((first, 1), (second, 2)):
@@ -425,7 +425,7 @@ def test_an_id_alone_joins_nobody_after_the_private_file_and_an_original_are_los
     known_patients.known_patients_file().unlink()
     save(one, out)
     done = save(visit(tmp_path / "two", seed=2, number="12", name="Roe^Richard", born="19620304"), out)
-    assert len(names(out)) == len(set(names(out))) == 3 and "this computer has no record of them" in str(done)
+    assert len(names(out)) == len(set(names(out))) == 3 and "This computer does not know 1 patient" in str(done)
 
 
 def test_newborns_without_a_name_are_not_joined(tmp_path):
@@ -476,7 +476,7 @@ def test_a_new_name_that_somebody_else_got_by_chance(tmp_path):
     shutil.copy(next((tmp_path / "elsewhere").glob("*.dcm")), dicom(out / other))
     table(out, (other, name))
     done = save(visit(tmp_path / "two", seed=1), out)
-    assert not done.continued and "this computer has no record of them" in str(done)
+    assert not done.continued and "This computer does not know 1 patient" in str(done)
     # Also for an input folder that brings this name along: then its patient gets that of the second session
     save(first, out)
     ours = [patient for file, patient in listed(out).items() if file != other]
@@ -566,7 +566,7 @@ def test_without_the_private_file_saving_works_and_says_what_is_missing(content,
     save(visit(tmp_path / "one"), out)
     place.unlink() if content is None else place.write_text(content, encoding="utf-8")
     done = save(visit(tmp_path / "two", "20200710", 1), out)
-    assert done.exported == 1 and len(set(names(out))) == 2 and "could not be recognised" in str(done)
+    assert done.exported == 1 and len(set(names(out))) == 2 and "This computer does not know 1 patient" in str(done)
     assert ("is damaged" in str(done)) == (content is not None)
     # From now on, the second one is known, and the first one after its folder was opened once
     assert save(visit(tmp_path / "three", seed=2, number="5", name="Roe^Richard"), out).exported == 1
@@ -597,7 +597,7 @@ def test_where_the_private_file_cannot_be_written(tmp_path, monkeypatch):
     monkeypatch.setattr(known_patients, "known_patients_file", lambda: tmp_path / "file" / "known.json")
     done = save(visit(tmp_path / "one"), tmp_path / "study")
     assert done.exported == 1 and "could not be saved for later sessions" in str(done)
-    assert "could not be recognised" in str(save(visit(tmp_path / "two", seed=1), tmp_path / "study"))
+    assert "This computer does not know 1 patient" in str(save(visit(tmp_path / "two", seed=1), tmp_path / "study"))
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows has no such rights")
@@ -667,12 +667,13 @@ def test_the_private_table_wins(tmp_path):
     first, out = visit(tmp_path / "one"), tmp_path / "study"
     save(first, out)
     known = json.loads(saved())
-    known["patients"][0] |= {"shift": -400, "uid_key": "0" * 64}
+    right = known["patients"][0]["shift"]
+    known["patients"][0] |= {"shift": right - 7, "uid_key": "0" * 64}
     known_patients.known_patients_file().write_text(json.dumps(known))
     assert save(first, out).kept == 1
     again = json.loads(saved())["patients"][0]
     key = (first / PRIVATE_FOLDER / UID_KEY_FILE).read_text().split()[-1]
-    assert again["shift"] != -400 and again["uid_key"] == key
+    assert again["shift"] == right and again["uid_key"] == key
 
 
 @pytest.mark.parametrize("with_table", [False, True])
@@ -787,10 +788,10 @@ def test_the_front_page_tells_what_follows(tmp_path):
     assert not page.study(str(tmp_path / "one"), str(out))["says"]  # its own copies
     assert [row["number"] for row in page.usual(str(two))["tree"]] == [1]
     said = page.study(str(two), str(out))
-    assert said["says"].startswith("This folder already holds 2 patients from other input folders. A patient with the")
-    assert [row["number"] for row in said["tree"]] == [3] and "not known" not in said["says"]
+    assert said["says"].startswith("Holds 2 patients from other input folders. The same patient ID keeps")
+    assert [row["number"] for row in said["tree"]] == [3] and "not know" not in said["says"]
     table(two, ("Garcia/scan_5.dcm", "P1"))
-    assert "the same patient ID, or the same name in patients.csv, keeps" in page.study(str(two), str(out))["says"]
+    assert "The same patient ID or name in patients.csv keeps" in page.study(str(two), str(out))["says"]
     (two / "patients.csv").unlink()
     assert not page.study(str(two), str(tmp_path / "new"))["says"]  # and what the page shows is what is saved
     assert [row["number"] for row in page.study(str(two), str(tmp_path / "new"))["tree"]] == [1]
@@ -798,9 +799,9 @@ def test_the_front_page_tells_what_follows(tmp_path):
     assert "folder_03" in folders_in(out)
     known_patients.known_patients_file().unlink()
     three = visit(tmp_path / "three", seed=9)
-    assert "They are not known on this computer" in page.study(str(three), str(out))["says"]
+    assert "does not know 2 of them" in page.study(str(three), str(out))["says"]
     load_files(two)
-    assert "1 of them is not known" in page.study(str(three), str(out))["says"]
+    assert "does not know 1 of them" in page.study(str(three), str(out))["says"]
 
 
 def test_the_numbers_on_the_front_page_are_those_of_the_copies(tmp_path):
@@ -823,7 +824,7 @@ def test_the_page_of_the_review_saves_the_same(tmp_path):
     save(visit(tmp_path / "one"), out)
     page = CleanPage(approved(visit(tmp_path / "two", "20200710", 1)), out, WITH_DATES, BY_PATIENT)
     shown = {row["name"]: row["new"] for row in page.metadata(0)["rows"]}
-    assert "1 patient was in the output folder already" in page.save()["summary"]
+    assert "1 patient was there already" in page.save()["summary"]
     assert shown["PatientID"] == names(out)[0] == names(out)[1] and shown["StudyDate"] == headers(out)[1].StudyDate
 
 
@@ -835,6 +836,41 @@ def test_a_crash_before_the_patients_were_saved_is_made_up_for(tmp_path, monkeyp
             save(first, out)
     load_files(first)
     assert save(visit(tmp_path / "two", seed=1), out).continued == 1
+
+
+def test_the_patients_are_known_before_the_long_tables(tmp_path, monkeypatch):
+    """With 20,000 files, the report takes ten seconds, in which a person closes the program."""
+    first, out = visit(tmp_path / "one"), tmp_path / "study"
+    with monkeypatch.context() as crash:
+        crash.setattr(clean_copies, "field_report", lambda *_: 1 / 0)
+        with pytest.raises(ZeroDivisionError):
+            save(first, out)
+    assert save(visit(tmp_path / "two", seed=1), out).continued == 1
+
+
+def test_inspect_reads_the_tables_once(tmp_path, monkeypatch):
+    """With 20,000 patients in the output folder, each look at a header took seven seconds, and approving waited."""
+    out, read = tmp_path / "study", []
+    save(visit(tmp_path / "one"), out)
+    page = CleanPage(approved(visit(tmp_path / "two", "20200710", 1)), out, WITH_DATES, BY_PATIENT)
+    really = clean_copies.Study
+    monkeypatch.setattr(clean_copies, "Study", lambda others: read.append(1) or really(others))
+    for _ in range(3):
+        page.metadata(0)
+    assert len(read) == 1
+    save(visit(tmp_path / "three", "20200810", 2), out)  # another program saves there
+    read.clear()
+    page.metadata(0)
+    assert len(read) == 1
+    waits = threading.Event()
+    monkeypatch.setattr(clean_copies, "read_keys", lambda _: waits.wait(5) and [])
+    page.session._names_there = None
+    look = threading.Thread(target=page.metadata, args=(0,))
+    look.start()
+    assert page._one_at_a_time.acquire(timeout=1)  # an approval does not wait for the tables
+    page._one_at_a_time.release()
+    waits.set()
+    look.join()
 
 
 def test_on_windows_the_private_file_is_in_the_folder_that_stays_on_the_computer(monkeypatch):

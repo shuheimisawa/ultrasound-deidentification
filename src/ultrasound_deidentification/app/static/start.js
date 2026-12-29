@@ -79,13 +79,19 @@ function suit() {
  */
 async function showStudy() {
   const [folder, to] = [get("from").value, get("to").value];
-  get("study-says").hidden = true;
+  tellStudy("");
   if (!folder.trim() || !to.trim()) return;
   const { says, tree } = await askJson("study", { json: { folder, to } });
   if (get("from").value !== folder || get("to").value !== to) return; // something else was chosen by now
+  tellStudy(says);
+  showTree(tree);
+}
+
+/** In the place of another line: what is below must not move while a person aims at it. */
+function tellStudy(says) {
   get("study-says").textContent = says;
   get("study-says").hidden = !says;
-  showTree(tree);
+  get("to-says").hidden = Boolean(says) && get("to-says").textContent === UNCHANGED;
 }
 
 /** A folder was chosen: say what is in it, and where the results will go. */
@@ -175,7 +181,7 @@ get("from").onchange = () => attempt(() => (looking = folderChosen()));
 for (const each of reviews) each.onchange = () => (get("anew-says").hidden = !isAnew());
 get("to").oninput = () => {
   get("to-says").textContent = UNCHANGED;
-  get("study-says").hidden = true;
+  tellStudy("");
   ownPlace = true;
 };
 get("to").onchange = () => attempt(showStudy);

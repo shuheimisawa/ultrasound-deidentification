@@ -73,7 +73,8 @@ class StartPage(FolderPage):
         if folder and begin:
             self._goes_on(existing_folder(str(folder)), None)
         self._opening: set[Session] = set()  # folders of which no file is there yet
-        self._review: tuple[CleanPage, tuple] | None = None  # the last one, while it is open, and what was asked for it
+        # The last one, while it is open, and what its pictures depend on
+        self._review: tuple[CleanPage, tuple] | None = None
 
     def close(self) -> None:
         """These folders are no longer needed."""
@@ -230,7 +231,8 @@ class StartPage(FolderPage):
         """Open the first file, and go on with the others during its review. `keep`: the DICOM fields that stay.
         `outside`, `text`: what is removed from the image. `layout`, `kept_folders`: see `Session.export`.
         `labels`: the name of the list to choose from, or None. `suggest`: see `load_files`. `anew`: see
-        `Session.remember_decisions`. `may_resume`: go back to the review that is still open if it is about the same."""
+        `Session.remember_decisions`. `may_resume`: go on with the review that is still open if its
+        pictures would be the same."""
         names, classes = self.kept_folders if kept_folders is None else kept_folders, {*map(folded, self.classes)}
         if (
             not isinstance(keep, list | tuple)
@@ -250,17 +252,23 @@ class StartPage(FolderPage):
         out = _output(path, to, layout)
         warning = check_folder(path, out)
         check_new_folder(path, out, layout)
-        asked = path, out, {*self.keep}, layout, {*map(folded, self.kept_folders)}, self.outside, self.text, suggest
-        if may_resume is True and anew is not True and self._review and self._review[1] == asked:
-            self._review[0].session.use_labels(groups)  # another list needs no other pictures
-            return self.resume()
-        self._close_review()
-        session = load_in_background(path, self.kept_folders, self.outside, self.text, suggest)
+        # Before the files are opened: beside them, it takes three times as long
+        shown = self._numbers_there.get(out) or self._numbers_in(path, out)[1] if self._numbers[0] == path else {}
+        asked = path, self.outside, self.text, suggest
+        is_open = may_resume is True and anew is not True and self._review is not None and self._review[1] == asked
+        if is_open:  # with 20,000 files, opening all of them again takes most of a minute
+            self._review[0].save_in(out, self.keep, layout, self.kept_folders)
+            session = self._review[0].session
+        else:
+            self._close_review()
+            session = load_in_background(path, self.kept_folders, self.outside, self.text, suggest)
         session.use_labels(groups)
-        if self._numbers[0] == path:
-            session.folder_numbers = self._numbers_in(path, out)[1]
         with session.lock:  # it may be complete already, with notes of its own
-            session.notes += [warning] if warning else []
+            session.folder_numbers = shown or session.folder_numbers
+            session.notes += [warning] if warning and warning not in session.notes else []
+        if is_open:
+            self._goes_on(path, out)
+            return self.resume()
         self._opening.add(session)
         try:
             is_there = session.wait_for_a_file()
@@ -297,16 +305,12 @@ class StartPage(FolderPage):
 def _about(study: Study, has_table: bool) -> str:
     if not study.others:
         return ""
-    says = f"This folder already holds {counted(len(study.names), 'patient')} from other input folders."
+    says = f"Holds {counted(len(study.names), 'patient')} from other input folders."
     if study.recorded:
-        same = "the same patient ID" + ", or the same name in patients.csv," * has_table
-        says += (
-            f" A patient with {same} keeps the new name, and the time between visits stays the same if dates are kept."
-        )
+        says += f" The same patient ID{' or name in patients.csv' * has_table} keeps the same new name."
     if n := len(study.unrecorded):
-        who = "They are" if n == len(study.names) else "1 of them is" if n == 1 else f"{n} of them are"
         says += (
-            f" {who} not known on this computer, so somebody who comes again gets a second new name. To avoid that, "
+            f" This computer does not know {n} of them: whoever comes again gets a second new name. To avoid that, "
             "first open the earlier input folder here, until all its files are loaded."
         )
     return says

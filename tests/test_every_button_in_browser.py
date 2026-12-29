@@ -5,11 +5,13 @@ Whether the program then works out the right thing is tested elsewhere, without 
 
 import re
 import shutil
+import time
 
 import pytest
 
 from in_browser import SCALE, expect, on_file, one_by_one, until
 from ultrasound_deidentification._slicer.dicom_header import OPTIONS
+from ultrasound_deidentification.app import gallery
 from ultrasound_deidentification.app.clean import CleanPage
 from ultrasound_deidentification.app.start import StartPage
 from ultrasound_deidentification.deidentify import (
@@ -502,3 +504,21 @@ def test_the_images_of_a_folder_one_after_the_other(visit, clean_scans):
 def test_a_folder_from_the_terminal_opens_by_itself(visit, raw_scans, tmp_path):
     page = visit(StartPage(shutil.copytree(raw_scans, tmp_path / "scans"), begin=True))
     expect(page.locator("#several .picture").first).to_be_visible()
+
+
+def test_the_buttons_of_the_large_image_stay_where_they_are(visit, clean_scans, monkeypatch):
+    """The row for playing came with the video and moved Close by half its height, just as somebody clicked on it: the
+    window stayed open."""
+    really = gallery.Gallery.about
+    monkeypatch.setattr(gallery.Gallery, "about", lambda self, i: time.sleep(0.5) or really(self, i))
+    page = visit(StartPage(clean_scans))
+    page.locator("#from").fill(str(clean_scans))
+    page.locator("#from").press("Tab")
+    page.locator("#view").click()
+    close = page.locator("#one-of-them").get_by_role("button", name="Close")
+    for i in range(4):
+        page.locator("#images-there button").nth(i).click()
+        before = close.bounding_box()
+        page.wait_for_timeout(900)
+        assert close.bounding_box() == before
+        close.click()

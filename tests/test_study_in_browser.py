@@ -22,8 +22,9 @@ def test_a_second_session_from_setup_to_the_copies(visit, tmp_path):
     # The same output folder as the first time: that is all there is to do
     page.locator("#to").fill(str(out))
     page.locator("#to").press("Tab")
-    expect(says).to_contain_text("This folder already holds 1 patient from other input folders.")
-    expect(says).to_contain_text("the same patient ID keeps the new name")
+    expect(says).to_contain_text("Holds 1 patient from other input folders.")
+    expect(says).to_contain_text("The same patient ID keeps the same new name")
+    expect(page.locator("#to-says")).to_be_hidden()  # it takes its place, so that nothing below moves
     expect(rows).to_contain_text(["folder_02", "folder_03"])  # after those of the first session
     page.locator("#to").fill(str(tmp_path / "elsewhere"))
     expect(says).to_be_hidden()
@@ -43,7 +44,7 @@ def test_a_second_session_from_setup_to_the_copies(visit, tmp_path):
     page.locator("#save:enabled").click()
     expect(page.locator("#saving-setup")).to_contain_text("Each patient has one folder.")
     page.locator("#saving-yes").click()
-    expect(page.locator("#saved-text")).to_contain_text("1 patient was in the output folder already")
+    expect(page.locator("#saved-text")).to_contain_text("1 patient was there already")
     expect(page.locator("#last-search")).to_contain_text("Residual-identifier check of the new files:")
     [first] = folders_in(out)["folder_01"]
     [other] = {*names(out)} - {first}
@@ -60,4 +61,4 @@ def test_the_folder_of_the_last_time_is_told_about_at_once(visit, tmp_path):
     page.wait_for_selector("body[data-scan]")
     page.get_by_role("button", name="Setup", exact=True).click()
     expect(page.locator("#to")).to_have_value(str(out))
-    expect(page.locator("#study-says")).to_contain_text("already holds 1 patient")
+    expect(page.locator("#study-says")).to_contain_text("Holds 1 patient")

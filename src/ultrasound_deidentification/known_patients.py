@@ -15,6 +15,7 @@ alone would not do: there are a million of them, so somebody else in another stu
 
 from __future__ import annotations
 
+import functools
 import hmac
 import json
 import os
@@ -44,7 +45,7 @@ if TYPE_CHECKING:
     from ultrasound_deidentification.item import Item
     from ultrasound_deidentification.session import Session
 
-KNOWN_PATIENTS_TEXT = "Never share this file. By it, this computer recognises the patients of earlier sessions."
+KNOWN_PATIENTS_TEXT = "Never share this file. By it, this computer recognizes the patients of earlier sessions."
 NOT_FOUND, DAMAGED, CLOSED = "not found", "damaged", "closed"
 PATIENCE = 10  # seconds to wait for another program that is saving its patients
 
@@ -243,23 +244,29 @@ class Study:
     and their patients."""
 
     def __init__(self, others: Mapping[str, str]):
-        self.others, self.known = others, KnownPatients()
-        self.names = {*others.values()}
+        self.others, self.names = others, {*others.values()}
         self.recorded: set[str] = set()  # those of them whom this computer has saved
         self.originals: set[str] = set()  # of their files, see `Patient.files`
         self._by_id: dict[str, list[Patient]] = defaultdict(list)
-        self._under = {(each.who, each.name): each for each in self.known.patients}
         self._looks: dict[str, set[str]] = defaultdict(set)  # see `KnownPatients.looks_of` -> new names
         files_of = defaultdict(set)
         for file, name in others.items():
             files_of[name].add(self.known.mark("file", file))
-        for each in self.known.patients:
+        for each in self.known.patients if others else ():
             if there := each.files.keys() & files_of.get(each.name, ()):
                 self._by_id[each.who].append(each)
                 self.recorded.add(each.name)
                 for look in each.alike:
                     self._looks[look].add(each.name)
                 self.originals |= {each.files[file] for file in there}
+
+    @functools.cached_property
+    def known(self) -> KnownPatients:
+        return KnownPatients()  # not before it is needed: mostly, there is no other input folder
+
+    @functools.cached_property
+    def _by_name(self) -> dict[tuple[str, str], Patient]:
+        return {(each.who, each.name): each for each in self.known.patients}
 
     @property
     def unrecorded(self) -> set[str]:
@@ -277,7 +284,7 @@ class Study:
     def was_somebody_else(self, patient: str, name: str, items: Iterable[Item]) -> bool:
         """Whether an earlier session gave this new name to another person with the same ID, as far as this computer
         remembers: the input folder was emptied, and filled again."""
-        before = self._under.get((self.known.mark("patient", patient), name))
+        before = self._by_name.get((self.known.mark("patient", patient), name))
         return before is not None and before.traits.contradict(self.known.traits_of(patient, items))
 
     def find(self, patient: str, items: Iterable[Item]) -> tuple[list[Patient], bool]:

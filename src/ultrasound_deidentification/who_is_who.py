@@ -57,8 +57,8 @@ NAME_ONLY = re.compile(r"DICOM patient name (.*?)( [0-9]{8})?", re.DOTALL)
 
 
 def counted(n: int, one: str, many: str = "") -> str:
-    """1 file, 2 files."""
-    return f"{n} {one if n == 1 else many or one + 's'}"
+    """1 file, 2 files, 20,000 files."""
+    return f"{n:,} {one if n == 1 else many or one + 's'}"
 
 
 def digest_of(path: Path) -> str:

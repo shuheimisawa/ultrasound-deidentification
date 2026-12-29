@@ -31,11 +31,16 @@ de-identified today and the other half tomorrow.
   OpenCV does the work as in earlier versions.
 - The header of a DICOM file is read two or three times when it is opened, and no longer up to seven times. Folders with
   many small images open faster.
-
+- Another output folder, folder layout or choice of metadata no longer opens all files again after a review. With 20,000
+  files, that took 38 seconds.
+- The search of the saved copies skips those of other input folders that this computer has searched before. For 24 new
+  files in a study with 20,000 copies, it took nine minutes.
+- Saving 20,000 files again without a change takes a quarter of the time.
 - The list of articles whose figures trained the networks is installed with them, beside the model card.
 
 **Fixed**
 
+- In the large view of an image, *Close* and the arrows moved when a video arrived, so a click could miss them.
 - Scanners call the first image of every exam `IM_0001`. If the next visit was put into the same input folder in place of
   the last one, saving removed the copies of the last visit. They stay now.
 - After the output folder was renamed, a copy that was withdrawn stayed in it.

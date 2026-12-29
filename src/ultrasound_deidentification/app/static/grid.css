@@ -35,5 +35,7 @@
 #one-image { display: block; width: 100%; height: min(74vh, 820px); object-fit: contain; background: #000; border-radius: 2px; }
 #one-number { min-width: 96px; text-align: center; font-variant-numeric: tabular-nums; }
 #one-playing { display: flex; align-items: center; gap: 12px; margin-top: 12px; }
+/* It keeps its place: Close and the arrows must not move when a video is there, just as somebody clicks */
+#one-playing[hidden] { display: flex !important; visibility: hidden; }
 #one-playing input { flex: 1; }
 #one-frame-number { min-width: 118px; text-align: right; font-variant-numeric: tabular-nums; }

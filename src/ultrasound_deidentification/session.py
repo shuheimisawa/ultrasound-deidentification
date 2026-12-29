@@ -122,6 +122,8 @@ class Session:
         self.kept_folders: dict[str, str] = {}  # names of folders that stay, by their `names.folded` form
         self.folder_numbers: dict[str, int] = {}  # of folders that were numbered before the first export
         self.shifts: dict[str, int] = {}  # original patient -> days by which kept dates move
+        self._names_there: tuple | None = None  # see `clean_copies.names_there`
+        self._copied: dict[Path, tuple] = {}  # see `clean_copies._write_all`
         self.labels: Labels | None = None  # None: nobody wants any
         self._suggested: dict[int, tuple[tuple, list[Suggestion]]] = {}  # see `suggested`
         self._shown: tuple[int, Reel] | None = None

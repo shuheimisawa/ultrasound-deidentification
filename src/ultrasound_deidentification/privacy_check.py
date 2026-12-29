@@ -75,6 +75,7 @@ from ultrasound_deidentification.originals import (
     look_into,
     quiet,
     reason,
+    stamp,
     unchanged,
 )
 from ultrasound_deidentification.tables import (
@@ -665,12 +666,44 @@ class Contents(NamedTuple):
     other_files: Counter
 
 
+# What each copy held when the last report was made. With 20,000 copies, reading them again takes ten seconds
+_HELD: dict[tuple[Path, tuple[int, ...]], tuple] = {}
+
+
+def _held(ds: Dataset) -> tuple[list[str], list[tuple[str, str]], list[tuple], set[str], list, str]:
+    """What the report says about one copy: its empty fields, the others with their row, the values to show, all rows,
+    the scanner, and how the picture was made."""
+    empty, present, shown, in_file, kept = [], [], [], set(), {}
+    options, chosen = how_made(ds), _chosen_fields(ds)
+    says = "" if options is None else str(ds.get("DerivationDescription"))
+    for tag in [*ds.file_meta.keys(), *ds.keys()]:
+        element = None if tag.is_private or tag.group & 0xFF00 in (0x5000, 0x6000) else _element(ds, tag)
+        name = _name(tag, element.keyword if element is not None else "")
+        if element is not None and element.is_empty:
+            empty.append(name)
+            in_file.add(EMPTY)
+            continue
+        row = ROW_OF.get(NO_FRAME_TIME if name == "FrameTime" and ASSUMED_RATE in says else name)
+        if name == "ImageType" and _shown(ds, name, element) == "":
+            row = ROW_OF[FORMAT]  # nothing about the exam
+        row = None if row and row[1] == CHOSEN and name not in chosen else row
+        present.append((row[0] if row else plain_name(name), name))
+        in_file.add(row[0] if row else plain_name(name))
+        if row and row[1] in VALUES_SHOWN:
+            shown.append((name, kept.setdefault(name, _shown(ds, name, element))))
+        elif row and row[1] == "replaced" and not REPLACED[name].fullmatch(str(element.value)):
+            shown.append((name, None))
+    maker = [kept[name] for name in SCANNER_FIELDS if name in kept]
+    how = next((how for text, how in PICTURE.items() if text in says), NOT_OURS)
+    return empty, present, shown, in_file, [None if None in maker else " ".join(maker)] * bool(maker), how
+
+
 def _contents(root: Path) -> Contents:
     import pydicom
 
     present, empty, shown = Counter(), Counter(), defaultdict(list)
     per_row, pictures, other_files, scanners = Counter(), Counter(), Counter(), []
-    dicom = 0
+    dicom, held = 0, {}
     for path in list_files(root):
         if path.name in (PATIENTS_FILE, REPORT_FILE, FANS_FILE, LABELS_FILE) or is_hidden(path.relative_to(root)):
             continue
@@ -678,34 +711,25 @@ def _contents(root: Path) -> Contents:
             other_files[{".png": "PNG", ".avi": "video"}.get(file_type(path), "other")] += 1
             continue
         try:
-            ds = pydicom.dcmread(path, stop_before_pixels=True)  # the pixels are described by the row Image
+            same = path, stamp(path)
+            # The pixels are described by the row Image
+            ds = None if same in _HELD else pydicom.dcmread(path, stop_before_pixels=True)
         except Exception:  # not written by this tool, or damaged since
             other_files["other"] += 1
             continue
         dicom += 1
-        options, chosen, in_file, kept = how_made(ds), _chosen_fields(ds), set(), {}
-        says = "" if options is None else str(ds.get("DerivationDescription"))
-        for tag in [*ds.file_meta.keys(), *ds.keys()]:
-            element = None if tag.is_private or tag.group & 0xFF00 in (0x5000, 0x6000) else _element(ds, tag)
-            name = _name(tag, element.keyword if element is not None else "")
-            if element is not None and element.is_empty:
-                empty[name] += 1
-                in_file.add(EMPTY)
-                continue
-            row = ROW_OF.get(NO_FRAME_TIME if name == "FrameTime" and ASSUMED_RATE in says else name)
-            if name == "ImageType" and _shown(ds, name, element) == "":
-                row = ROW_OF[FORMAT]  # nothing about the exam
-            row = None if row and row[1] == CHOSEN and name not in chosen else row
-            present[row[0] if row else plain_name(name), name] += 1
-            in_file.add(row[0] if row else plain_name(name))
-            if row and row[1] in VALUES_SHOWN:
-                shown[name].append(kept.setdefault(name, _shown(ds, name, element)))
-            elif row and row[1] == "replaced" and not REPLACED[name].fullmatch(str(element.value)):
-                shown[name].append(None)
+        each = held[same] = _HELD[same] if ds is None else _held(ds)
+        empty_here, present_here, shown_here, in_file, maker, how = each
+        empty.update(empty_here)
+        present.update(present_here)
+        for name, value in shown_here:
+            shown[name].append(value)
         per_row.update(in_file)
-        if maker := [kept[name] for name in SCANNER_FIELDS if name in kept]:
-            scanners.append(None if None in maker else " ".join(maker))
-        pictures[next((how for text, how in PICTURE.items() if text in says), NOT_OURS)] += 1
+        if maker:
+            scanners.append(maker[0])
+        pictures[how] += 1
+    _HELD.clear()  # only of the folder that was looked at last
+    _HELD.update(held)
 
     unknown = defaultdict(list)
     for row_label, name in present:

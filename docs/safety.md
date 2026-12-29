@@ -158,7 +158,7 @@ macOS. On Windows, the first is in `%APPDATA%\ultrasound-deidentification`, and 
 None of these hashes and keys enters a copy. The new names are drawn at random and are not derived from the ID, not even
 with a key, as 45 CFR 164.514(c) requires of codes in de-identified data. The file can be deleted at any time. The copies and
 the private folders stay valid; only, patients of earlier sessions are not recognized until their input folders were
-opened again.
+opened again, with the original files in them.
 
 ## Rationale for removing all burned-in text
 

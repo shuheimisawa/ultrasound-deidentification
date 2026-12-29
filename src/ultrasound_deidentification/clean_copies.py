@@ -538,7 +538,7 @@ def _notes_on_the_study(written: list[Item], study: Study, who: Names) -> list[s
     if n := len(study.unrecorded - {item.patient for item in written}):
         why = (
             "this computer has no record of them: they were saved on another computer, by an earlier version, or "
-            f"before {PRIVATE_FOLDER} was removed"
+            f"before {PRIVATE_FOLDER} was removed, or their original files are gone"
             if study.known.problem in ("", NOT_FOUND)
             else "the file in which this computer keeps the patients of earlier sessions is damaged or cannot be read"
         )

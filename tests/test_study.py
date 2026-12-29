@@ -418,6 +418,16 @@ def test_somebody_who_seems_to_be_there_already_is_told(one, other, tmp_path):
     assert len(set(names(out))) == 2 and "1 patient seems to be in the output folder already" in str(done)
 
 
+def test_an_id_alone_joins_nobody_after_the_private_file_and_an_original_are_lost(tmp_path):
+    one, out = visit(tmp_path / "one", number="12"), tmp_path / "study"
+    save(visit(one, seed=1, number="88000"), out)
+    (one / "scan_0.dcm").unlink()
+    known_patients.known_patients_file().unlink()
+    save(one, out)
+    done = save(visit(tmp_path / "two", seed=2, number="12", name="Roe^Richard", born="19620304"), out)
+    assert len(names(out)) == len(set(names(out))) == 3 and "this computer has no record of them" in str(done)
+
+
 def test_newborns_without_a_name_are_not_joined(tmp_path):
     out, baby = tmp_path / "study", {"number": "", "name": "Doe^Baby", "born": "20200101"}
     save(visit(tmp_path / "one", **baby), out)

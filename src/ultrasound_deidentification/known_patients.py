@@ -167,14 +167,16 @@ class KnownPatients:
                 continue  # a file without a patient, and nobody will ever be compared with it
             if name not in now:
                 who = self.mark("patient", patient) if can_be_recognised(patient, alone) else ""
+                # A file that was skipped or withdrawn can be the one of somebody else with the same ID
+                items = [item for item in files_of.get(patient, ()) if item._digest in written[name]]
                 if (who, name) not in known:
+                    if who and not items:
+                        continue  # only the ID is left, which cannot tell this patient from another one with the same
                     known[who, name] = Patient(who, name, 0, "", Traits())
                     self.patients.append(known[who, name])
                 each = now[name] = known[who, name]
                 # The private table is always right
                 each.shift, each.uid_key = int(row["date_shift_days"]), keys.get(name, own_key).hex()
-                # A file that was skipped or withdrawn can be the one of somebody else with the same ID
-                items = [item for item in files_of.get(patient, ()) if item._digest in written[name]]
                 more = self.traits_of(patient, items) if who else Traits()
                 if each.files.keys() <= ours and written[name] <= {item._digest for item in items}:
                     each.traits = Traits()  # all copies are of these files

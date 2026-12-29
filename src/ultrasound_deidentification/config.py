@@ -65,11 +65,13 @@ MEMORY = usable_memory()
 CORES = min(usable_cores(), MEMORY / (512 << 20))
 
 
-def settings_folder() -> Path:
-    """Where programs keep their settings on this system: a folder of the user, for this program."""
+def settings_folder(is_private: bool = False) -> Path:
+    """Where programs keep their settings on this system: a folder of the user, for this program. `is_private`: one
+    that stays on this computer, also where a hospital has Windows copy the settings of its users to a server."""
     home = Path.home()
     if sys.platform == "win32":
-        folder = Path(os.environ.get("APPDATA") or home / "AppData" / "Roaming")
+        name, usual = ("LOCALAPPDATA", "Local") if is_private else ("APPDATA", "Roaming")
+        folder = Path(os.environ.get(name) or home / "AppData" / usual)
     elif sys.platform == "darwin":
         folder = home / "Library" / "Application Support"
     else:

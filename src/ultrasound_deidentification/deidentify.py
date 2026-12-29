@@ -676,9 +676,8 @@ def _item(
         if number:
             item._patient = f"DICOM patient ID {number}"
         elif name:
-            item._patient = (
-                f"DICOM patient name {name} {item._born}".strip()
-            )  # tables are read without spaces at the end
+            # Tables are read without spaces at the end
+            item._patient = f"DICOM patient name {name} {item._born}".strip()
     return item
 
 

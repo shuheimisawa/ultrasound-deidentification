@@ -15,7 +15,7 @@ from ultrasound_deidentification.deidentify import load_files
 # Nothing in the settings folder of whoever runs the tests is read or changed: also not by a program that a test starts,
 # by a fixture of a whole module, or by a thread that goes on after its test
 SETTINGS = tempfile.TemporaryDirectory(prefix="settings_of_the_tests_", ignore_cleanup_errors=True)
-os.environ["XDG_CONFIG_HOME"] = os.environ["APPDATA"] = SETTINGS.name
+os.environ |= dict.fromkeys(("XDG_CONFIG_HOME", "APPDATA", "LOCALAPPDATA"), SETTINGS.name)
 known_patients.known_patients_file = lambda: Path(SETTINGS.name, "PRIVATE_known_patients.json")
 
 graphics.turn_off("these are tests")  # the tests do the same on every computer. `test_graphics.py` switches it on again

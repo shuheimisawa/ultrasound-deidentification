@@ -20,6 +20,7 @@ from ultrasound_deidentification._slicer.dicom_header import DATES, STANDARD
 from ultrasound_deidentification.app.clean import CleanPage
 from ultrasound_deidentification.app.start import StartPage
 from ultrasound_deidentification.clean_copies import new_header
+from ultrasound_deidentification.config import settings_folder
 from ultrasound_deidentification.deidentify import load_files
 from ultrasound_deidentification.files import DataError
 from ultrasound_deidentification.output_folders import BY_PATIENT, FOLDERS_FILE, MARK, ONE_FOLDER, ORIGINAL
@@ -671,3 +672,11 @@ def test_a_crash_before_the_patients_were_saved_is_made_up_for(tmp_path, monkeyp
             save(first, out)
     load_files(first)
     assert save(visit(tmp_path / "two", seed=1), out).continued == 1
+
+
+def test_on_windows_the_private_file_is_in_the_folder_that_stays_on_the_computer(monkeypatch):
+    """Windows can copy the usual settings folder to the server of a hospital."""
+    monkeypatch.setattr("sys.platform", "win32")
+    monkeypatch.setenv("APPDATA", "C:/Users/test/AppData/Roaming")
+    monkeypatch.setenv("LOCALAPPDATA", "C:/Users/test/AppData/Local")
+    assert "Local" in settings_folder(is_private=True).parts and "Roaming" in settings_folder().parts

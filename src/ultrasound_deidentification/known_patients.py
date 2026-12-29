@@ -49,7 +49,7 @@ PATIENCE = 10  # seconds to wait for another program that is saving its patients
 
 
 def known_patients_file() -> Path:
-    return settings_folder() / "PRIVATE_known_patients.json"
+    return settings_folder(is_private=True) / "PRIVATE_known_patients.json"
 
 
 @dataclass

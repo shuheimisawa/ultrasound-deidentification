@@ -141,8 +141,9 @@ for graphics cards reports its use to Microsoft on Windows, and OpenVINO, which 
 use to Google; the program switches both off.
 
 Outside the two folders, the program saves two files in the settings folder of the user:
-`~/.config/ultrasound-deidentification` on Linux, `~/Library/Application Support/ultrasound-deidentification` on macOS
-and `%APPDATA%\ultrasound-deidentification` on Windows.
+`~/.config/ultrasound-deidentification` on Linux and `~/Library/Application Support/ultrasound-deidentification` on
+macOS. On Windows, the first is in `%APPDATA%\ultrasound-deidentification`, and the second in
+`%LOCALAPPDATA%\ultrasound-deidentification`, which Windows never copies to the server of a hospital.
 
 - `labels.json` holds the lists of labels that were made on the Setup page, and no data of any file. Dates, long numbers
   and titles such as Dr are refused in them.
@@ -151,8 +152,7 @@ and `%APPDATA%\ultrasound-deidentification` on Windows.
   clear text. The patient ID, birth date, issuer, words of the name and checksums of the files are stored only as keyed
   hashes (HMAC-SHA-256): it contains no name, ID, birth date or path that can be read. Its key is in the same file,
   because the program needs it, so anyone who has the file can test whether a known ID is in it, and could try out all
-  short IDs. Only the user can open it on Linux and macOS. On Windows, the settings folder belongs to the user as well;
-  where a hospital uses roaming profiles, Windows copies it to the server of the hospital with the other settings.
+  short IDs. Only the user can open it on Linux and macOS, and on Windows it lies in a folder of the user.
 
 None of these hashes and keys enters a copy. The new names are drawn at random and are not derived from the ID, not even
 with a key, as 45 CFR 164.514(c) requires of codes in de-identified data. The file can be deleted at any time. The copies and

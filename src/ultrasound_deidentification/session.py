@@ -406,6 +406,12 @@ class Session:
     def _apply_saved_decision(self, item: Item) -> None:
         # The saved decision about a file, if it is newer and the file is still the same
         old = self._saved.get(self._called(item))
+        if isinstance(old, dict):
+            lost, before = {*map(str, old.get("withdrawn", ()))}, str(old.get("sha256"))
+            if before != item._digest:  # another file had its place
+                status, _ = _status_under((item.keeps_outside, item.keeps_text), _by_setting(old))
+                lost = lost - {before} if status == APPROVED else lost | {before}
+            item._withdrawn = sorted(lost - {item._digest})
         if not isinstance(old, dict) or old.get("sha256") != item._digest:
             old = self._decision_before_a_move(item)
         if not isinstance(old, dict) or old.get("sha256") != item._digest:
@@ -711,6 +717,7 @@ class Session:
             "decided": item._decided,
             "was_black": item._was_black,
             "elsewhere": [_alone(each) for each in item._elsewhere.values()],
+            "withdrawn": item._withdrawn,
         }
         return json.dumps({self._called(item): values}, default=float)[1:-1]
 

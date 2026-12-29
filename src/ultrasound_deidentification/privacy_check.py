@@ -713,12 +713,13 @@ def _contents(root: Path) -> Contents:
         try:
             same = path, stamp(path)
             # The pixels are described by the row Image
-            ds = None if same in _HELD else pydicom.dcmread(path, stop_before_pixels=True)
+            there = _HELD.get(same)  # once: another report can empty it
+            ds = None if there else pydicom.dcmread(path, stop_before_pixels=True)
         except Exception:  # not written by this tool, or damaged since
             other_files["other"] += 1
             continue
         dicom += 1
-        each = held[same] = _HELD[same] if ds is None else _held(ds)
+        each = held[same] = there or _held(ds)
         empty_here, present_here, shown_here, in_file, maker, how = each
         empty.update(empty_here)
         present.update(present_here)

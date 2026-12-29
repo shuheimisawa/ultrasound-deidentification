@@ -70,6 +70,9 @@ class Traits:
             return True
         return self.births.isdisjoint(other.births) and self.has_another_name(other)
 
+    def __or__(self, other: Traits) -> Traits:
+        return Traits(self.births | other.births, self.issuers | other.issuers, self.words | other.words)
+
     def has_another_name(self, other: Traits) -> bool:
         return bool(self.words and other.words) and not (self.words <= other.words or other.words <= self.words)
 
@@ -89,6 +92,8 @@ class Patient:
     traits: Traits
     files: dict[str, str] = field(default_factory=dict)  # new file -> its original, both as keyed hashes
     alike: set[str] = field(default_factory=set)  # see `KnownPatients.looks_of`
+    # What each input folder has said, by a keyed hash of its key: `traits` is all of it. A folder can take it back
+    said: dict[str, Traits] = field(default_factory=dict)
 
 
 class KnownPatients:
@@ -157,14 +162,16 @@ class KnownPatients:
         compared = {name: as_compared(name) for name in {row["original_patient"] for row in rows}}
         alone = len({*compared.values()} | files_of.keys()) == 1
         now: dict[str, Patient] = {}
+        gone: set[str] = set()  # new names of which no original is here: once, not for each of 20,000 rows
         ours, written = {self.mark("file", row["new_file"]) for row in rows}, defaultdict(set)
+        here = self.mark("folder", own_key.hex())
         for row in rows:
             written[row["patient"]] |= {row["sha256"]} if row["state"] == WRITTEN else set()
         for row in rows:
             if row["state"] != WRITTEN or not row.get("date_shift_days"):
                 continue
             patient, name = compared[row["original_patient"]], row["patient"]
-            if not is_known(patient):
+            if not is_known(patient) or name in gone:
                 continue  # a file without a patient, and nobody will ever be compared with it
             if name not in now:
                 who = self.mark("patient", patient) if can_be_recognised(patient, alone) else ""
@@ -172,6 +179,7 @@ class KnownPatients:
                 items = [item for item in files_of.get(patient, ()) if item._digest in written[name]]
                 if (who, name) not in known:
                     if who and not items:
+                        gone.add(name)
                         continue  # only the ID is left, which cannot tell this patient from another one with the same
                     known[who, name] = Patient(who, name, 0, "", Traits())
                     self.patients.append(known[who, name])
@@ -179,24 +187,30 @@ class KnownPatients:
                 # The private table is always right
                 each.shift, each.uid_key = int(row["date_shift_days"]), keys.get(name, own_key).hex()
                 more = self.traits_of(patient, items) if who else Traits()
-                if each.files.keys() <= ours and written[name] <= {item._digest for item in items}:
-                    each.traits = Traits()  # all copies are of these files
+                each.said = each.said or {"": each.traits}  # of an earlier version
+                if written[name] <= {item._digest for item in items}:  # all copies are of these files
+                    each.said = {} if each.files.keys() <= ours else each.said | {here: Traits()}
+                each.traits = functools.reduce(Traits.__or__, each.said.values(), Traits())
                 each.alike |= self.looks_of(patient, items)
                 if not each.traits.contradict(more):  # see `Study.was_somebody_else`
-                    each.traits.births |= more.births
-                    each.traits.issuers |= more.issuers
-                    each.traits.words |= more.words
+                    each.said[here] = each.said.get(here, Traits()) | more
+                    each.traits |= more
             now[name].files[self.mark("file", row["new_file"])] = self.mark("original", row["sha256"])
 
     def _as_text(self) -> str:
-        patients = [vars(each) | {"traits": vars(each.traits)} for each in self.patients]
+        patients = [
+            vars(each)
+            | {"traits": vars(each.traits), "said": {folder: vars(said) for folder, said in each.said.items()}}
+            for each in self.patients
+        ]
         saved = {"about": KNOWN_PATIENTS_TEXT, "key": self._key.hex(), "patients": patients}
         return json.dumps(saved, default=sorted, separators=(",", ":"))  # sorted: how a set is written
 
 
 def _checked(saved: dict) -> Patient:
-    traits = Traits(**{name: set(marks) for name, marks in saved["traits"].items()})
-    each = Patient(**saved | {"traits": traits, "alike": set(saved.get("alike", ()))})
+    traits = _traits(saved["traits"])
+    said = {str(folder): _traits(each) for folder, each in saved.get("said", {}).items()}
+    each = Patient(**saved | {"traits": traits, "alike": set(saved.get("alike", ())), "said": said})
     if not (
         NEW_PATIENT.fullmatch(each.name)
         and is_shift(str(each.shift))
@@ -205,6 +219,10 @@ def _checked(saved: dict) -> Patient:
     ):
         raise ValueError
     return each
+
+
+def _traits(saved: dict) -> Traits:
+    return Traits(**{name: set(marks) for name, marks in saved.items()})
 
 
 def files_of_patients(session: Session) -> dict[str, list[Item]]:

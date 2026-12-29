@@ -229,8 +229,9 @@ image and contains no identifier.
 - **Two persons with the same ID can become one.** Between input folders, this happens if the headers contain nothing
   else that tells them apart: no birth date, no other name and no issuer of the ID. If the ID and the birth date are the
   same but the name is another, they become one as well, because names change, and the summary has a caution. Within one
-  input folder, the same ID is always one patient, and the summary says if the names, birth dates or institutions differ. If the IDs of two sources can overlap,
-  use an input folder and an output folder for each, or a `patients.csv`.
+  input folder, the same ID is always one patient, and the summary says if the names, birth dates or institutions
+  differ. If the IDs of two sources can overlap, use an input folder and an output folder for each, or a
+  `patients.csv`.
 - **An exam in two halves is counted twice.** `SeriesNumber` and `InstanceNumber` of the second half begin with 1 again,
   so two images of a series can have the same number. Their UIDs differ, and those of the study and the series match.
   If the order of the images matters, add the second half to the first input folder instead: then all are counted

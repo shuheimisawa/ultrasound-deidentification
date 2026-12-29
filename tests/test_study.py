@@ -25,7 +25,8 @@ from ultrasound_deidentification.deidentify import load_files
 from ultrasound_deidentification.files import DataError
 from ultrasound_deidentification.output_folders import BY_PATIENT, FOLDERS_FILE, MARK, ONE_FOLDER, ORIGINAL
 from ultrasound_deidentification.privacy_check import find_patient_details
-from ultrasound_deidentification.tables import read_rows
+from ultrasound_deidentification.session import Session
+from ultrasound_deidentification.tables import read_rows, write_table
 from ultrasound_deidentification.who_is_who import KEY_FILE, PRIVATE_FOLDER, UID_KEY_FILE, can_be_recognised
 
 WITH_DATES = (*STANDARD, *DATES)
@@ -354,6 +355,28 @@ def test_a_skipped_file_says_nothing_about_a_patient(saved_before, tmp_path):
     assert len(names(out)) == len(set(names(out))) == 2
 
 
+@pytest.mark.parametrize("saved_before", [False, True])
+def test_a_skipped_file_does_not_give_its_new_name_to_somebody_else(saved_before, tmp_path):
+    """The one with this ID who is known already was left out this time, and the other one was not."""
+    roe, out = {"number": "12", "name": "Roe^Richard", "born": "19620304"}, tmp_path / "study"
+    save(visit(tmp_path / "one", number="12"), out)
+    two = visit(visit(tmp_path / "two", "20200710", 1, number="12"), "20200711", 2, **roe)
+    session = approved(two)
+    doe, other = sorted(range(2), key=lambda i: session.items[i]._born == "19620304")
+    if saved_before:  # both, then the advice is followed: the other one gets an input folder of its own
+        session.export(out, options=WITH_DATES)
+        session.skip(other)
+        session.export(out, options=WITH_DATES)
+        two = visit(tmp_path / "three", "20200711", 2, **roe)
+        save(two, out)
+    else:
+        session.skip(doe)
+        session.export(out, options=WITH_DATES)
+    rows = read_rows(two / PRIVATE_FOLDER / KEY_FILE)[1]
+    name = next(row["patient"] for row in rows if row["original_file"].endswith("scan_2.dcm"))
+    assert len(names(out)) == 2 + saved_before and len(set(names(out))) == 2 and names(out).count(name) == 1
+
+
 def test_an_input_folder_that_is_filled_again_with_somebody_else(tmp_path):
     folder, out = visit(tmp_path / "incoming", number="12"), tmp_path / "study"
     save(folder, out)
@@ -387,11 +410,98 @@ def test_a_visit_that_takes_the_place_of_another_leaves_its_copies(somebody_else
     assert {*listed(out)} == {path.relative_to(out).as_posix() for path in out.rglob("*.dcm")}
 
 
-def test_a_corrected_file_of_the_same_exam_still_replaces_its_copy(tmp_path):
+@pytest.mark.parametrize("lost", [False, True])
+@pytest.mark.parametrize("skipped", [False, True])
+def test_a_corrected_file_of_the_same_exam_still_replaces_its_copy(skipped, lost, tmp_path):
     folder, out, exam = tmp_path / "scans", tmp_path / "study", {"StudyInstanceUID": "1.2.826.1.1"}
     save(dicom(folder / "IM_0001", 0, **exam).parent, out)
-    save(dicom(folder / "IM_0001", 1, number="88000", **exam).parent, out)  # with the right ID now
-    assert len(names(out)) == len(listed(out)) == 1
+    if lost:  # as the program advises if it is damaged
+        (folder / PRIVATE_FOLDER / UID_KEY_FILE).unlink()
+    dicom(folder / "IM_0002", 5, **exam)
+    page = CleanPage(approved(dicom(folder / "IM_0001", 1, number="88000", **exam).parent), out)  # the right ID now
+    page.metadata(0)
+    if skipped:
+        page.session.skip(0)
+    page.save()
+    assert len(names(out)) == len(listed(out)) == 2 - skipped
+
+
+@pytest.mark.parametrize("series", ["", "1.2.826.7"])
+def test_a_visit_whose_files_do_not_name_their_study(series, tmp_path):
+    """The series tells it as well. Without one, nobody knows, and the page says what was removed."""
+    folder, out = tmp_path / "incoming", tmp_path / "study"
+    for i, day in enumerate(("20200110", "20200710")):
+        exam = {"StudyInstanceUID": "", "SeriesInstanceUID": series and f"{series}.{i}"}
+        done = save(dicom(folder / "IM_0001", i, StudyDate=day, **exam).parent, out)
+    assert ("was taken by another one with the same name" in str(done)) == (len(names(out)) == 1) == (not series)
+
+
+def test_a_table_of_an_earlier_version_gets_the_exams(tmp_path):
+    folder, out = visit(tmp_path / "one", **EXAM), tmp_path / "study"
+    save(folder, out)
+    path = folder / PRIVATE_FOLDER / KEY_FILE
+    header, rows = read_rows(path)
+    assert header[-1] == "original_exam" and rows[0]["original_exam"] == EXAM["StudyInstanceUID"]
+    write_table(path, tuple(header[:-1]), [{name: rows[0][name] for name in header[:-1]}])
+    assert save(folder, out).kept == 1
+    assert read_rows(path)[1][0]["original_exam"] == EXAM["StudyInstanceUID"]
+
+
+@pytest.mark.parametrize("closed_before_saving", [False, True])
+def test_a_withdrawn_copy_goes_although_the_next_visit_has_its_place(closed_before_saving, tmp_path):
+    """The page had promised it: withdrawn, not saved, and then the next visit came into the same folder."""
+    folder, out = tmp_path / "incoming", tmp_path / "study"
+
+    def review(seed: int) -> Session:
+        session = load_files(dicom(folder / "IM_0001", seed, StudyInstanceUID=f"1.2.826.1.{seed}").parent)
+        session.remember_decisions()
+        session.approve(0)
+        return session
+
+    session = review(1)
+    session.export(out)
+    before = {*listed(out)}
+    session.skip(0)
+    session.stop()
+    session = review(2)
+    if closed_before_saving:
+        session.stop()
+        session = review(2)
+    assert clean_copies.withdrawn_copies(session, out) == 1
+    done = session.export(out)
+    session.stop()
+    assert len(listed(out)) == len(names(out)) == 1 and not before & {*listed(out)} and "CAUTION" not in str(done)
+
+
+def test_a_copy_that_was_withdrawn_once_and_approved_again_stays(tmp_path):
+    folder, out = tmp_path / "incoming", tmp_path / "study"
+
+    def review(seed: int, skip: bool = False) -> None:
+        session = load_files(dicom(folder / "IM_0001", seed, StudyInstanceUID=f"1.2.826.1.{seed}").parent)
+        session.remember_decisions()
+        session.approve(0)
+        if skip:
+            session.skip(0)
+        else:
+            session.export(out)
+        session.stop()
+
+    for seed, skip in ((1, False), (1, True), (2, True), (1, False)):
+        review(seed, skip)
+    before = {*listed(out)}
+    review(3)
+    assert len(before) == 1 and before < {*listed(out)} and len(names(out)) == 2
+
+
+def test_a_name_that_is_taken_gives_the_same_new_one_at_every_save(tmp_path):
+    """With their original names, the last visit has IM_0001.dcm already."""
+    folder, out = tmp_path / "incoming", tmp_path / f"study_{MARK}"
+    save(visit(folder, **EXAM), out, folders=ORIGINAL)
+    session = approved(visit(folder, "20200710", StudyInstanceUID="1.2.826.1.2"))
+    session.export(out, options=WITH_DATES, folders=ORIGINAL)
+    before = listed(out)
+    done = session.export(out, options=WITH_DATES, folders=ORIGINAL)
+    assert len(before) == 2 and listed(out) == before and done.kept == 1
 
 
 def test_a_photo_that_takes_the_place_of_another_is_told(tmp_path):
@@ -514,6 +624,33 @@ def test_the_new_header_is_the_one_that_is_saved(tmp_path):
     written = headers(out)[1]
     assert shown.PatientID == headers(out)[0].PatientID
     assert all(written[each.tag] == each for each in shown if each.keyword != "DerivationDescription")
+
+
+def test_the_header_is_the_one_that_is_saved_after_others_were_deleted(tmp_path):
+    out = tmp_path / "study"
+    save(visit(tmp_path / "one"), out)
+    page = CleanPage(approved(visit(tmp_path / "two", "20200710", 1)), out, WITH_DATES, BY_PATIENT)
+
+    def shown() -> str:
+        return next(row["new"] for row in page.metadata(0)["rows"] if row["name"] == "PatientID")
+
+    before = shown()
+    assert [before] == names(out)
+    for path in out.rglob("*.dcm"):
+        path.unlink()
+    now = shown()
+    page.save()
+    assert [now] == names(out) != [before]
+
+
+def test_a_look_at_the_header_does_not_move_the_dates_like_another_study(tmp_path):
+    out = tmp_path / "study"
+    save(visit(tmp_path / "one"), out)
+    session = approved(visit(tmp_path / "two", seed=1))
+    new_header(session, session.items[0], out, frozenset(WITH_DATES))
+    session.export(tmp_path / "other", options=WITH_DATES)
+    one, two = headers(out)[0], headers(tmp_path / "other")[0]
+    assert one.PatientID != two.PatientID and one.StudyDate != two.StudyDate
 
 
 def test_a_kept_copy_never_has_an_old_name(tmp_path):

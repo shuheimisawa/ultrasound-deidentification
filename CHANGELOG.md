@@ -44,7 +44,9 @@ de-identified today and the other half tomorrow.
   installed version 5.
 - In the large view of an image, *Close* and the arrows moved when a video arrived, so a click could miss them.
 - Scanners call the first image of every exam `IM_0001`. If the next visit was put into the same input folder in place of
-  the last one, saving removed the copies of the last visit. They stay now.
+  the last one, saving removed the copies of the last visit. They stay now, once the last visit was saved with this
+  version. Photos and videos do not say to which exam they belong: there, the summary warns instead.
+- A copy that was withdrawn, but not saved again before another file took the place of its original, stayed in the output.
 - After the output folder was renamed, a copy that was withdrawn stayed in it.
 - A network file with damaged numbers inside was used, and no text was found. The app now compares each of the three files
   with its checksum, and treats any other content like a missing file.

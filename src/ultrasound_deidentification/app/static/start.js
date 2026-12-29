@@ -102,6 +102,7 @@ async function folderChosen() {
   check();
   readFields("");
   showTree([]);
+  tellStudy("");
   showBefore();
   if (wrong && get("message").textContent.startsWith(wrong)) hush();
   wrong = "";

@@ -814,7 +814,7 @@ def test_a_small_file_that_claims_to_be_gigantic_is_refused(tmp_path):
 
 
 def test_animations_are_refused_before_they_are_decoded(tmp_path):
-    # OpenCV 5.1 and earlier ends the whole program on some damaged ones, whatever the ending of their name
+    # OpenCV up to 5.1 ends the whole program on some damaged ones, whatever the ending of their name
     frame = Image.fromarray(np.zeros((20, 30), np.uint8))
     other = Image.fromarray(np.full((20, 30), 200, np.uint8))
     for name in ("scan.png", "scan.tif"):

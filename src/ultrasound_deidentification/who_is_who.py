@@ -38,6 +38,7 @@ KEY_COLUMNS = (
     "date_shift_days",
     "approved_as",  # tells whether the area or an option was changed since
     "written_as",  # tells whether the same file would be written now, see `clean_copies._written_as`
+    "original_exam",  # its StudyInstanceUID, see `clean_copies._split`
 )
 OTHERWISE = "otherwise, a later evaluation on these files will overestimate the performance of a model."
 SHIFT = (365, 3650)  # days back by which kept dates move: never close to the real ones, and the year stays unknown
@@ -364,8 +365,8 @@ def read_keys(path: Path) -> list[dict]:
     if not path.exists():
         return []
     header, rows = read_rows(path)
-    # Tables of earlier versions lack the last three columns
-    if not set(KEY_COLUMNS[:-3]) <= set(header) or not all(
+    # Tables of earlier versions lack the last four columns
+    if not set(KEY_COLUMNS[:-4]) <= set(header) or not all(
         NEW_PATIENT.fullmatch(row["patient"])
         and (_is_whole_path(name := row["clean_folder"]) or Path(name).name == name != "")
         and is_shift(row.get("date_shift_days", ""))

@@ -21,7 +21,7 @@ from ultrasound_deidentification.app.folders import (
 )
 from ultrasound_deidentification.app.header_fields import HeaderFields
 from ultrasound_deidentification.app.label_lists import LabelLists
-from ultrasound_deidentification.app.server import OldPage, Page, changes, reads
+from ultrasound_deidentification.app.server import ELSEWHERE, OldPage, Page, changes, reads
 from ultrasound_deidentification.clean_copies import check_new_folder, study_in, usual_folder
 from ultrasound_deidentification.deidentify import Session, check_folder, load_in_background
 from ultrasound_deidentification.files import DataError
@@ -256,6 +256,8 @@ class StartPage(FolderPage):
         shown = self._numbers_there.get(out) or self._numbers_in(path, out)[1] if self._numbers[0] == path else {}
         asked = path, self.outside, self.text, suggest
         is_open = may_resume is True and anew is not True and self._review is not None and self._review[1] == asked
+        if is_open and self.server.page is not self:  # a second tab went back to it meanwhile, and goes on there
+            raise OldPage(ELSEWHERE)
         if is_open:  # with 20,000 files, opening all of them again takes most of a minute
             self._review[0].save_in(out, self.keep, layout, self.kept_folders)
             session = self._review[0].session

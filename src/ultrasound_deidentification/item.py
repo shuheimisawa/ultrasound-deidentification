@@ -81,6 +81,8 @@ class Item:
     kept_name: str = field(default="", repr=False)  # original file name without extension, if it is to stay
     scanner: dict[str, str] = field(default_factory=dict, repr=False)  # maker and model, if they look like it
     _place: Place | None = field(default=None, repr=False)  # of a DICOM picture in its exam
+    # SHA-256 of files that had its place before, and were no longer approved
+    _withdrawn: list[str] = field(default_factory=list, repr=False)
     _patient: str = field(default="", repr=False)  # what identifies the patient in the source
     _person: str = field(default="", repr=False)  # name and birth date
     _born: str = field(default="", repr=False)  # the birth date alone, as the header has it

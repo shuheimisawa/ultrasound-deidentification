@@ -847,6 +847,29 @@ def test_other_choices_for_the_copies_keep_the_review(raw_scans, tmp_path):
         assert not any(pydicom.dcmread(path).get("Manufacturer") for path in copies)
 
 
+def test_a_review_that_a_second_tab_opened_meanwhile_keeps_its_choices(raw_scans, tmp_path, monkeypatch):
+    scans, really = shutil.copytree(raw_scans, tmp_path / "scans"), start.check_folder
+    asked, goes_on = threading.Event(), threading.Event()
+    with Server(StartPage(tmp_path)) as server:
+        first = Browser(server)
+        first.send("clean", folder=str(scans), to=str(tmp_path / "one"))
+        first.load()
+        first.send("leave")
+        first.load()
+        monkeypatch.setattr(start, "check_folder", lambda *a, **k: asked.set() or goes_on.wait(10) and really(*a, **k))
+        with ThreadPoolExecutor(1) as pool:
+            sent = {"folder": str(scans), "to": str(tmp_path / "two"), "may_resume": True}
+            kind = {"Content-Type": "application/json"}
+            answer = pool.submit(first.raw, "POST", first.path + "clean", json.dumps(sent).encode(), kind)
+            assert asked.wait(10)
+            second = Browser(server)
+            second.send("resume")
+            goes_on.set()
+            assert answer.result()[0] == 409
+        second.load()
+        assert second.get("before_saving")["to"] == str(tmp_path / "one")
+
+
 def test_the_app_ends_during_a_review_that_was_left_once(raw_scans, tmp_path):
     scans = shutil.copytree(raw_scans, tmp_path / "scans")
     with Server(StartPage(tmp_path)) as server:

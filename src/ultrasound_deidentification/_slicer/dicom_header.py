@@ -335,7 +335,7 @@ def _describe_exam(ds: Dataset, source: Dataset, copy: Copy) -> None:
         study = series = f"{series} without a study"
     for keyword, old in (("StudyInstanceUID", study), ("SeriesInstanceUID", series)):
         # Without any, the file is a study or a series of its own
-        setattr(ds, keyword, new_place(keyword, copy.patient, old or copy.original, copy.secret))
+        setattr(ds, keyword, new_uid(f"{keyword} {copy.patient} {old or copy.original}", copy.secret))
     ds.Modality = "US"
     kind = kind_of_picture(source)
     if EXAM not in copy.options:
@@ -543,11 +543,6 @@ def _code(value: str, meaning: str) -> Dataset:
     code = Dataset()
     code.CodeValue, code.CodingSchemeDesignator, code.CodeMeaning = value, "DCM", meaning
     return code
-
-
-def new_place(keyword: str, patient: str, old: str, secret: bytes) -> str:
-    """The new UID of a study or a series. `keyword`: which of them. `patient`: the new name."""
-    return new_uid(f"{keyword} {patient} {old}", secret)
 
 
 def new_uid(old: str, secret: bytes) -> str:

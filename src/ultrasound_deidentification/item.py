@@ -97,6 +97,7 @@ class Item:
     _notes: list[str] = field(default_factory=list, repr=False)
     _decided: float = field(default=0.0, repr=False)  # when, in seconds, so that the newer of two decisions counts
     _was_black: str = field(default="", repr=False)  # `black_text` when it was approved, `packed`
+    _elsewhere: dict = field(default_factory=dict, repr=False)  # decisions under other settings, see `session.Setting`
     _colour: bool = field(default=False, repr=False)  # whether its frames are RGB
     _read: list = field(default_factory=list, repr=False)  # its places with text, see `label_reader.read`, for labels
 

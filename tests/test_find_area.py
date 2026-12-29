@@ -229,6 +229,16 @@ def test_one_picture_at_the_border_of_the_file_is_not_taken_for_two(monkeypatch)
     assert is_right(find_area.by_network(np.where(truth, 110, 0).astype(np.uint8)), truth)
 
 
+def test_two_pictures_whose_sides_meet_nowhere_do_not_stop_the_search(monkeypatch):
+    """Such a file was called damaged, and nobody could review it."""
+    truth = render_fan(Fan(165, -200, math.radians(-32), math.radians(32), 220, 650), SCREEN)
+    parallel = {"upper_left": (9, 9), "upper_right": (90, 9), "lower_left": (9, 200), "lower_right": (90, 200)}
+    assert corners_to_fan(parallel) is None
+    monkeypatch.setattr(find_area, "area_map", lambda picture: (perfect_map(picture > 0), 0.4))  # it is not sure
+    monkeypatch.setattr(find_area, "fit_pair", lambda *_: (parallel | {find_area.SECOND: (120.0, 0.0)}, 2.0))
+    assert find_area.by_network(np.where(truth, 110, 0).astype(np.uint8)) != parallel
+
+
 @pytest.mark.parametrize("thickness", [2, 3, 5])
 def test_a_map_of_nothing_but_a_thin_line_does_not_stop_the_search(thickness):
     # As of a scan that is black below the skin. Its file has to reach the person who chooses the area

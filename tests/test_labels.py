@@ -571,6 +571,22 @@ def test_the_inspected_header_is_the_one_that_is_saved(keep, scans):
         assert {"replaced", "removed", "format"} <= kinds <= {"kept", "replaced", "added", "removed", "format"}
 
 
+def test_the_inspected_header_knows_the_other_files_of_the_patient(scans, monkeypatch):
+    session = load_files(scans)
+    page = CleanPage(session)
+    one, other = [i for i, item in enumerate(session.items) if item.kind == "DICOM"][:2]
+    same = session.items[one]._patient, session.items[one]._person
+    session.items[other]._patient, session.items[other]._person = same
+
+    def says_that_no_text_stays():
+        return "113101" in str(page.metadata(one)["rows"])
+
+    assert says_that_no_text_stays()
+    session.approve(other)
+    monkeypatch.setattr(type(session.items[0]), "text_may_stay", property(lambda item: item is session.items[other]))
+    assert not says_that_no_text_stays()
+
+
 def test_original_values_come_only_on_request(scans):
     session = load_files(scans)
     with Server(CleanPage(session)) as server:

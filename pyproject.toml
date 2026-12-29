@@ -1,6 +1,6 @@
 [project]
 name = "ultrasound-deidentification"
-version = "0.2.0"
+version = "0.2.1"
 description = "De-identification of B-mode ultrasound images and cine loops, with review of every file by a person."
 readme = "README.md"
 license = "Apache-2.0"

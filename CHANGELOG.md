@@ -2,6 +2,19 @@
 
 Tested on Linux: every version. Tested last on Windows and macOS: the state of 2026-12-27, before labels were added.
 
+## 0.2.1 (2026-12-28)
+
+**Fixed**
+
+- A change of what is removed from the image, even for a moment, ended all approvals and lost corrected regions. Now
+  each choice has its own decisions, and they come back with it. A skipped file is skipped under all of them.
+- If the disk was full, or a table open in Excel, after the copies had been written, the message said that no file had
+  been written, and the check of the copies did not start.
+- A few images were refused as damaged, because the search for two regions stopped with an error.
+- The summary names copies in the output folder that the private table does not list, such as after it was deleted.
+- The time between two images keeps four digits, because more could be a date.
+- The page shows how many files are to review in narrow windows as well.
+
 ## 0.2.0 (2026-12-28)
 
 **Added**

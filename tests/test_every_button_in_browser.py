@@ -314,6 +314,13 @@ def test_going_on_with_an_earlier_review_or_beginning_anew(visit, raw_scans, tmp
         return page
 
     page = choose()
+    page.locator("#text").uncheck()
+    expect(page.locator("#before-says")).to_contain_text("0 files approved, 4 not reviewed.")
+    expect(page.locator("#before-says")).to_contain_text("2 files approved with another choice of what is removed")
+    page.locator("#begin").click()
+    expect(page.get_by_text("4 of 4 to review")).to_be_visible()
+
+    page = choose()  # nothing is lost
     page.locator("#begin").click()
     expect(page.get_by_text("2 of 4 to review")).to_be_visible()
 

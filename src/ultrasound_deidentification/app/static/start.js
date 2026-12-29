@@ -15,7 +15,8 @@ const NOTHING = "No scans found"; // as the server says it
 const state = await askJson("state");
 const reviews = [...document.querySelectorAll("[name=review]")];
 let looking = Promise.resolve(); // until it is known what is in the chosen folder
-let usual = {}, // where the results would go: `plain`, and `marked` if they have their original names
+let before = {}, // what an earlier review has left behind, by what is removed from the image
+  usual = {}, // where the results would go: `plain`, and `marked` if they have their original names
   ownPlace = false; // this folder was chosen by the user, so it stays when the scans change
 
 /** The folders of the last time. */
@@ -39,12 +40,25 @@ function check() {
 }
 
 /** This folder was reviewed before, at least in part: go on with that unless the user wants to begin anew. */
-function showBefore({ approved = 0, skipped = 0, left = 0 } = {}) {
-  get("before").hidden = !approved && !skipped;
-  get("before-says").textContent =
-    `${count(approved, "file")} approved, ${skipped ? `${skipped} skipped, ` : ""}${left} not reviewed. New files are included.`;
+function showBefore(found = {}) {
+  before = found;
+  sayBefore();
   for (const each of reviews) each.checked = each.value === "continue";
   get("anew-says").hidden = true;
+}
+
+/** An approval counts only for what was removed from the image when it was given. */
+function sayBefore() {
+  const { approved = 0, skipped = 0, left = 0, elsewhere = 0 } =
+    before[["outside", "text"].filter(name => output()[name]).join(" ")] ?? {};
+  get("before").hidden = !approved && !skipped && !elsewhere;
+  get("before-says").textContent = [
+    `${count(approved, "file")} approved, ${skipped ? `${skipped} skipped, ` : ""}${left} not reviewed. New files are included.`,
+    elsewhere &&
+      `${count(elsewhere, "file")} approved with another choice of what is removed from the image. The approval comes back with that choice.`,
+  ]
+    .filter(Boolean)
+    .join(" ");
 }
 
 const isAnew = () => reviews.some(({ value, checked }) => checked && value === "anew");
@@ -64,7 +78,7 @@ async function folderChosen() {
   showTree([]);
   showBefore();
   if (!name.trim()) return;
-  const { from, to, marked, scans, tree, before } = await askJson("usual", { json: { folder: name } });
+  const { from, to, marked, scans, tree, before: found } = await askJson("usual", { json: { folder: name } });
   if (get("from").value !== name) return; // something else was chosen by now
   get("from").value = from;
   get("found").textContent = scans;
@@ -73,7 +87,7 @@ async function folderChosen() {
   if (!ownPlace) get("to").value = (state.folders[0] === from && state.folders[1]) || to; // as the last time
   suit();
   showTree(tree);
-  showBefore(before);
+  showBefore(found);
   showEnds();
   attempt(() => readFields(from)); // goes on while other things are chosen
 }
@@ -152,6 +166,7 @@ showOutput(state, () => {
   suit();
   showEnds();
   check();
+  sayBefore();
   showSuggesting();
 });
 showLists(state);

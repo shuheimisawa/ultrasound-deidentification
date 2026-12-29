@@ -388,7 +388,7 @@ def _describe_pictures(
     ds.SOPClassUID = UltrasoundMultiFrameImageStorage if count > 1 else UltrasoundImageStorage
     if count > 1:
         ds.NumberOfFrames = count
-        ds.FrameTime = f"{1000 / (fps or DEFAULT_FPS):.8g}"  # ms
+        ds.FrameTime = f"{1000 / (fps or DEFAULT_FPS):.4g}"  # ms. More digits could be a date, such as 1987.0203
         ds.FrameIncrementPointer = FRAME_TIME
         says += [ASSUMED_RATE] * (not fps) + [MEAN_STEPS] * runs_unevenly(source)
     ds.Rows, ds.Columns = height, width

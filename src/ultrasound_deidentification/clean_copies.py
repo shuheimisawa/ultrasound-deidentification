@@ -326,12 +326,24 @@ def _replace_copies(
             raise
     finally:
         shutil.rmtree(staging, ignore_errors=True)
-    write_patients(out_dir, copies_in(here, rows), others)
-    _write_fans(out_dir, [item for item, _ in written])
-    _write_labels(session, out_dir, [item for item, _ in written])
-    fields = field_report(out_dir, removed)
+    # The new copies are in the folder by now, so an error here must not say that nothing was written
+    items, fields, unfinished = [item for item, _ in written], "", []
+    with _unless_it_fails(PATIENTS_FILE, unfinished):
+        write_patients(out_dir, copies_in(here, rows), others)
+    with _unless_it_fails(FANS_FILE, unfinished):
+        _write_fans(out_dir, items)
+    with _unless_it_fails(LABELS_FILE, unfinished):
+        _write_labels(session, out_dir, items)
+    with _unless_it_fails(REPORT_FILE, unfinished):
+        fields = field_report(out_dir, removed)
 
-    notes = [*session.notes, *_export_notes([item for item, _ in written], unclear, folders)]
+    notes = [*session.notes, *_export_notes(items, unclear, folders)]
+    if unfinished:
+        notes.insert(
+            0,
+            f"CAUTION: the files were written, but not {' and '.join(unfinished)}. If the disk is full, free some "
+            "space; if a table is open in Excel, close it. Then save again.",
+        )
     if session.unsaved:
         notes.append(
             "The review decisions could not be saved in the private folder. They are lost when this session ends."
@@ -365,6 +377,14 @@ def _replace_copies(
         session.folder,
         fields,
     )
+
+
+@contextlib.contextmanager
+def _unless_it_fails(table: str, unfinished: list[str]) -> Iterator[None]:
+    try:
+        yield
+    except (DataError, OSError):
+        unfinished.append(table)
 
 
 def _notes_on_the_folder(
@@ -417,6 +437,12 @@ def _notes_on_the_folder(
         *others,
         *(row["new_file"] for row in copies),
     }
+    if others:
+        notes.append(
+            f"The output folder also holds {counted(len(others), 'copy', 'copies')} that the private table of this "
+            f"input folder does not list: made from another input folder, or before {PRIVATE_FOLDER} was removed. They "
+            "can belong to the same patients under other names."
+        )
     if other := [
         path.relative_to(out_dir).as_posix()
         for path in list_files(out_dir)
@@ -584,7 +610,9 @@ def new_header(session: Session, item: Item, out_dir: Path | None, options: froz
     rows = read_keys(keys_dir / KEY_FILE)
     out_dir = Path(out_dir).resolve() if out_dir else usual_folder(session.folder, rows)
     _name_patients(session, rows, {*_listed_by_others(out_dir, as_recorded(out_dir, session.folder), rows).values()})
-    copy = _dicom_copies(session, [item], uid_key(keys_dir), options)[item.source]
+    # Text that stays in another file of the same patient is told in all of them
+    same = [each for each in session.items if each is item or each.status == APPROVED and each.patient == item.patient]
+    copy = _dicom_copies(session, same, uid_key(keys_dir), options)[item.source]
     with quiet:
         source = header_of(item.source)
         shape = (item.n_frames, *item.shape, *([3] * item._colour))

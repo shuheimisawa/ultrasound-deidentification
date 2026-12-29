@@ -370,7 +370,7 @@ class Session:
                 "The saved decisions could not be read. Close other programs that use the folder "
                 f"{PRIVATE_FOLDER}, and check that you have access to it."
             ) from error
-        self._saved = {name: each for name, each in saved.items() if _decided_at(each) > self._began_anew}
+        self._saved = {name: each for name, each in saved.items() if _decided_at(_newest(each)) > self._began_anew}
         self._by_content = {str(each.get("sha256")): name for name, each in self._saved.items() if _was_decided(each)}
         for item in self.items:
             self._apply_saved_decision(item)
@@ -380,26 +380,33 @@ class Session:
         old = self._saved.get(self._called(item))
         if not isinstance(old, dict) or old.get("sha256") != item._digest:
             old = self._decision_before_a_move(item)
+        if not isinstance(old, dict) or old.get("sha256") != item._digest:
+            return
+        now, known = (item.keeps_outside, item.keeps_text), _by_setting(old, self._began_anew)
+        for setting, each in known.items():
+            if setting != now and _decided_at(each) >= _decided_at(item._elsewhere.get(setting, {"decided": 0})):
+                item._elsewhere[setting] = each
+        status, decided = _status_under(now, known)
+        if not status or decided <= item._decided:
+            return
+        # Without a decision under this setting, the corners come from one that kept the area around the scan as well,
+        # or did not, and the text that stays from one that searched for text as well
+        latest = sorted(known, key=lambda setting: (setting == now, _decided_at(known[setting])), reverse=True)
+        border = next((known[setting] for setting in latest if setting[0] == now[0]), None)
+        words = next((known[setting] for setting in latest if setting[1] == now[1]), None)
         try:
-            if old["sha256"] != item._digest or old["status"] not in (TO_REVIEW, APPROVED, SKIPPED):
-                return
-            if (decided := float(old.get("decided", 1))) <= item._decided:
-                return
-            # What was decided under another setting of the front page does not count under this one
-            around, text = old.get("keeps", [False, False])
-            as_now = around == item.keeps_outside, text == item.keeps_text
-            corners, undecided = corners_from(old["corners"]), bool(old["undecided"])
-            if not as_now[0]:
-                corners, undecided = item.corners, item.undecided
-            # None: saved by an earlier version, before it was known which text there is
-            kept_text = frozenset(map(tuple, old["kept_text"] or ())) if as_now[1] else item.kept_text
+            corners, undecided, kept_text = item.corners, item.undecided, item.kept_text
+            if border:
+                corners, undecided = corners_from(border["corners"]), bool(border["undecided"])
+            if words:  # None: saved by an earlier version, before it was known which text there is
+                kept_text = frozenset(map(tuple, words["kept_text"] or ()))
             if item.is_settled:  # otherwise it is not known yet which text there is
                 kept_text = frozenset(kept_text & item.text.keys())
-            was_black, status = _black_before(old.get("was_black", ""), item.shape), old["status"]
+            was_black = _black_before(known[latest[0]].get("was_black", ""), item.shape)
             item.undecided, item.kept_text = undecided, kept_text
         except (KeyError, TypeError, ValueError, zlib.error):
             return
-        if status == APPROVED and not (was_black and all(as_now)):
+        if status == APPROVED and not was_black:
             status = TO_REVIEW  # an early version did not save what was black: more could stay than was seen
         item.corners, item.status, item._decided, item._was_black = corners, status, decided, was_black
         self._check_approval(item)
@@ -640,7 +647,7 @@ class Session:
         corners = item.corners and dict(item.corners)
         decision = (
             *(item._digest, item.status, corners, item.undecided, item.kept_text, item._decided, item._was_black),
-            *(item.keeps_outside, item.keeps_text),
+            *(item.keeps_outside, item.keeps_text, dict(item._elsewhere)),
         )
         before, text = self._entries.get(item.source, (None, ""))
         if before != decision:
@@ -653,6 +660,7 @@ class Session:
                 "keeps": [item.keeps_outside, item.keeps_text],
                 "decided": item._decided,
                 "was_black": item._was_black,
+                "elsewhere": [_alone(each) for each in item._elsewhere.values()],
             }
             text = json.dumps({self._called(item): values}, default=float)[1:-1]
             self._entries[item.source] = decision, text
@@ -730,8 +738,53 @@ def _read_decisions(path: Path) -> dict:
     return saved if isinstance(saved, dict) else {}
 
 
+# What the front page leaves in the images: the area around the scan, and text. An approval covers what a person has
+# seen, so each setting has its own, and all of them are kept: whoever tries another setting loses no work
+Setting = tuple[bool, bool]
+SETTINGS: tuple[Setting, ...] = ((False, False), (True, False), (False, True))  # something has to be removed
+
+
+def _by_setting(saved: object, since: float = 0.0) -> dict[Setting, dict]:
+    """The decisions about a file that were saved, by the setting under which they were made. Only those after `since`,
+    see `Session.remember_decisions`."""
+    found: dict[Setting, dict] = {}
+    if not isinstance(saved, dict):
+        return found
+    more = saved.get("elsewhere", [])
+    for each in [saved, *(more if isinstance(more, list) else [])]:
+        if not isinstance(each, dict) or each.get("status") not in (TO_REVIEW, APPROVED, SKIPPED):
+            continue
+        keeps = each.get("keeps", [False, False])
+        if isinstance(keeps, list) and len(keeps) == 2 and _decided_at(each) > since:
+            found.setdefault((bool(keeps[0]), bool(keeps[1])), _alone(each))
+    return found
+
+
+def _alone(saved: dict) -> dict:
+    return {name: value for name, value in saved.items() if name not in ("sha256", "elsewhere")}
+
+
+def _newest(saved: object) -> object:
+    return max(_by_setting(saved).values(), key=_decided_at, default=saved)
+
+
+def _status_under(now: Setting, known: dict[Setting, dict]) -> tuple[str, float]:
+    """What the decisions about a file mean under one setting, and when that was decided. "" without any.
+
+    An approval counts only under the setting it was made with. A file that was left out is left out under all of them,
+    until a person takes that back: the reason can be the scan itself.
+    """
+    if not known:
+        return "", 0.0
+    latest = max(known.values(), key=_decided_at)
+    mine = known.get(now, {"status": TO_REVIEW, "decided": 0})
+    if SKIPPED in (latest["status"], mine["status"]) and _decided_at(latest) > _decided_at(mine):
+        return SKIPPED if latest["status"] == SKIPPED else TO_REVIEW, _decided_at(latest)
+    return mine["status"], _decided_at(mine if now in known else latest)
+
+
 def _was_decided(saved: object) -> bool:
-    return isinstance(saved, dict) and saved.get("status") in (APPROVED, SKIPPED)
+    return any(each["status"] in (APPROVED, SKIPPED) for each in _by_setting(saved).values())
 
 
 def _decided_at(saved: object) -> float:
@@ -741,19 +794,25 @@ def _decided_at(saved: object) -> float:
         return 0.0
 
 
-def reviewed_before(folder: Path, names: Iterable[str]) -> dict[str, int]:
-    """What an earlier review of a folder has left behind: how many of the files `names` (relative to it, with /) are
-    approved, skipped, and to review. By their names alone, because reading all files would take long: when they are
-    opened, a file that has changed counts as new, and one that was renamed keeps its decision."""
-    saved, names = {}, list(names)
+def reviewed_before(folder: Path, names: Iterable[str]) -> dict[Setting, dict[str, int]]:
+    """What an earlier review of a folder has left behind, for each setting: how many of the files `names` (relative to
+    it, with /) are approved, skipped, and to review, and how many of the last are approved under another setting. By
+    their names alone, because reading all files would take long: when they are opened, a file that has changed counts
+    as new, and one that was renamed keeps its decision."""
+    saved = {}
     with contextlib.suppress(OSError):
         saved = _read_decisions(folder / PRIVATE_FOLDER / DECISIONS_FILE)
-    states = Counter(saved[name]["status"] for name in names if _was_decided(saved.get(name)))
-    return {
-        "approved": states[APPROVED],
-        "skipped": states[SKIPPED],
-        "left": len(names) - states[APPROVED] - states[SKIPPED],
-    }
+    of_each, counts = [_by_setting(saved.get(name)) for name in names], {}
+    for setting in SETTINGS:
+        states = [_status_under(setting, known)[0] for known in of_each]
+        approved, skipped = states.count(APPROVED), states.count(SKIPPED)
+        elsewhere = sum(
+            status == TO_REVIEW and any(each["status"] == APPROVED for each in known.values())
+            for status, known in zip(states, of_each)
+        )
+        left = len(of_each) - approved - skipped
+        counts[setting] = {"approved": approved, "skipped": skipped, "left": left, "elsewhere": elsewhere}
+    return counts
 
 
 def _why_not_approvable(item: Item) -> str:

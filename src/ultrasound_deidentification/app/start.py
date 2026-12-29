@@ -143,7 +143,7 @@ class StartPage(FolderPage):
     def usual(self, folder: str) -> dict:
         """A folder that was chosen: what is in it, and where the copies would go. `marked`: the same for copies with
         original names. `tree`: the folders inside it, see `output_folders.rows_to_show`. `before`: see
-        `session.reviewed_before`."""
+        `session.reviewed_before`, by the names of what is removed."""
         path = existing_folder(folder)
         look = look_at(path)
         self._looked = path, look
@@ -156,7 +156,10 @@ class StartPage(FolderPage):
             "marked": str(usual_folder(path, folders=ORIGINAL)),
             "scans": look.in_words,
             "tree": rows_to_show(numbers, {*map(folded, self.classes)}),
-            "before": reviewed_before(path, look.names),
+            "before": {
+                " ".join(["outside"] * (not around) + ["text"] * (not text)): counts
+                for (around, text), counts in reviewed_before(path, look.names).items()
+            },
         }
 
     @changes

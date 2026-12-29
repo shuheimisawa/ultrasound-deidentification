@@ -109,7 +109,8 @@ works without it.
 **Opening a folder again.** The Setup page says how many files of an earlier review are approved, and offers to continue
 with the others, including files added since, or to start over. Patients and files keep their new names either way.
 *Setup* and *Review* at the top of the page lead from one to the other, and the review stays open meanwhile. After a
-change of what is removed from the image, the files have to be approved again.
+change of what is removed from the image, the files have to be approved again; the earlier approvals come back with the
+earlier choice.
 
 **Further use.** The copies are ordinary DICOM, PNG and AVI files, to be opened with annotation and training software of
 your choice. The DICOM files conform to the standard as checked by

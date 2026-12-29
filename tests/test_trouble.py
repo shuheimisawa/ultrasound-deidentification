@@ -8,6 +8,7 @@ import logging
 import os
 import stat
 import tempfile
+import time
 import warnings
 from concurrent.futures import ThreadPoolExecutor
 from itertools import count
@@ -109,6 +110,34 @@ def test_a_full_disk_while_the_tables_are_written(monkeypatch, tmp_path):
     assert pictures_in(out_dir) == before
 
 
+@pytest.mark.parametrize("error", [OSError(errno.ENOSPC, "no space"), DataError("Close it in Excel.")])
+def test_tables_that_fail_after_the_copies_are_there(error, monkeypatch, tmp_path):
+    """Once, it was said that no file had been written, and nobody searched the copies for names."""
+    photo(tmp_path / "scans/a.png")
+    page = CleanPage(approved(tmp_path / "scans"))
+    out_dir, really_write, calls = tmp_path / "clean_files", clean_copies.write_patients, count()
+
+    def write(*args):
+        if next(calls) == 2:
+            raise error
+        really_write(*args)
+
+    monkeypatch.setattr(clean_copies, "write_patients", write)
+    said = page.save()
+    assert said["written"] == len(pictures_in(out_dir)) == 1 and page.last_search
+    assert "CAUTION: the files were written, but not patients.csv." in said["summary"]
+    assert "CAUTION" not in page.save()["summary"] and "patient" in (out_dir / "patients.csv").read_text()
+
+
+def test_copies_that_the_private_table_does_not_know_are_told(tmp_path):
+    photo(tmp_path / "scans/a.png")
+    session = approved(tmp_path / "scans")
+    assert "private table" not in str(session.export())
+    (tmp_path / "scans" / PRIVATE_FOLDER / KEY_FILE).unlink()
+    summary = str(approved(tmp_path / "scans").export(tmp_path / "clean_files"))
+    assert "also holds 1 copy that the private table of this input folder does not list" in summary
+
+
 def test_a_private_table_of_an_earlier_version(tmp_path):
     for seed in range(2):
         photo(tmp_path / f"scans/{seed}.png", seed)
@@ -136,17 +165,22 @@ def test_an_original_that_cannot_be_read_costs_no_clean_file(tmp_path):
     ) and "1 de-identified file of an earlier export was retained" in str(done)
 
 
-def test_the_warnings_of_a_library_stay_silent_until_the_last_thread_is_done(recwarn):
+def test_the_warnings_of_a_library_stay_silent_until_the_last_thread_is_done():
+    end = time.monotonic() + 60
+    while originals.quiet._users and time.monotonic() < end:  # a thread of the test before can still be at work
+        time.sleep(0.01)
     log = logging.getLogger("pydicom")
     before, first, second = log.level, originals.quiet, originals.quiet
-    first.__enter__()
-    second.__enter__()
-    first.__exit__(None, None, None)
-    warnings.warn("Invalid value: Testcase", stacklevel=1)  # the second one is still at work
-    assert not recwarn and not log.isEnabledFor(logging.CRITICAL)
-    second.__exit__(None, None, None)
-    warnings.warn("something else", stacklevel=1)
-    assert len(recwarn) == 1 and log.level == before
+    with warnings.catch_warnings(record=True) as heard:
+        warnings.simplefilter("always")
+        first.__enter__()
+        second.__enter__()
+        first.__exit__(None, None, None)
+        warnings.warn("Invalid value: Testcase", stacklevel=1)  # the second one is still at work
+        assert not heard and not log.isEnabledFor(logging.CRITICAL)
+        second.__exit__(None, None, None)
+        warnings.warn("something else", stacklevel=1)
+        assert len(heard) == 1 and log.level == before
 
 
 def test_a_power_cut_leaves_the_old_or_the_new_table(monkeypatch, tmp_path):

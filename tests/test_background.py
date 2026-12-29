@@ -321,7 +321,7 @@ def test_decisions_that_cannot_be_read_for_a_moment_are_not_lost(scans, monkeypa
         with pytest.raises(DataError, match="could not be set aside"):
             second.remember_decisions(anew=True)
         second.stop()
-    assert reviewed_before(scans, [first._called(item) for item in first.items])["approved"] == 2
+    assert reviewed_before(scans, [first._called(item) for item in first.items])[False, False]["approved"] == 2
 
 
 def test_after_the_end_no_other_file_is_looked_at(tmp_path, monkeypatch):

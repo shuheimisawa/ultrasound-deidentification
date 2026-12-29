@@ -553,6 +553,9 @@ def test_a_speed_that_nobody_knows_is_called_assumed(tmp_path: Path) -> None:
     clean.save_as(clean.filename)
     assert any("Derivation Description" in str(each) for each in find_patient_details(tmp_path))
 
+    clean = _clean(tmp_path, _make_phi_source(), frames=3, fps=1000 / 1987.0203)
+    assert clean.FrameTime == 1987  # and not the date of birth of somebody
+
     clean = _clean(tmp_path, _make_phi_source(), frames=3, fps=40.0)
     assert clean.FrameTime == 25 and ASSUMED_RATE not in clean.DerivationDescription
     report = field_report(tmp_path)

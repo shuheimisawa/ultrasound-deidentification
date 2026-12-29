@@ -41,6 +41,7 @@ def fingerprint() -> str:
     """Changes with everything that can change what is found in a file."""
     used = [module.__file__ for module in (text_search, find_area, fit_area, whole_top, image_area, geometry)]
     used += [text_search.MODEL, find_area.MODEL]
+    used += [Path(__file__).with_name(name) for name in ("files.py", "reel.py", "decoder.py")]  # how a file is decoded
     return " ".join([cv2.__version__, *(digest_of(Path(path)) for path in used if Path(path).exists())])
 
 

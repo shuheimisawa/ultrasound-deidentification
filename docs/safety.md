@@ -27,8 +27,9 @@ and files.
 
 The summary after saving states each of these settings. If text stays, or if the area around the scan stays and no region
 was chosen for the file, its DICOM copy does not state that the image is free of identifiers (`BurnedInAnnotation`, code
-113101). A review decision counts only for the settings under which it was made: after a change, the files have to be
-approved again.
+113101). An approval and a corrected region count only for the settings under which they were made: after a change, the
+files have to be approved again, and with the first settings, their approval is back. A skipped file is skipped under all
+settings.
 
 Before a copy is written, the original is compared with the approved file; if it has changed, no copy is created.
 Afterwards, each copy is opened again. It is discarded if frames are missing or if any content remains outside the
@@ -74,7 +75,7 @@ selected as described below:
 | `ImageType`, `BodyPartExamined`, `Laterality`, `ImageLaterality`, `TransducerType` | type of examination, mode, body part, side and transducer, each only if it is a term defined by the standard |
 | `StageNumber`, `NumberOfStages`, `ViewNumber`, `NumberOfViewsInStage` | the stage of a stress test, if these are numbers from 1 to 99 |
 | `SequenceOfUltrasoundRegions`, `PixelSpacing` or `PixelAspectRatio` | one region around the approved area with the pixel size, if the applicable size is unambiguous |
-| `NumberOfFrames`, `FrameTime` | the frame rate of a cine loop. If the original does not specify it, 20 frames per second are assumed. If the interval between frames varies, every interval is set to the mean |
+| `NumberOfFrames`, `FrameTime` | the frame rate of a cine loop. If the original does not specify it, 20 frames per second are assumed. If the interval between frames varies, every interval is set to the mean. It has four digits, because more could be a date |
 | `DerivationDescription`, `LossyImageCompression` and its method and ratio | in fixed sentences: what was set to black, the compression, the assumed frame rate |
 | `PatientIdentityRemoved`, `DeidentificationMethod` and its codes, `LongitudinalTemporalInformationModified` | that identifiers were removed, the method, and the treatment of dates |
 | `BurnedInAnnotation` | `NO`; omitted if detected text was retained, if a setting retains text, or if one retains the area around the scan and no region was chosen |

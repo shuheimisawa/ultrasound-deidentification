@@ -492,8 +492,8 @@ def test_a_decision_counts_only_under_the_setting_it_was_made_with(named):  # no
     assert second.items[0].status == TO_REVIEW
     second.approve(0)
     assert session(remove_text=False).items[0].status == APPROVED
-    third = session()
-    assert third.items[0].status == TO_REVIEW and third.items[0].text_inside() and not third.items[0].text_that_stays()
+    third = session()  # the first approval, with what was seen then
+    assert third.items[0].status == APPROVED and third.items[0].text_inside() and not third.items[0].text_that_stays()
     fourth = session(remove_outside=False)
     assert fourth.items[0].status == TO_REVIEW and fourth.items[0].area_shape == WHOLE
 

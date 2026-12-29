@@ -157,7 +157,7 @@ def _upright(picture: np.ndarray, two: bool | None = None) -> Proposal:
         return left or one
     worth = one.fit - NEARLY
     pair = Proposal(*fit_pair(level, shape, worth), level, same)
-    if pair.fit < worth or pair.corners is None:
+    if pair.fit < worth or pair.corners is None or corners_to_fan(pair.corners) is None:
         return left or one
     level, same = _each_alone(picture, pair.corners, level.shape)
     again = Proposal(*fit_pair(level, shape), level, same)

@@ -41,7 +41,9 @@ def opened(folder: Path, anew: bool = False) -> dict[str, str]:
 
 def test_new_files_join_a_review_that_goes_on(scans):
     photo(scans / "new.png", 7)
-    assert reviewed_before(scans, ["a.png", "b.png", "c.png", "new.png"]) == {"approved": 1, "skipped": 1, "left": 2}
+    counts = reviewed_before(scans, ["a.png", "b.png", "c.png", "new.png"])
+    assert counts[False, False] == {"approved": 1, "skipped": 1, "left": 2, "elsewhere": 0}
+    assert counts[False, True] == counts[True, False] == {"approved": 0, "skipped": 1, "left": 3, "elsewhere": 1}
     assert opened(scans) == {"a.png": APPROVED, "b.png": SKIPPED, "c.png": TO_REVIEW, "new.png": TO_REVIEW}
 
 
@@ -51,6 +53,69 @@ def test_a_file_that_was_renamed_or_moved_keeps_its_decision(scans):
     expected = {"b.png": SKIPPED, "c.png": TO_REVIEW, "inside/z.png": APPROVED}
     assert opened(scans) == expected == opened(scans)  # also the next time
     assert {*json.loads((scans / PRIVATE_FOLDER / DECISIONS_FILE).read_text())} == {*expected}
+
+
+def test_another_setting_costs_no_decision(scans):
+    """Once, a look at the review with another setting ended all approvals, and lost the corrected borders."""
+
+    def under(**changes):
+        session = load_files(scans, **changes)
+        session.remember_decisions()
+        return session
+
+    first = under()
+    corners = {name: (x * 0.9, y * 0.9) for name, (x, y) in first.items[2].corners.items()}
+    first.set_corners(2, corners)
+    first.approve(2)
+    was = [(item.status, item.corners, item._was_black) for item in first.items]
+    for changes in ({"remove_text": False}, {"remove_outside": False}, {"remove_text": False}):
+        other = under(**changes)  # nothing is decided there
+        assert [item.status for item in other.items] == [TO_REVIEW, SKIPPED, TO_REVIEW]
+        assert (other.items[2].corners == corners) == ("remove_text" in changes)
+    shutil.move(scans / "c.png", scans / "z.png")  # and it is known by its content after that
+    again = under()
+    assert [(item.status, item.corners, item._was_black) for item in again.items] == was
+
+
+def test_whoever_skips_a_file_skips_it_under_every_setting(scans):
+    def under(**changes):
+        session = load_files(scans, **changes)
+        session.remember_decisions()
+        return session
+
+    under(remove_text=False).skip(0)  # it was approved with the usual setting before
+    usual = under()
+    assert [item.status for item in usual.items] == [SKIPPED, SKIPPED, TO_REVIEW]
+    other = under(remove_text=False)
+    other.approve(0)
+    other.approve(1)
+    assert [item.status for item in under().items] == [TO_REVIEW] * 3  # taken back, and to be seen with this setting
+    assert [item.status for item in under(remove_text=False).items] == [APPROVED, APPROVED, TO_REVIEW]
+
+
+def test_beginning_anew_ends_the_decisions_under_every_setting(scans):
+    other = load_files(scans, remove_text=False)
+    other.remember_decisions()
+    other.approve(2)
+    assert {*opened(scans, anew=True).values()} == {TO_REVIEW}
+    assert {*opened(scans).values()} == {TO_REVIEW}
+    assert all(
+        each["approved"] == each["elsewhere"] == 0 for each in reviewed_before(scans, ["a.png", "c.png"]).values()
+    )
+
+
+@pytest.mark.parametrize(
+    "elsewhere", (5, [5], [{"status": APPROVED, "keeps": 7}], [{"status": APPROVED, "keeps": [False, True]}])
+)
+def test_damaged_decisions_of_another_setting_change_nothing(scans, elsewhere):
+    path = scans / PRIVATE_FOLDER / DECISIONS_FILE
+    saved = json.loads(path.read_text())
+    saved["a.png"]["elsewhere"] = elsewhere
+    path.write_text(json.dumps(saved))
+    assert opened(scans)["a.png"] == APPROVED
+    session = load_files(scans, remove_text=False)
+    session.remember_decisions()
+    assert session.items[0].status == TO_REVIEW
 
 
 def test_a_second_copy_of_an_approved_file_is_reviewed_itself(scans):
@@ -97,7 +162,9 @@ def test_beginning_anew_twice_does_not_lose_the_backup(scans):
 @pytest.mark.parametrize("content", ("", "[1]", '{"a.png": 5}', '{"a.png": {"status": []}}'))
 def test_damaged_decisions_offer_nothing_to_go_on_with(scans, content):
     (scans / PRIVATE_FOLDER / DECISIONS_FILE).write_text(content)
-    assert reviewed_before(scans, ["a.png"]) == {"approved": 0, "skipped": 0, "left": 1}
+    assert [*reviewed_before(scans, ["a.png"]).values()] == [
+        {"approved": 0, "skipped": 0, "left": 1, "elsewhere": 0}
+    ] * 3
     assert opened(scans) == opened(scans, anew=True) == dict.fromkeys(("a.png", "b.png", "c.png"), TO_REVIEW)
 
 
@@ -105,10 +172,12 @@ def test_damaged_decisions_offer_nothing_to_go_on_with(scans, content):
 def test_the_front_page_goes_on_or_begins_anew(scans, anew, monkeypatch):
     page, follows = StartPage(scans.parent), []
     monkeypatch.setattr(page, "hand_over", follows.append)
-    assert page.usual(str(scans))["before"] == {"approved": 1, "skipped": 1, "left": 1}
+    before = page.usual(str(scans))["before"]
+    assert before["outside text"] == {"approved": 1, "skipped": 1, "left": 1, "elsewhere": 0}
+    assert before["outside"] == before["text"] == {"approved": 0, "skipped": 1, "left": 2, "elsewhere": 1}
     page.clean(str(scans), anew=anew)
     finished(follows[0].session)
-    assert page.usual(str(scans))["before"]["approved"] == (not anew)
+    assert page.usual(str(scans))["before"]["outside text"]["approved"] == (not anew)
 
 
 def test_a_table_that_another_program_holds_for_a_moment_is_written(tmp_path, monkeypatch):

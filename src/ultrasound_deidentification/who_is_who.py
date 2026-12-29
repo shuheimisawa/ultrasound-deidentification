@@ -9,9 +9,10 @@ import re
 import secrets
 from collections import Counter, defaultdict
 from collections.abc import Iterable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
-from ultrasound_deidentification.files import IMAGE_TYPES, VIDEO_TYPES, DataError, file_type
+from ultrasound_deidentification.files import AT_ONCE, IMAGE_TYPES, VIDEO_TYPES, DataError, file_type
 from ultrasound_deidentification.names import NEW_PATIENT, patient_in_name, same_person
 from ultrasound_deidentification.tables import ANY_KIND, listed_as, read_rows, table_key, whole_or_nothing, write_table
 
@@ -35,6 +36,7 @@ KEY_COLUMNS = (
     "state",
     "date_shift_days",
     "approved_as",  # tells whether the area or an option was changed since
+    "written_as",  # tells whether the same file would be written now, see `clean_copies._written_as`
 )
 OTHERWISE = "otherwise, a later evaluation on these files will overestimate the performance of a model."
 SHIFT = (365, 3650)  # days back by which kept dates move: never close to the real ones, and the year stays unknown
@@ -73,12 +75,18 @@ def look_at_copies(rows: list[dict], out_dir: Path) -> tuple[list[dict], list[st
     """Look for earlier clean copies. Returns the rows of those that are as this tool wrote them, and the names of those
     that were changed and of those that are gone. The rows of these say so afterwards."""
     unchanged, changed, missing = [], [], []
-    for row in rows:
+
+    def content(row: dict) -> str | None:
         path = out_dir / row["new_file"]
-        if not path.is_file():
+        return digest_of(path) if path.is_file() else None
+
+    with ThreadPoolExecutor(AT_ONCE) as pool:
+        contents = list(pool.map(content, rows))
+    for row, now in zip(rows, contents):
+        if now is None:
             row["state"] = REMOVED
             missing.append(row["new_file"])
-        elif digest_of(path) != row["clean_sha256"]:
+        elif now != row["clean_sha256"]:
             row["state"] = NOT_OURS
             changed.append(row["new_file"])
         else:
@@ -336,8 +344,8 @@ def read_keys(path: Path) -> list[dict]:
     if not path.exists():
         return []
     header, rows = read_rows(path)
-    # Tables of earlier versions lack the last two columns
-    if not set(KEY_COLUMNS[:-2]) <= set(header) or not all(
+    # Tables of earlier versions lack the last three columns
+    if not set(KEY_COLUMNS[:-3]) <= set(header) or not all(
         NEW_PATIENT.fullmatch(row["patient"])
         and (_is_whole_path(name := row["clean_folder"]) or Path(name).name == name != "")
         and _is_shift(row.get("date_shift_days", ""))

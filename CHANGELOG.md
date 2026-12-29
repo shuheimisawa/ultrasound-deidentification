@@ -2,6 +2,28 @@
 
 Tested on Linux: every version. Tested last on Windows and macOS: the state of 2026-12-27, before labels were added.
 
+## 0.2.3 (2026-12-29)
+
+**Changed**
+
+- Saving again writes only the copies that would change. The others stay, after a comparison of their content with the
+  last export. Before, one corrected file of 2,000 recordings meant that all were written again.
+- With 20,000 files, saving and *Inspect* no longer take 8 seconds to compare two tables, during which *Approve* had to
+  wait.
+
+**Fixed**
+
+- The residual-identifier check named a file by its place in the output folder, and *Review* by its place in the input
+  folder. "File 4" could be two different files. Now it has the number of *Review*.
+- After a new start, a skipped file was called "excluded from the output" while a copy saved earlier was still there. The
+  page says so now, as it did before the new start.
+- The residual-identifier check no longer ends without a result: after a saving that was refused, it begins again; the
+  check of another folder goes on, and its result is shown with the next one; and a check that ended with the app goes on
+  when the folder is opened again, without a second search of the same images.
+- A choice that was clicked in *Setup* in the first moment, before the page had its settings, was lost.
+- The summary says if a recording had fewer frames than its header specifies, and the message at the end of the check says
+  if the images were not searched for text.
+
 ## 0.2.2 (2026-12-28)
 
 Faster with many and with large files. What is found and what is removed are the same as before.

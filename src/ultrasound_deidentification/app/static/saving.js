@@ -9,12 +9,14 @@ const FOLDERS = {
   "one folder": "All files go into one folder and receive new names.",
 };
 
+const NOT_SEARCHED = " The images were not searched for text, as selected in Setup.";
+
 /**
  * settled(): every decision of the person has reached the server by then. written(): the copies are in the folder.
  */
 export class Saving {
   constructor({ settled, written }) {
-    Object.assign(this, { settled, written, times: 0 });
+    Object.assign(this, { settled, written, times: 0, hasSaved: false });
     get("saving-no").onclick = () => get("saving").close();
     get("saving-yes").onclick = () => attempt(() => this.save());
     get("open-folder").onclick = () => attempt(openFolder);
@@ -56,9 +58,18 @@ export class Saving {
     get("saved-fields").textContent = fields;
     showLastSearch({ over: false, total: 0 });
     get("saved-now").showModal();
+    this.hasSaved = true;
+    this.follow();
+  }
+
+  /** Show how far the check of the copies is, and its result. It can be that of an earlier saving: of another folder, or
+   * one that went on when this folder was opened again. */
+  follow() {
     const mine = ++this.times;
     followLastSearch(state => {
-      if (mine === this.times) showLastSearch(state);
+      if (mine !== this.times) return;
+      if (this.hasSaved) showLastSearch(state);
+      else if (state.over) tellResult(state);
     });
   }
 }
@@ -68,7 +79,13 @@ async function openFolder() {
   if (!opens) tell("This computer has no file manager to open. The folder is named in this window.", { problem: true });
 }
 
-function showLastSearch({ done, total, over, clean, found }) {
+/** The result of a check whose window was not open on this page. */
+function tellResult({ clean, found, text }) {
+  if (clean) tell(`Residual-identifier check of the files saved earlier completed.${text ? "" : NOT_SEARCHED}`);
+  else tell(`Residual-identifier check of the files saved earlier:\n${found}`, { problem: true });
+}
+
+function showLastSearch({ done, total, over, clean, found, text }) {
   get("saved-title").textContent =
     over && !clean ? "Copies saved: findings require review" : "De-identified copies saved";
   get("last-search").textContent = over
@@ -79,7 +96,7 @@ function showLastSearch({ done, total, over, clean, found }) {
   if (over && !saved.open)
     tell(
       clean
-        ? "Residual-identifier check of the new files completed."
+        ? `Residual-identifier check of the new files completed.${text ? "" : NOT_SEARCHED}`
         : "The residual-identifier check has findings in the new files.",
       { problem: !clean, action: ["Show", () => saved.showModal()] },
     );

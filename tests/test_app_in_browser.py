@@ -23,6 +23,7 @@ from in_browser import (
     press_until,
     until,
 )
+from test_cleaning import approved, photo
 from ultrasound_deidentification import deidentify, privacy_check
 from ultrasound_deidentification.app import folder_window, start
 from ultrasound_deidentification.app.clean import CleanPage
@@ -285,6 +286,44 @@ def test_the_result_of_the_last_search_comes_to_the_page_that_is_open(visit, raw
                 pass
         else:
             expect(page.locator("#message")).to_contain_text("Residual-identifier check of the de-identified files:")
+
+
+def test_a_quick_click_in_setup_is_not_lost(visit, tmp_path):
+    """The page first asks for the choices of the last time, and showed them over one that was made meanwhile."""
+    page = visit(start.StartPage(tmp_path))
+
+    def slowly(route):
+        time.sleep(0.5)
+        route.continue_()
+
+    page.route("**/state", slowly)
+    page.reload(wait_until="commit")
+    page.locator("#text").click()
+    page.wait_for_selector("body[data-ready]")
+    expect(page.locator("#text")).not_to_be_checked()
+
+
+def test_what_was_saved_before_is_told_after_a_new_start(visit, tmp_path, monkeypatch):
+    """The copy of a file that is skipped the next day, and a check of the copies that the end of the app cut off."""
+    go_on, really = threading.Semaphore(0), privacy_check._details
+    monkeypatch.setattr(privacy_check, "_details", lambda *asked: go_on.acquire(timeout=60) and really(*asked))
+    for n in range(2):
+        photo(tmp_path / "scans" / f"patient{n:02d}_a.png", n)
+    first = CleanPage(approved(tmp_path / "scans"))
+    first.save()
+    first.close()
+    session = load_files(tmp_path / "scans")
+    session.remember_decisions()
+    page = visit(CleanPage(session))
+    expect(page.locator("#message")).not_to_have_class("visible")
+    go_on.release(100)
+    expect(page.locator("#message")).to_contain_text("Residual-identifier check of the files saved earlier completed.")
+    page.locator("#one").click()
+    on_file(page, 0)
+    page.locator("#skip").click()
+    page.keyboard.press("PageUp")
+    on_file(page, 0)
+    expect(page.locator("#state")).to_contain_text("A copy saved earlier remains in the output folder")
 
 
 RED = """() => {

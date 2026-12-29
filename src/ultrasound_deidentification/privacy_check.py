@@ -219,6 +219,7 @@ def find_patient_details(
     known_folders: Iterable[str] = (),
     search_text: bool = True,
     searched: Searched | None = None,
+    numbers: dict[str, int] | None = None,
 ) -> Findings:
     """Search every file of a folder for residual identifiers, hidden files included.
 
@@ -228,13 +229,18 @@ def find_patient_details(
 
     `searched` remembers what this network found in which content, for the next time: who corrects one of 20,000 files
     and saves again does not wait for the search of the others. Names, headers and tables are searched every time.
+
+    `numbers`: by which number a person knows a file of the folder, such as that of its original in the review. A file
+    that is not among them gets none. Without `numbers`, the files are counted as they are sorted in the folder.
     """
     root = Path(folder).resolve()
     inside = look_into(root)
     files, known = inside.files, {name.lower() for name in known_folders}
 
-    def check(number: int, path: Path) -> list[Finding]:
-        named = label(path, number)
+    def check(number: int | None, path: Path) -> list[Finding]:
+        if numbers is not None:
+            number = numbers.get(path.relative_to(root).as_posix())
+        named = shown_name(path) if number is None else label(path, number)
         found = [Finding(named, what, path=path) for what in _around(path, inside)]
         try:
             if is_hidden(path.relative_to(root)):

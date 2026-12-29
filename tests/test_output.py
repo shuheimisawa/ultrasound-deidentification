@@ -15,7 +15,7 @@ import pytest
 from test_app import when
 from test_approvals import named  # noqa: F401 - a fixture
 from test_background import finished
-from test_cleaning import approved, dicom, files_in, photo, picture
+from test_cleaning import approved, dicom, files_in, photo, picture, touch
 from ultrasound_deidentification import clean_copies, find_area, privacy_check, text_search
 from ultrasound_deidentification._slicer.image_area import rectangle_corners
 from ultrasound_deidentification.app.clean import CleanPage
@@ -302,6 +302,7 @@ def test_trouble_after_the_new_copies_are_written_costs_no_earlier_one(folders, 
     session = approved(scans)
     out = session.export().out_dir
     before = {path: (out / path).read_bytes() for path in pictures(out)}
+    touch(session)
     really_replace, really_unlink, really_write_table = os.replace, os.unlink, clean_copies.write_table
     opened, tables = out / sorted(session.items, key=lambda item: item.new_file)[2].new_file, []
 
@@ -455,8 +456,10 @@ def test_the_check_searches_no_image_twice_and_every_new_one(named, monkeypatch)
     (copy,) = (path for path in folder.rglob("*.png") if path.name == session.items[0].new_file)
     screen = cv2.putText(np.zeros((200, 400), np.uint8), "DOE JANE", (20, 90), cv2.FONT_HERSHEY_SIMPLEX, 1.2, 230, 2)
     cv2.imwrite(str(copy), screen)  # another content under the same name
-    assert "burned-in text" in str(find_patient_details(folder, searched=page._searched))
-    assert "burned-in text" in str(find_patient_details(folder, searched=page._searched))  # and it is remembered
+    assert "burned-in text" in str(find_patient_details(folder, searched=page._checked.searched))
+    assert "burned-in text" in str(
+        find_patient_details(folder, searched=page._checked.searched)
+    )  # and it is remembered
 
 
 def test_a_screen_that_was_not_searched_is_not_proposed_as_a_whole(named, monkeypatch):  # noqa: F811

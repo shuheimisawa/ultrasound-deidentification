@@ -23,6 +23,7 @@ from pydicom.encaps import encapsulate, generate_frames
 from pydicom.uid import MPEG4HP41, ImplicitVRLittleEndian, JPEGBaseline8Bit, RLELossless
 
 from synthetic import write_dicom
+from test_cleaning import touch
 from ultrasound_deidentification import clean_copies, deidentify, files, originals
 from ultrasound_deidentification.app.clean import CleanPage
 from ultrasound_deidentification.app.folders import look_at
@@ -72,6 +73,7 @@ def test_a_full_disk_costs_no_clean_file(told, monkeypatch, tmp_path):
     out_dir = session.export().out_dir
     before, withdrawn = pictures_in(out_dir), session.items[2].new_file
     session.skip(2)
+    touch(session)
     really_write, calls = clean_copies._write, count()
 
     def is_full(*_, **__):
@@ -144,7 +146,7 @@ def test_a_private_table_of_an_earlier_version(tmp_path):
     session = approved(tmp_path / "scans")
     done = session.export()
     with done.key_file.open(newline="", encoding="utf-8-sig") as file:
-        rows = [row[:-1] for row in csv.reader(file)]  # without the fingerprint of the approval
+        rows = [row[:-2] for row in csv.reader(file)]  # without the fingerprints of the approval and of the copy
     with done.key_file.open("w", newline="", encoding="utf-8-sig") as file:
         csv.writer(file).writerows(rows)
     names = [item.new_file for item in session.items]
@@ -599,6 +601,7 @@ def test_a_recording_that_was_cut_off_is_told(tmp_path):
     assert 10 < item.n_frames < 20 and f"should contain 30 frames, but only {item.n_frames} could be read" in str(
         item.notes
     )
+    assert "1 file with fewer frames than specified" in str(approved(path.parent).export())
 
 
 @pytest.mark.parametrize("compressed", [False, True])

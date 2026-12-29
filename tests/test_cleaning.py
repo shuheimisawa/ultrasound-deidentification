@@ -156,6 +156,12 @@ def table(folder: Path, *rows: tuple[str, ...], header: tuple[str, ...] = ("file
         csv.writer(file).writerows([header, *rows])
 
 
+def touch(session: Session) -> None:
+    """Every original looks as if it had been written to since the review, so the next export writes every copy."""
+    for item in session.items:
+        os.utime(item.source, (1e9, 1e9))
+
+
 def approved(folder: Path, **options) -> Session:
     session = load_files(folder, **options)
     for i, item in enumerate(session.items):

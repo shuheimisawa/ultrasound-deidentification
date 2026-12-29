@@ -535,7 +535,7 @@ function showDecision() {
           ? ""
           : "Choose the shape of the retained region, or skip the file.";
   // "Excluded from the output" is not true before the next saving, and the folder could be shared until then
-  if ((together ? group : [i]).some(n => copied.has(n) && files[n].status !== "approved"))
+  if ((together ? group : [i]).some(n => files[n].copied && files[n].status !== "approved"))
     get("state").textContent +=
       " A copy saved earlier remains in the output folder until the de-identified copies are saved again.";
   get("approve").textContent = open
@@ -641,6 +641,7 @@ function receive(news) {
 
 /** Ask for news until all files are there and searched. */
 async function follow() {
+  saving.follow();
   while (!complete) {
     await new Promise(done =>
       setTimeout(done, eager || (together ? group.length < TOGETHER && toCome : file && !searched.has(i)) ? 200 : 600),
@@ -652,6 +653,7 @@ async function follow() {
     receive(news);
     if (file && late && searched.has(i)) await attempt(catchUp);
     if (eager && next() !== undefined) attempt(goOn);
+    if (complete) saving.follow(); // now, a check that was cut off the last time goes on
   }
 }
 
@@ -911,11 +913,10 @@ async function back() {
 
 const play = () => file?.frames > 1 && (view === "single" ? viewer.toggle() : showOther());
 
-let copied = new Set(); // the files that were approved when the copies were last saved
 const saving = new Saving({
   settled: () => changing.catch(() => {}),
   written: () => {
-    copied = new Set(files.flatMap(({ status }, n) => (status === "approved" ? [n] : [])));
+    for (const each of files) each.copied = each.status === "approved";
     showDecision();
   },
 });

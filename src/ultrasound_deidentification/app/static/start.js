@@ -180,5 +180,6 @@ showOutput(state, () => {
 });
 showLists(state);
 show(state.folders);
+document.querySelector("main").inert = false; // not before: a choice would be lost when the last ones are shown
 if (state.begin) await attempt(() => waitFor(["Opening files"], begin(...state.folders)));
 document.body.dataset.ready = "yes";

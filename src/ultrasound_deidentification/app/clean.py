@@ -20,9 +20,15 @@ from pydicom.dataset import Dataset
 from ultrasound_deidentification._slicer.dicom_header import OPTIONS, PRESETS, STANDARD
 from ultrasound_deidentification._slicer.image_area import CORNERS, SECOND, Corners, area_pixels, resized
 from ultrasound_deidentification.app import folder_window, inspection
-from ultrasound_deidentification.app.last_search import LastSearch, Searched
+from ultrasound_deidentification.app.last_search import Checked, LastSearch
 from ultrasound_deidentification.app.server import File, Page, changes, picture, reads
-from ultrasound_deidentification.clean_copies import NO_RATE, new_header, usual_folder, withdrawn_copies
+from ultrasound_deidentification.clean_copies import (
+    NO_RATE,
+    copies_there,
+    new_header,
+    usual_folder,
+    withdrawn_copies,
+)
 from ultrasound_deidentification.deidentify import APPROVED, SKIPPED, TO_REVIEW, UNEVEN_RATE, Session
 from ultrasound_deidentification.files import DataError
 from ultrasound_deidentification.item import BRIGHTEST, DARKEST, SHAPES, Item, borders, overview
@@ -33,6 +39,7 @@ from ultrasound_deidentification.output_folders import RENAMED
 from ultrasound_deidentification.pictures import draw_outlines
 from ultrasound_deidentification.reel import Reel, Replaced
 from ultrasound_deidentification.session import MayBeAName
+from ultrasound_deidentification.who_is_who import PRIVATE_FOLDER, written_path
 
 SMALL = 420  # pixels: the longer side of a file among all others
 YELLOW = "#ffd84d"  # of the border around what is kept, as `--keep` in app.css
@@ -59,8 +66,10 @@ class CleanPage(Page):
         super().__init__()
         self.session, self.out_dir = session, out_dir  # `out_dir`: for the clean copies, None for the usual place
         self._saved_in: Path | None = None  # where the copies were written last
-        self._searched: Searched = {}  # what the checks of the copies have found in their images
+        self._checked = Checked(session.folder, session.folder / PRIVATE_FOLDER)
+        self._goes_on = False  # whether a check that was cut off the last time was looked for
         self.options, self.folders = frozenset(options), folders
+        self._copied = self._copies()
         # The session holds the pictures of one file, and an approval is about the area as it was when it was checked
         self._one_at_a_time = session.lock
         self._overviews: dict[tuple[int, str], File] = {}
@@ -92,6 +101,8 @@ class CleanPage(Page):
         search for text has ended."""
         with self._one_at_a_time:
             session = self.session
+            if session.is_complete and not self._goes_on:
+                self._continue_check()
             return {
                 "files": {i: self._short(i) for i in sorted({*session.news[known:]})},
                 "known": len(session.news),
@@ -277,7 +288,7 @@ class CleanPage(Page):
     def before_saving(self) -> dict:
         """What would be written, and how many earlier copies would only be removed."""
         # Without the lock: it looks for every copy on the disk, and an approval must not wait for that
-        withdrawn = withdrawn_copies(self.session, self.out_dir)
+        withdrawn = withdrawn_copies(self.session, self.out_dir, self.folders)
         out_dir = self.out_dir or usual_folder(self.session.folder, folders=self.folders)
         with self._one_at_a_time:
             states = Counter(item.status for item in self.session.items)
@@ -320,18 +331,23 @@ class CleanPage(Page):
     def save(self) -> dict:
         """Write the approved files. The page then follows the last search in them, see `searched`."""
         with self._one_at_a_time:
-            if self.last_search:
-                self.last_search.stop()
+            before, earlier = self.last_search, None
+            if before and before.folder == (self.out_dir or usual_folder(self.session.folder, folders=self.folders)):
+                before.stop(and_earlier=False)  # its files change now, and the next check looks at all of them
+                earlier = before.earlier
+            elif before and not before.was_told:
+                earlier = before  # it goes on: nobody has its result yet
             self.report(0, 0)
-            summary = self.session.export(
-                self.out_dir, progress=self.report, options=self.options, folders=self.folders
-            )
-            self._saved_in = summary.out_dir
-            self.last_search = LastSearch(
-                summary.out_dir,
-                search_text=not any(item.keeps_text for item in self.session.items),
-                searched=self._searched,
-            )
+            try:
+                summary = self.session.export(
+                    self.out_dir, progress=self.report, options=self.options, folders=self.folders
+                )
+            except BaseException:
+                if before and before is not earlier and not before.was_told:
+                    self._check(before.folder, before.search_text, earlier)
+                raise
+            self._saved_in, self._goes_on, self._copied = summary.out_dir, True, self._copies()
+            self._check(summary.out_dir, not any(item.keeps_text for item in self.session.items), earlier)
         return {
             "summary": str(summary),
             "fields": summary.fields,
@@ -339,6 +355,28 @@ class CleanPage(Page):
             "folder": str(summary.out_dir),
             "table": str(summary.key_file),
         }
+
+    def _check(self, folder: Path, search_text: bool, earlier: LastSearch | None) -> None:
+        # With the numbers that the files have here: the number of a copy in its folder would lead to another file
+        number_of = {item._digest: item.number for item in self.session.items}
+        numbers = {row["new_file"]: number_of[row["sha256"]] for row in self._rows() if row["sha256"] in number_of}
+        self.last_search = LastSearch(folder, search_text, self._checked, numbers, earlier)
+
+    def _continue_check(self) -> None:
+        """Go on with a check that was cut off, such as by the end of the app: nobody has got its result."""
+        self._goes_on = True
+        other = self.last_search if self.last_search and not self.last_search.was_told else None
+        if (unfinished := self._checked.unfinished()) and not (other and other.folder == unfinished[0]):
+            folder, search_text = unfinished
+            search_text = search_text and not any(item.keeps_text for item in self.session.items)
+            self._check(folder, search_text, other)
+
+    def _rows(self) -> list[dict]:
+        return copies_there(self.session.folder, self.out_dir, self.folders)
+
+    def _copies(self) -> set[str]:
+        """Which originals have a copy in the output folder now: their checksums and their paths."""
+        return {row[each] for row in self._rows() for each in ("sha256", "original_file")}
 
     @changes
     def show_folder(self) -> dict:
@@ -446,6 +484,7 @@ class CleanPage(Page):
             "status": item.status,
             "search": item.search,
             "shape": item.area_shape,
+            "copied": bool(self._copied & {item._digest, written_path(item.source)}),
             # Another number for every other area, as a part of the address of `small`: a browser keeps what it has seen
             "drawn": zlib.crc32(repr(item.corners).encode()) % 10**9,
         }

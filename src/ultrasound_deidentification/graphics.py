@@ -1,4 +1,4 @@
-"""Runs the two networks on an NVIDIA graphics card, where that is possible. Everywhere else, OpenCV runs them.
+"""Runs the networks for the region and the text on an NVIDIA graphics card, where that is possible.
 
 It needs the optional packages of `ultrasound-deidentification[gpu]` and a card with a current driver. Nobody has to
 switch it on: the first picture for a network loads it in the background, and until it is ready, or if anything about
@@ -81,7 +81,7 @@ def run(model: Path, picture: np.ndarray, example: Callable[[], np.ndarray]) -> 
         if np.isfinite(found).all():
             return found
         why = "it gave a result that is not a number"
-    except Exception as error:  # noqa: BLE001 - its memory is full, or the driver was updated
+    except Exception as error:  # its memory is full, or the driver was updated
         why = f"it stopped working: {_in_short(error)}"
     turn_off(why)  # the processor does this picture and all others
     return None
@@ -205,7 +205,7 @@ def _load(model: Path, picture: np.ndarray) -> None:
         by_processor.setInput(picture)
         if not np.abs(found - by_processor.forward().reshape(found.shape)).max() <= SAME:  # `not`: also for NaN
             return turn_off("its results differ from those of the processor")
-    except Exception as error:  # noqa: BLE001 - whatever is wrong with the card, the processor can do it
+    except Exception as error:  # whatever is wrong with the card, the processor can do it
         return turn_off(_why_not(f"it did not start: {_in_short(error)}"))
     if not _is_off:
         with _lock:  # both networks can be ready at the same moment

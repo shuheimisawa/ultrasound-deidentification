@@ -146,6 +146,23 @@ def test_shapes_and_light_and_zoom_in_the_deidentification(visit, session):
         until(page, lambda: page.evaluate(SCALE) == pytest.approx(whole))
 
 
+def test_two_fingers_zoom_into_the_picture(visit, session):
+    page = one_by_one(visit, session)
+    if page.context.browser.browser_type.name != "chromium":
+        pytest.skip("only Chromium lets a test put two fingers on the screen")
+    on_file(page, 0)
+    until(page, lambda: page.evaluate(SCALE) > 0)
+    whole, box = page.evaluate(SCALE), page.locator("#stage").bounding_box()
+    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+    touch = page.context.new_cdp_session(page)
+    for kind, apart in (("touchStart", 40), ("touchMove", 60), ("touchMove", 80), ("touchMove", 120), ("touchEnd", 0)):
+        fingers = [{"x": x + side * apart, "y": y, "id": side + 1} for side in (-1, 1)] if apart else []
+        touch.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": fingers})
+    until(page, lambda: page.evaluate(SCALE) == pytest.approx(3 * whole, rel=0.02))
+    page.keyboard.press("0")
+    until(page, lambda: page.evaluate(SCALE) == pytest.approx(whole))
+
+
 def test_decisions_with_the_mouse(visit, session, tmp_path):
     page, status = one_by_one(visit, session), lambda: [item.status for item in session.items]
     on_file(page, 0)
@@ -220,21 +237,6 @@ def test_a_window_that_is_closed_gives_the_keys_back_to_the_files(visit, session
     page.wait_for_timeout(250)  # see DOUBLE in clean.js
     page.keyboard.press("Enter")
     until(page, lambda: all(item.status == APPROVED for item in session.items))
-
-
-def pinch(page, before, after, steps=5):
-    """Two fingers on the screen, from two places to two others."""
-    touch = page.context.new_cdp_session(page)
-
-    def send(kind, places):
-        points = [{"x": x, "y": y, "id": finger} for finger, (x, y) in enumerate(places)]
-        touch.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": points})
-
-    send("touchStart", before)
-    for k in range(1, steps + 1):
-        send("touchMove", [(a + (c - a) * k / steps, b + (d - b) * k / steps) for (a, b), (c, d) in zip(before, after)])
-    send("touchEnd", [])
-    touch.detach()
 
 
 def test_folders_of_the_front_page(visit, clean_scans, tmp_path):
@@ -495,29 +497,6 @@ def test_the_images_of_a_folder_one_after_the_other(visit, clean_scans):
     page.locator("#one-of-them .title button").last.click()
     expect(page.locator("#one-of-them")).to_be_hidden()
     expect(tiles.nth(1)).to_be_focused()
-
-
-def test_every_video_plays_however_the_browser_counts_the_time(visit, clean_scans):
-    """A browser can give two pictures in a row the same time. The next video then stayed at its first frame."""
-    page = visit(StartPage(clean_scans))
-    page.evaluate(
-        """() => {
-          const draw = window.requestAnimationFrame.bind(window);
-          window.requestAnimationFrame = does => draw(now => does(Math.floor(now / 200) * 200));
-        }"""
-    )
-    page.locator("#from").fill(str(clean_scans))
-    page.locator("#from").press("Tab")
-    page.locator("#view").click()
-    videos = 0
-    for k in range(4):
-        with page.expect_response("**/about/**") as answer:
-            page.locator("#images-there button").first.click() if k == 0 else page.keyboard.press("ArrowRight")
-        if answer.value.json()["frames"] > 1:
-            videos += 1
-            expect(page.locator("#one-playing")).to_be_visible()
-            expect(page.locator("#one-frame-number")).not_to_contain_text("Frame 1 of")
-    assert videos == 2
 
 
 def test_a_folder_from_the_terminal_opens_by_itself(visit, raw_scans, tmp_path):

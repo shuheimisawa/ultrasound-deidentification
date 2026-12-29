@@ -94,10 +94,8 @@ export class Timeline {
   }
 
   explain(t) {
-    const { states, marks } = this.data,
-      row = document.createElement("p");
-    row.appendChild(document.createElement("span")).textContent = `Frame ${t + 1}, ${marks[states[t]].word}`;
-    this.tip.replaceChildren(row);
+    const { states, marks } = this.data;
+    this.tip.textContent = `Frame ${t + 1}, ${marks[states[t]].word}`;
     this.tip.hidden = false;
     const edge = this.tip.offsetWidth / 2 + 6,
       x = this.canvas.offsetLeft + this.x(t);

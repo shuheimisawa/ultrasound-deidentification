@@ -428,7 +428,8 @@ class Session:
                 kept_text = frozenset(map(tuple, words["kept_text"] or ()))
             if item.is_settled:  # otherwise it is not known yet which text there is
                 kept_text = frozenset(kept_text & item.text.keys())
-            was_black = _black_before(known[latest[0]].get("was_black", ""), item.shape)
+            was_black = known[latest[0]].get("was_black", "")
+            unpacked(was_black, item.shape)  # an error if it is damaged
             item.undecided, item.kept_text = undecided, kept_text
         except (KeyError, TypeError, ValueError, zlib.error):
             return
@@ -881,17 +882,6 @@ def _why_not_approvable(item: Item) -> str:
     if not item.keep.any():
         return "The retained region is empty. Adjust it, or skip the file."
     return ""
-
-
-def _black_before(saved: str | list, shape: tuple[int, int]) -> str:
-    """The text that was black when a file was approved, as it was saved. Earlier versions saved boxes."""
-    if isinstance(saved, str):
-        unpacked(saved, shape)  # an error if it is damaged
-        return saved
-    black = np.zeros(shape, bool)
-    for x0, y0, x1, y1 in saved:
-        black[int(y0) : int(y1), int(x0) : int(x1)] = True
-    return packed(black)
 
 
 def _bounds_of(item: Item) -> tuple[float, float, float, float]:

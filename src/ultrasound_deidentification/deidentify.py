@@ -202,7 +202,7 @@ def load_in_background(
     def run() -> None:
         try:
             opening.run(None)
-        except Exception as error:  # noqa: BLE001 - otherwise it is not reported, and the app waits forever
+        except Exception as error:  # otherwise it is not reported, and the app waits forever
             session.complete([Finding("the remaining files", reason(error), path=session.folder)], [])
 
     threading.Thread(target=run, name="ultrasound_deidentification opens files", daemon=True).start()
@@ -244,7 +244,7 @@ def _memory(path: Path) -> float:
     """How many bytes the pictures of a file take, roughly."""
     try:
         return size_when_open(path, kind_of(path)) or A_PHOTO
-    except Exception:  # noqa: BLE001 - opening it reports what is wrong with it
+    except Exception:  # opening it reports what is wrong with it
         return A_PHOTO
 
 
@@ -411,7 +411,7 @@ class _Opening:
                 raise FileProblem("this file format is not supported. Export the examination as DICOM, PNG or MP4")
             here = partial(self._arrive, number, arrives)
             search = _open(path, kind, number, session, self.found_before, here, self.keeps, self.suggests, may_stay)
-        except Exception as error:  # noqa: BLE001 - damaged files fail in many ways; every one is listed
+        except Exception as error:  # damaged files fail in many ways; every one is listed
             self._report(error, number, path, arrives)
         finally:
             room.leave(size)

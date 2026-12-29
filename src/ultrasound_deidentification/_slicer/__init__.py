@@ -8,5 +8,5 @@ version (Anonymize Ultrasound Fast) and its batch tool, from which these parts w
 
 They are stricter than the originals: no identifier of the source file is ever copied to the output, and no text or date
 unless the person chooses to keep the name of the scanner or the dates, which are then moved.
-annotation_file.py is new. It reads and writes the JSON files of SlicerUltrasound.
+annotation_file.py is new. It reads the JSON files of SlicerUltrasound.
 """

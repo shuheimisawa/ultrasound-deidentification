@@ -4,7 +4,7 @@
 #all-of-them[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); }
 :is(#all-of-them, #one-of-them) > .title { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; }
 #all-of-them > .title { min-height: 64px; margin: 0; padding: 10px 24px; border-bottom: 1px solid var(--line); }
-#all-of-them h2 { margin: 0; font-size: 17px; font-weight: 600; }
+#all-of-them h2 { margin: 0; font-size: 17px; }
 #all-of-them > .title p { font-size: 14px; }
 :is(#all-of-them, #one-of-them) .buttons { flex-wrap: wrap; align-items: center; gap: 8px 22px; margin: 0; }
 :is(#all-of-them, #one-of-them) .buttons > button:not(.icon) { padding: 9px 20px; }
@@ -35,6 +35,5 @@
 #one-image { display: block; width: 100%; height: min(74vh, 820px); object-fit: contain; background: #000; border-radius: 2px; }
 #one-number { min-width: 96px; text-align: center; font-variant-numeric: tabular-nums; }
 #one-playing { display: flex; align-items: center; gap: 12px; margin-top: 12px; }
-#one-playing[hidden] { display: none; }
 #one-playing input { flex: 1; }
 #one-frame-number { min-width: 118px; text-align: right; font-variant-numeric: tabular-nums; }

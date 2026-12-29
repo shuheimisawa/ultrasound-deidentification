@@ -34,10 +34,10 @@ main { grid-area: main; position: relative; display: flex; flex-direction: colum
 
 /* The picture of the original, and beside it what the new file shows. Both have the shape of the picture, so that they
    stand next to each other without empty space */
-#pair { flex: 0 1 auto; display: grid; grid-template-columns: 1fr 1fr; gap: 16px; min-height: 0; }
+#pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; min-height: 0; }
 .pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .pane .title { flex: none; height: 32px; }  /* the same for both, or one picture would be a little lower */
-#stage, #result { position: relative; flex: 0 1 auto; min-height: 0; aspect-ratio: var(--shape, 4 / 3); overflow: hidden; background: #000; touch-action: none; cursor: grab; }
+#stage, #result { position: relative; min-height: 0; aspect-ratio: var(--shape, 4 / 3); overflow: hidden; background: #000; touch-action: none; cursor: grab; }
 :is(#stage, #result).moving { cursor: grabbing; }
 :is(#stage, #result) canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 #stage.on-text { cursor: pointer; }
@@ -56,8 +56,6 @@ main { grid-area: main; position: relative; display: flex; flex-direction: colum
 #frame-now b { font-size: 15px; font-weight: 600; display: block; }
 #speed { height: 32px; padding: 0 8px; background: var(--panel); border-color: var(--line); }
 #tip { position: absolute; z-index: 3; top: 0; translate: -50%; padding: 0 8px; background: var(--higher); border-radius: 2px; pointer-events: none; white-space: nowrap; font-size: 13px; line-height: 20px; font-variant-numeric: tabular-nums; }
-#tip p { display: flex; gap: 8px; align-items: center; margin: 0; }
-#tip i { width: 12px; height: 2px; border-radius: 1px; }
 
 aside { grid-area: side; overflow-y: auto; margin: 0 24px 24px 0; border-top: 1px solid var(--ink); }
 aside section { padding: 16px 0; border-bottom: 1px solid var(--line); }
@@ -72,7 +70,7 @@ aside h2 + * { margin-top: 8px; }
 #notes:not(:empty) { display: grid; gap: 8px; margin-top: 12px; padding-left: 12px; border-left: 3px solid var(--ink); }
 /* These buttons never move: what is said stands below them */
 #decide { position: sticky; top: 0; z-index: 2; background: var(--panel); }
-#decide .main { width: 100%; height: 48px; font-size: 17px; font-weight: 500; }
+#decide .main { width: 100%; height: 48px; font-size: 17px; }
 #decide .buttons { gap: 8px; margin-top: 8px; }
 #state:not(:empty) { margin-top: 12px; }
 
@@ -123,7 +121,7 @@ kbd { padding: 0 8px; border-radius: 2px; background: var(--higher); color: var(
 .tile .picture:focus-visible { outline-offset: -2px; }
 .tile .note { margin-top: 4px; font-size: 13px; line-height: 20px; }
 .tile .about { display: flex; align-items: center; gap: 12px; min-height: 32px; padding-top: 4px; }
-.tile .name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.tile .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .tile .far { display: flex; align-items: center; gap: 4px; flex: 1 0 auto; color: var(--quiet); }
 .tile .far .icon { width: 16px; height: 16px; color: var(--good); stroke-width: 2.4; }
 .tile kbd { flex: none; line-height: 20px; }

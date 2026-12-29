@@ -187,12 +187,9 @@ def common_range(low: float, high: float) -> tuple[float, float]:
     return 0.0, float(next((level for level in WHITE_LEVELS if high <= 1.05 * level), high))
 
 
-def to_grey_levels(array: np.ndarray, grey_range: tuple[float, float] | None = None) -> np.ndarray:
-    """Any numbers -> float32 in 0..255. 8-bit values are kept."""
-    if array.dtype == np.uint8:
-        return array.astype(np.float32)
-    array = np.nan_to_num(array.astype(np.float32))
-    black, white = grey_range or common_range(float(array.min()), float(array.max()))
+def to_grey_levels(array: np.ndarray) -> np.ndarray:
+    """Any numbers -> 0..255, from the darkest to the brightest."""
+    black, white = common_range(float(array.min()), float(array.max()))
     return np.clip((array - black) * (255 / (white - black)), 0, 255)
 
 
@@ -662,7 +659,7 @@ def _usual_picture(data: bytes, mode: str, size: tuple[int, int], is_rgb: bool =
             if is_jpeg and not _colours_agree(picture, mode, is_rgb):
                 return None
             return np.asarray(picture)
-    except Exception:  # noqa: BLE001 - damaged pictures fail in many ways
+    except Exception:  # damaged pictures fail in many ways
         return None
 
 
@@ -771,7 +768,7 @@ def _values(header: Dataset, keyword: str) -> list:
     # picture is no reason to refuse the picture.
     try:
         value = header.get(keyword)
-    except Exception:  # noqa: BLE001 - pydicom reads a field when it is asked for it, and wrong ones fail in many ways
+    except Exception:  # pydicom reads a field when it is asked for it, and wrong ones fail in many ways
         return []
     return list(value) if isinstance(value, MutableSequence) else [] if value in (None, "") else [value]
 
@@ -847,7 +844,7 @@ def _why_unreadable(path: Path, error: Exception) -> str:
             file = pydicom.dcmread(content, stop_before_pixels=True)
             goes_on = bool(content.read(1))
         pixels = pydicom.dcmread(path).get("PixelData")
-    except Exception:  # noqa: BLE001 - damaged headers fail in many ways
+    except Exception:  # damaged headers fail in many ways
         return "it has no DICOM header, or the header is damaged"
     needed = (
         "Rows",

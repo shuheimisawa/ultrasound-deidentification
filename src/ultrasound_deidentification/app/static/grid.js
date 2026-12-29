@@ -18,7 +18,7 @@ let nearby; // sees which images are on the screen, or soon will be
 export const isOpen = () => Boolean(get("all-of-them")?.open);
 export const close = () => get("all-of-them").close();
 
-function build(controls, closed) {
+function build(closed) {
   const size = make("input", {
     id: "image-size",
     type: "range",
@@ -49,7 +49,6 @@ function build(controls, closed) {
       make(
         "div",
         { className: "buttons" },
-        ...controls,
         make("label", { className: "check" }, "Size", size),
         make("button", { type: "button", onclick: close }, "Close"),
       ),
@@ -94,12 +93,11 @@ function fitting(groups) {
 }
 
 /**
- * Show the images. `groups`: [{ heading: what stands above them, tiles }], each tile made with `tileOf`. `controls`:
- * what stands beside the slider, and `closed`: what to do when it is closed. These two count only for the first
- * time on a page.
+ * Show the images. `groups`: [{ heading: what stands above them, tiles }], each tile made with `tileOf`. `closed`: what
+ * to do when it is closed. It counts only for the first time on a page.
  */
-export function showGrid({ name, about, groups, controls = [], closed = () => {} }) {
-  if (!get("all-of-them")) build(controls, closed);
+export function showGrid({ name, about, groups, closed = () => {} }) {
+  if (!get("all-of-them")) build(closed);
   get("grid-name").textContent = name;
   get("grid-count").textContent = about;
   get("all-of-them").showModal();

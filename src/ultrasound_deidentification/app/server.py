@@ -78,11 +78,8 @@ class File:
     kind: str = "application/octet-stream"
 
 
-def picture(frame: np.ndarray, longest: int | None = None) -> File:
-    """A grey or RGB frame as PNG, without loss. `longest`: shrink it to so many pixels, for a list."""
-    if longest and max(frame.shape[:2]) > longest:
-        scale = longest / max(frame.shape[:2])
-        frame = cv2.resize(frame, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+def picture(frame: np.ndarray) -> File:
+    """A grey or RGB frame as PNG, without loss."""
     frame = cv2.cvtColor(frame, cv2.COLOR_RGB2BGR) if frame.ndim == 3 else frame
     return File(cv2.imencode(".png", frame, QUICKLY)[1].tobytes(), "image/png")
 
@@ -378,7 +375,7 @@ def _handler(server: Server) -> type[BaseHTTPRequestHandler]:
                 self._send(400, {"error": str(error)})
             except (ConnectionError, TimeoutError):
                 self.close_connection = True  # the browser has moved on, for example to the next scan
-            except Exception as error:  # noqa: BLE001 - the page has to say something, and the app has to go on
+            except Exception as error:  # the page has to say something, and the app has to go on
                 self._send_unexpected(error)
 
         def _send_unexpected(self, error: Exception) -> None:

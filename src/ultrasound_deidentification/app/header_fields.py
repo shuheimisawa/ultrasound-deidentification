@@ -68,7 +68,7 @@ class HeaderFields:
             header = header_of(path)
             names = field_names(header)
             private = {int(tag) for tag in header.keys() if tag.is_private and not tag.is_private_creator}
-        except Exception:  # noqa: BLE001 - damaged files fail in many ways, and the review names each of them
+        except Exception:  # damaged files fail in many ways, and the review names each of them
             self._unread += 1
             return
         self._dicom += 1

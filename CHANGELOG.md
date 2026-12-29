@@ -31,6 +31,8 @@ de-identified today and the other half tomorrow.
 - The header of a DICOM file is read two or three times when it is opened, and no longer up to seven times. Folders with
   many small images open faster.
 
+- The list of articles whose figures trained the networks is installed with them, beside the model card.
+
 **Fixed**
 
 - A network file with damaged numbers inside was used, and no text was found. The app now compares each of the three files

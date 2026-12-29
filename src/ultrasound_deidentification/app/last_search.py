@@ -129,7 +129,7 @@ class LastSearch:
             self._result = not found, str(found)
         except Stopped:
             pass
-        except Exception as error:  # noqa: BLE001 - otherwise it is not reported, and the page waits forever
+        except Exception as error:  # otherwise it is not reported, and the page waits forever
             again = "Repeat it with: ultrasound-deidentification check"
             self._result = False, f"The check ended early: {reason(error)}. {again}"
 

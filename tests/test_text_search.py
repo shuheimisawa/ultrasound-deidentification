@@ -9,7 +9,6 @@ from concurrent.futures import ThreadPoolExecutor
 import cv2
 import numpy as np
 import pytest
-from matplotlib import font_manager
 from PIL import Image, ImageDraw, ImageFont
 
 from ultrasound_deidentification import processor, text_search
@@ -70,25 +69,19 @@ def test_a_name_in_a_still_is_found_with_all_its_letters(ground, scale):
 
 
 COLOURS = {
-    "yellow": (255, 230, 0),
-    "green": (0, 220, 0),
-    "cyan": (0, 220, 220),
-    "red": (230, 0, 0),
-    "blue": (40, 40, 255),
+    "yellow": (60, (255, 230, 0)),
+    "green": (60, (0, 220, 0)),
+    "cyan": (60, (0, 220, 220)),
+    "red": (60, (230, 0, 0)),
+    "blue": (60, (40, 40, 255)),
+    "as bright as the tissue": (110, (60, 150, 60)),
 }
 
 
-@pytest.mark.parametrize("colour", COLOURS)
-def test_a_coloured_name_over_tissue(colour):
-    frames = np.repeat(tissue(1)[..., None], 3, axis=3)
-    for channel, level in enumerate(COLOURS[colour]):
-        letters = write(frames[..., channel], "Mustermann Erika", (90, 200), level)
-    assert covered(letters, text_in_frames(frames)[0]) > 0.99
-
-
-def test_a_name_that_differs_from_the_tissue_only_in_colour():
-    frames = np.repeat(tissue(1, 110)[..., None], 3, axis=3)
-    for channel, level in enumerate((60, 150, 60)):  # as bright as the tissue
+@pytest.mark.parametrize("ground, colour", COLOURS.values(), ids=COLOURS)
+def test_a_coloured_name_over_tissue(ground, colour):
+    frames = np.repeat(tissue(1, ground)[..., None], 3, axis=3)
+    for channel, level in enumerate(colour):
         letters = write(frames[..., channel], "Mustermann Erika", (90, 200), level)
     assert covered(letters, text_in_frames(frames)[0]) > 0.99
 
@@ -331,7 +324,7 @@ with networks:
 def test_small_and_large_letters_in_a_small_picture(size):
     ground = Image.fromarray(tissue(6)[0, :310, :310])
     layer = Image.new("L", ground.size)
-    font = ImageFont.truetype(font_manager.findfont("DejaVu Sans"), size)
+    font = ImageFont.load_default(size)
     ImageDraw.Draw(layer).text((155, 155), "14.07.1958", 255, font, anchor="mm")
     layer = layer.rotate(30, Image.Resampling.BICUBIC)
     picture = np.array(Image.composite(Image.new("L", ground.size, 235), ground, layer))
@@ -454,7 +447,7 @@ def test_every_box_has_pixels_whatever_the_size_of_the_picture(shape, monkeypatc
 def test_a_name_in_letters_of_a_tenth_of_the_height_is_found(width, height):
     """The network itself finds letters of up to about 120 pixels."""
     photo = Image.new("L", (width, height), 90)
-    font = ImageFont.truetype(font_manager.findfont("DejaVu Sans"), height // 10)
+    font = ImageFont.load_default(height // 10)
     ImageDraw.Draw(photo).text((width // 6, height // 3), "SMITH", 235, font)
     photo = np.array(photo)
     marked = np.zeros(photo.shape, bool)
@@ -466,7 +459,7 @@ def test_a_name_in_letters_of_a_tenth_of_the_height_is_found(width, height):
 def test_no_trace_of_a_name_stays_beside_it_on_a_black_screen(quality):
     """JPEG leaves them around letters. Someone could compare them with those of other names."""
     screen = Image.new("L", SIZE[::-1])
-    font = ImageFont.truetype(font_manager.findfont("DejaVu Sans"), 14)
+    font = ImageFont.load_default(14)
     for row in range(8):
         ImageDraw.Draw(screen).text((101 + row, 51 + 53 * row), "SMITH, JOHN", 230, font)
     screen = cv2.imdecode(cv2.imencode(".jpg", np.array(screen), [cv2.IMWRITE_JPEG_QUALITY, quality])[1], 0)
@@ -498,7 +491,7 @@ def test_only_a_lone_letter_beside_the_scan_loses_half_of_its_edge(width, first,
 
 def test_a_slanted_name_does_not_take_its_whole_box():
     layer = Image.new("L", SIZE[::-1])
-    font = ImageFont.truetype(font_manager.findfont("DejaVu Sans"), 26)
+    font = ImageFont.load_default(26)
     ImageDraw.Draw(layer).text((320, 240), "Testcase, Anna", 255, font, anchor="mm")
     layer = np.array(layer.rotate(30, Image.Resampling.BICUBIC)) / 255
     marked = np.zeros(SIZE, bool)

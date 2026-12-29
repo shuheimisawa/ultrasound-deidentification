@@ -77,7 +77,8 @@ becomes a PNG, and a video an AVI; both contain pixels only.
 
 ## The networks
 
-Both are ONNX files in `_models/`. OpenCV (`cv2.dnn`) runs them on the processor, or ONNX Runtime
+They are ONNX files in `_models/`. On the processor, OpenCV (`cv2.dnn`) runs them, and OpenVINO the one for text
+([where there is a package for it](#on-the-processor)). ONNX Runtime runs the first two
 [on a graphics card](#on-a-graphics-card).
 [The model card](../src/ultrasound_deidentification/_models/README.md) describes their training.
 
@@ -107,9 +108,9 @@ hospitals and settings are full of words that are labels elsewhere.
 | Text | Any model that returns a score map; the pixels of the text and a box around every line are the only results that are used | Replace the file, or rewrite `text_search._enlarged`. `PLANES`, `CELL`, `REACH`, `LIKELY`, `SURE`, `CERTAIN` and `FAINT` belong to the present network |
 
 After either change: write the new SHA-256 into `graphics.NETWORKS` and into the model card (`test_graphics.py` compares
-them; any other file counts as damaged), and repeat `scripts/measure_area.py` or `scripts/measure_text_search.py`, because the numbers in
-[measurements.md](measurements.md) describe the present networks. Saved results of earlier searches are discarded
-automatically: `search.fingerprint` changes with both files.
+them; any other file counts as damaged), and repeat `scripts/measure_area.py` or `scripts/measure_text_search.py`,
+because the numbers in [measurements.md](measurements.md) describe the present networks. Saved results of earlier
+searches are discarded automatically: `search.fingerprint` changes with both files.
 
 ### On a graphics card
 
@@ -301,7 +302,7 @@ determines what is approved.
 
 | Part | Start here | Further modules |
 |---|---|---|
-| Shared | `config.py`: shared types, and the number of usable cores | `files.py` reads images and videos, `decoder.py` decodes rare DICOM formats in a separate process, `tables.py` reads and writes tables, `pictures.py` draws contours, `geometry.py` sector and its table `fans.csv` |
+| Shared | `config.py`: shared types, and the number of usable cores | `files.py` reads images and videos, `decoder.py` decodes rare DICOM formats in a separate process, `tables.py` reads and writes tables, `geometry.py` sector and its table `fans.csv` |
 | De-identification | `deidentify.py`: use from Python; `session.py`: files and decisions | `item.py` one file, `reel.py` the frames of the file on the screen, `originals.py` lists and opens the originals, `search.py` saved results of the detection, `find_area.py` and `fit_area.py` retained region, `whole_top.py` its upper border, `text_search.py` burned-in text, `graphics.py` runs both networks on a graphics card, `processor.py` the text network on the processor, `labels.py` the labels that a person gives, and their table, `label_reader.py` compares text on the image with them, `clean_copies.py` writes the copies, `_slicer/dicom_header.py` new header, `_slicer/image_area.py` corners and pixels of a region, and the rules for finding one, `_slicer/annotation_file.py` regions from SlicerUltrasound, `who_is_who.py` new names and private table, `known_patients.py` the patients of earlier sessions on this computer, `output_folders.py` the folders of the output and their new names, `names.py` file names without identifiers |
 | Residual-identifier check | `privacy_check.py`: the check, and the field report | `hidden_parts.py` parts of a file that no viewer displays |
 | App | `app/server.py`: web server, `app/start.py`: front page | `app/clean.py` the page for the review. Parts: `app/folders.py`, `app/folder_window.py`, `app/gallery.py`, `app/header_fields.py`, `app/inspection.py` the header of a new file before it is saved, `app/last_search.py` |

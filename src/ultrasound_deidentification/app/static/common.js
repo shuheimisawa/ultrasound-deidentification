@@ -3,8 +3,10 @@
 // Every page imports this file, so this line says that the browser understands the scripts: see unsupported.js
 document.documentElement.dataset.scripts = "run";
 
-/** Ask the server for something, or send it `json` as named values. */
-/** `signal`: when it says so, the answer is no longer wanted, and never comes. */
+/**
+ * Ask the server for something, or send it `json` as named values. `signal`: when it says so, the answer is no longer
+ * wanted, and never comes.
+ */
 export async function ask(address, { json, signal } = {}) {
   let answer;
   try {
@@ -75,7 +77,7 @@ function endHere(why) {
 export const askJson = async (address, sent) => (await ask(address, sent)).json();
 
 /** For steps that take long: shows how far they are in `tell(done, total)` until `work` is over. */
-export async function withProgress(work, tell) {
+async function withProgress(work, tell) {
   const timer = setInterval(async () => {
     const [done, total] = await fetch("progress")
       .then(answer => (answer.ok ? answer.json() : [0, 0]))

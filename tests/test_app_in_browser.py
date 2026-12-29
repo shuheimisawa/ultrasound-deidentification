@@ -41,22 +41,6 @@ from ultrasound_deidentification.deidentify import (
 )
 
 
-def border(mask, every=1):
-    lines, _ = cv2.findContours(mask.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
-    return max(lines, key=len)[::every, 0] + 0.5
-
-
-def turns_around(line, shape):
-    # How often the closed line runs around the middle of every pixel, written independently of the page
-    ys, xs = np.mgrid[: shape[0], : shape[1]] + 0.5
-    turns = np.zeros(shape, int)
-    for (x0, y0), (x1, y1) in zip(line, np.roll(line, -1, axis=0)):
-        crosses = (y0 > ys) != (y1 > ys)
-        with np.errstate(divide="ignore", invalid="ignore"):
-            turns += np.where(crosses & (xs < (x1 - x0) * (ys - y0) / (y1 - y0) + x0), np.sign(y1 - y0), 0).astype(int)
-    return turns
-
-
 def test_from_the_front_page_to_the_files_and_back(visit, raw_scans, tmp_path, monkeypatch):
     shutil.copytree(raw_scans, tmp_path / "scans")
     chosen = [tmp_path / "scans", tmp_path / "study"]

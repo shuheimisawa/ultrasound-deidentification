@@ -257,7 +257,7 @@ were also trained. This does not affect the table, which counts words in the hea
 that were also used for the training.
 
 ```bash
-uv run python scripts/measure_text_search.py FOLDER
+uv run --with matplotlib python scripts/measure_text_search.py FOLDER
 ```
 
 | Color of the text | Identifiers | Missed |

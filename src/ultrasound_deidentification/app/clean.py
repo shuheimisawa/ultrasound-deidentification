@@ -36,13 +36,12 @@ from ultrasound_deidentification.labels import UNCLEAR, read_labels, takes_one
 from ultrasound_deidentification.names import label
 from ultrasound_deidentification.originals import reason
 from ultrasound_deidentification.output_folders import RENAMED
-from ultrasound_deidentification.pictures import draw_outlines
 from ultrasound_deidentification.reel import Reel, Replaced
 from ultrasound_deidentification.session import MayBeAName
 from ultrasound_deidentification.who_is_who import PRIVATE_FOLDER, written_path
 
 SMALL = 420  # pixels: the longer side of a file among all others
-YELLOW = "#ffd84d"  # of the border around what is kept, as `--keep` in app.css
+YELLOW = (255, 216, 77)  # of the border around what is kept, as `--keep` in app.css
 TRIES = 3  # to open a file that another request closes meanwhile
 SLOWEST, FASTEST = 5, 30  # frames per second in which a video plays, whatever its header says
 
@@ -161,7 +160,7 @@ class CleanPage(Page):
         if not item.undecided:
             shape, corners = small.shape[:2], item.corners  # once, because they can change meanwhile
             corners = corners and resized(corners, item.shape, shape)
-            small = draw_outlines(small, area_pixels(corners, shape), YELLOW)
+            small = _with_border(small, area_pixels(corners, shape))
         return File(cv2.imencode(".jpg", small[..., ::-1], [cv2.IMWRITE_JPEG_QUALITY, 84])[1].tobytes(), "image/jpeg")
 
     @reads
@@ -530,8 +529,16 @@ def _in_our_words(text: str = "This file cannot be displayed: {}. It cannot be a
     # The text of an error could quote the file or its name, so only `reason` speaks of it
     try:
         yield
-    except Exception as error:  # noqa: BLE001 - damaged files fail in many ways
+    except Exception as error:  # damaged files fail in many ways
         raise DataError(text.format(reason(error))) from None
+
+
+def _with_border(picture: np.ndarray, area: np.ndarray) -> np.ndarray:
+    """An RGB picture with a line around an area, bool (H, W)."""
+    # Drawing the area as a smooth surface and cutting it at one half avoids a staircase
+    surface = cv2.GaussianBlur(area.astype(np.float32), (0, 0), max(area.shape) / 260)
+    contours, _ = cv2.findContours((surface > 0.5).astype(np.uint8), cv2.RETR_CCOMP, cv2.CHAIN_APPROX_NONE)
+    return cv2.polylines(picture.copy(), contours, True, YELLOW, 2, cv2.LINE_AA)
 
 
 def _plain(corners: Corners | None) -> dict[str, list[float]] | None:

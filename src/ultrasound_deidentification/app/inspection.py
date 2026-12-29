@@ -46,7 +46,7 @@ def _values(ds: Dataset) -> dict[str, str]:
         try:
             element = ds[tag]
             keyword, value = element.keyword, "" if element.is_empty else _in_words(element)
-        except Exception:  # noqa: BLE001 - a value that cannot be read is still there
+        except Exception:  # a value that cannot be read is still there
             keyword, value = "", "not readable"
         name = _name(tag, keyword)
         if name in (PRIVATE, DRAWINGS):

@@ -13,11 +13,12 @@ import pytest
 from ultrasound_deidentification.app.gallery import GROUPS, Gallery
 from ultrasound_deidentification.app.start import StartPage
 from ultrasound_deidentification.files import DataError
+from ultrasound_deidentification.names import shown_name
 
 
-def image(path: Path, level: int = 90, shape: tuple[int, int] = (96, 128)) -> Path:
+def image(path: Path, shape: tuple[int, int] = (96, 128)) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
-    cv2.imwrite(str(path), np.full(shape, level, np.uint8))
+    cv2.imwrite(str(path), np.full(shape, 90, np.uint8))
     return path
 
 
@@ -40,8 +41,8 @@ def datasets(tmp_path):
 
 def test_every_image_is_listed_under_its_folder(datasets):
     found = Gallery(datasets).in_words()
-    assert found["total"] == 6 and [group["name"] for group in found["groups"]] == ["liver", "nerve"]
-    assert found["groups"][0]["images"] == [[i, f"liver/images/patient{i}.png"] for i in range(3)]
+    assert found["total"] == 6 and [group["name"] for group in found["groups"]] == ["liver", "folder 2 (***)"]
+    assert found["groups"][0]["images"] == [[i, f"file {i + 1} (***.png)"] for i in range(3)]
 
 
 def test_a_folder_alone_needs_no_heading(datasets):
@@ -63,8 +64,7 @@ def test_large_images_are_sent_small(tmp_path):
 
 
 def test_names_of_original_scans_stay_hidden(raw_scans):
-    open_names = [name for group in Gallery(raw_scans).in_words()["groups"] for _, name in group["images"]]
-    assert "echo_a4c.dcm" in " ".join(open_names)
+    open_names = [path.name for path in raw_scans.rglob("*") if path.is_file()]
     page = StartPage(raw_scans)
     found = page.gallery(str(raw_scans))
     names = [name for group in found["groups"] for _, name in group["images"]]
@@ -129,7 +129,7 @@ def test_no_picture_stays_in_memory_when_another_page_takes_over(raw_scans):
 
 
 def test_an_empty_folder_shows_nothing(tmp_path):
-    assert Gallery(tmp_path).in_words() == {"number": Gallery(tmp_path).number - 1, "folder": tmp_path.name} | {
+    assert Gallery(tmp_path).in_words() == {"number": Gallery(tmp_path).number - 1, "folder": shown_name(tmp_path)} | {
         "total": 0,
         "groups": [],
     }

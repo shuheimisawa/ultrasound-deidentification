@@ -13,7 +13,7 @@
 </head>
 <body class="review">
 <noscript class="no-scripts">This page does not work in this browser. It needs JavaScript and a current version of Chrome, Edge, Firefox or Safari.</noscript>
-<svg width="0" height="0" class="aside" aria-hidden="true"><filter id="faint-text" color-interpolation-filters="sRGB"><feComponentTransfer><feFuncR type="gamma" exponent="0.4"/><feFuncG type="gamma" exponent="0.4"/><feFuncB type="gamma" exponent="0.4"/></feComponentTransfer></filter></svg>
+<svg width="0" height="0" aria-hidden="true"><filter id="faint-text" color-interpolation-filters="sRGB"><feComponentTransfer><feFuncR type="gamma" exponent="0.4"/><feFuncG type="gamma" exponent="0.4"/><feFuncB type="gamma" exponent="0.4"/></feComponentTransfer></filter></svg>
 
 <header>
   <h1>De-identification</h1>
@@ -29,7 +29,7 @@
 
 <div id="bar">
   <div class="start">
-    <div id="how-many" class="choice" role="toolbar" aria-label="Files per view">
+    <div class="choice" role="toolbar" aria-label="Files per view">
       <button id="one" type="button" title="One file per view (G)">One</button>
       <button id="six" type="button" title="Six files per view (G)">Six</button>
       <button id="all" type="button" title="Overview of all files (A)">All</button>
@@ -56,14 +56,14 @@
   <div id="pair">
     <div class="pane" id="before-pane">
       <div class="title"><h2>Original</h2><button id="fit-alone" class="link" type="button" title="Fit image to window (0)">Fit</button></div>
-      <div id="stage" class="grab" tabindex="0" role="group" aria-label="Original image. Pixels outside the yellow line are removed."></div>
+      <div id="stage" tabindex="0" role="group" aria-label="Original image. Pixels outside the yellow line are removed."></div>
     </div>
     <div class="pane" id="after-pane">
       <div class="title"><h2>Result</h2></div>
-      <div id="result" class="grab" role="img" aria-label="Image in the new file"></div>
+      <div id="result" role="img" aria-label="Image in the new file"></div>
     </div>
   </div>
-  <section id="film" class="quiet-tip" aria-label="Frames">
+  <section id="film" aria-label="Frames">
     <button id="play" class="icon" type="button" title="Play or pause (Space)" aria-label="Play or pause"><svg class="icon"><use href="icons.svg#play"/></svg></button>
     <div id="frame-now"><b></b><span class="quiet"></span></div>
     <canvas id="timeline" tabindex="0" role="slider" aria-label="Frame"></canvas>
@@ -103,7 +103,7 @@
   </section>
   <section class="of-one">
     <h2>Metadata<button id="inspect" class="link" type="button" aria-expanded="false" title="Every field of the new file (I)">Inspect</button></h2>
-    <p id="inspect-says" class="quiet">Every field of the new file, before it is saved.</p>
+    <p class="quiet">Every field of the new file, before it is saved.</p>
   </section>
   <section class="of-one">
     <h2>Region<button id="region-edit" class="link" type="button" aria-expanded="false" aria-controls="region">Edit</button></h2>

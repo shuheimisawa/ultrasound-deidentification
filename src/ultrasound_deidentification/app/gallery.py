@@ -44,12 +44,11 @@ class Entry:
 
 
 class Gallery:
-    """The images in `folder` and in the folders inside it. `hides_names`: the names of files and folders may name
-    patients."""
+    """The images in `folder` and in the folders inside it. Their names are hidden, because they may name patients."""
 
-    def __init__(self, folder: Path, hides_names: bool = False):
+    def __init__(self, folder: Path):
         self.number = next(_numbers)  # in every address: the browser would show the picture of the last folder again
-        self.folder, self.hides_names = folder, hides_names
+        self.folder = folder
         self.entries, self.total = _entries(folder)
         self._opening = threading.Lock()
         self._opened = lru_cache(1)(self._read)
@@ -58,11 +57,10 @@ class Gallery:
         """What the page needs to show everything."""
         by_group = groupby(enumerate(self.entries), lambda pair: pair[1].group)
         groups = [
-            {"name": self._heading(name, number), "images": [[i, self._name(i)] for i, _ in entries]}
+            {"name": self._heading(name, number), "images": [[i, label(entry.path, i + 1)] for i, entry in entries]}
             for number, (name, entries) in enumerate(by_group, 1)
         ]
-        folder = shown_name(self.folder) if self.hides_names else self.folder.name
-        return {"number": self.number, "folder": folder, "total": self.total, "groups": groups}
+        return {"number": self.number, "folder": shown_name(self.folder), "total": self.total, "groups": groups}
 
     def small(self, i: int) -> File:
         """An image among the others. Of a video, the frame in the middle."""
@@ -107,12 +105,8 @@ class Gallery:
 
     def _heading(self, group: str, number: int) -> str:
         """The name of a folder inside. If something in it is hidden, its number tells it from the others."""
-        shown = shown_name(Path(group)) if self.hides_names else group
+        shown = shown_name(Path(group))
         return group if shown == group else f"folder {number} ({shown})"
-
-    def _name(self, i: int) -> str:
-        path = self.entries[i].path
-        return label(path, i + 1) if self.hides_names else path.relative_to(self.folder).as_posix()
 
 
 @contextmanager

@@ -23,8 +23,8 @@ uv run --group full pytest -n 4
 TEST_BROWSER=firefox uv run --group full pytest -n 4 tests/test_*_in_browser.py
 ```
 
-Run them before a commit. The workflow in `.github/workflows` does the same on Linux, Windows and macOS, but is switched
-off while the repository is private.
+Run them before a commit. The workflow in `.github/workflows` runs them on Linux, Windows and macOS, and those in a browser
+on Linux, but is switched off while the repository is private.
 
 ## Code structure
 
@@ -32,8 +32,8 @@ off while the repository is private.
 work in the background, the rules that the code enforces with their tests, and the list of modules.
 
 **Dependencies point one way.** No module imports itself through others, and `config.py` imports no other module. The
-program needs numpy, OpenCV, Pillow, pydicom, python-gdcm and nibabel; only the optional use of a graphics card needs
-ONNX Runtime. `tests/test_structure.py` checks these rules.
+program needs numpy, OpenCV, Pillow, pydicom, python-gdcm and nibabel. OpenVINO and ONNX Runtime make it faster, and it
+works without them. `tests/test_structure.py` checks these rules.
 
 **Module paths are part of the interface.** The README and the command line name modules by their path. The names in
 use are listed in `tests/test_structure.py`. Names with a leading underscore, and the modules `_slicer` and `_models`,

@@ -428,7 +428,7 @@ def people(source: Dataset) -> tuple[str, str]:
                     (patient if re.match("Patient|OtherPatient|Responsible", element.keyword) else others).append(
                         str(element.value or "")
                     )
-            except Exception:  # noqa: BLE001 - this field is damaged, and the others still say who it is
+            except Exception:  # this field is damaged, and the others still say who it is
                 continue
 
     look(source)
@@ -440,7 +440,7 @@ def scanner_names(source: Dataset) -> tuple[dict[str, str], list[str]]:
     try:
         fields = [each for each in source.iterall() if each.value and (each.VR == "PN" or each.keyword in PLACES)]
         known = [str(each.value) for each in fields]
-    except Exception:  # noqa: BLE001 - a damaged field somewhere: there may be names that cannot be compared
+    except Exception:  # a damaged field somewhere: there may be names that cannot be compared
         known = None
     kept, refused = {}, []
     for keyword in (OPTIONS[MAKER].fields[0], OPTIONS[MODEL].fields[0]):

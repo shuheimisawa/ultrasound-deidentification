@@ -12,7 +12,7 @@ import json
 import re
 import time
 import unicodedata
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -167,14 +167,14 @@ def why_not(text: str, known: Iterable[str] = ()) -> str:
     return ""
 
 
-def checked(groups: Groups, known: Sequence[str] = ()) -> Groups:
+def checked(groups: Groups) -> Groups:
     """The same groups without empty ones and doubles. A DataError if one of the texts must not be a label."""
     result: Groups = {}
     for group, labels in groups.items():
         group = " ".join(str(group).split())
         there = next((each for each in result if tidy(each) == tidy(group)), group)
         for text in (group, *(texts := [neat(label) for label in labels])):
-            if reason := why_not(text, known):
+            if reason := why_not(text):
                 raise DataError(f"The list of labels was not accepted. {reason}")
         kept = result.setdefault(there, [])
         for text in texts:

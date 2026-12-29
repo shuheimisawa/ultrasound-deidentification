@@ -26,7 +26,7 @@ The networks are part of the package, so it works without an internet connection
 | [Common Carotid Artery Ultrasound Images](https://doi.org/10.17632/d4xt63mgjm.1) | 268 | Momot, 2022 | CC BY 4.0 |
 | [BiElast-CTS](https://doi.org/10.6084/m9.figshare.32316171) | 147 | Mohebbi, 2026 | CC BY 4.0 |
 | [CMB-LCA](https://doi.org/10.7937/3CX3-S132), [CMB-MEL](https://doi.org/10.7937/GWSP-WH72), [CMB-CRC](https://doi.org/10.7937/DJG7-GZ87), [CMB-BRCA](https://doi.org/10.7937/dx22-8j71), [CPTAC-PDA](https://doi.org/10.7937/K9/TCIA.2018.SC20FO18), [CPTAC-UCEC](https://doi.org/10.7937/K9/TCIA.2018.3R3JUISW), [CPTAC-AML](https://doi.org/10.7937/TCIA.2019.B6FOE619), [CPTAC-STAD](https://doi.org/10.7937/jw9a-8k71), [VAREPOP-APOLLO](https://doi.org/10.7937/ghkn-md15): color Doppler, spectral Doppler and B-mode images of 35 patients, and combined frames of 39 cine loops | 1,408 | See [region detection](#region-detection) | CC BY 4.0 |
-| Figures of 1,392 case reports in [PubMed Central](https://pmc.ncbi.nlm.nih.gov/tools/openftlist/): echocardiography, spectral Doppler and M-mode, many with an ECG curve, calipers, arrows and labels | 2,189 | See the [list of articles](../../../docs/training_case_reports.csv) | CC BY, version 2.0 to 4.0, as listed |
+| Figures of 1,392 case reports in [PubMed Central](https://pmc.ncbi.nlm.nih.gov/tools/openftlist/): echocardiography, spectral Doppler and M-mode, many with an ECG curve, calipers, arrows and labels | 2,189 | See the [list of articles](training_case_reports.csv) | CC BY, version 2.0 to 4.0, as listed |
 | [B-mode-and-CEUS-Liver](https://doi.org/10.7937/TCIA.2021.v4z7-tc39), 79 patients | 722 | Eisenbrey, Lyshchik and Wessner, 2021, The Cancer Imaging Archive | CC BY 4.0 |
 | [NInFEA](https://doi.org/10.13026/c4n5-3b04), fetal spectral Doppler | 60 | Pani et al., 2020, PhysioNet | Open Data Commons Attribution License 1.0 |
 | [Impact of pulsed-wave-Doppler velocity-envelope extraction techniques](https://doi.org/10.17632/pg2djw3sjc.1), fetal spectral Doppler | 43 | Sulas et al., 2021 | CC BY 4.0 |
@@ -219,7 +219,7 @@ sees is never written down as text.
 
 | Source of the backgrounds | Images | Authors | License |
 |---|---:|---|---|
-| Figures of 1,211 case reports in [PubMed Central](https://pmc.ncbi.nlm.nih.gov/tools/openftlist/) | 1,947 | See the [list of articles](../../../docs/training_case_reports.csv) | CC BY, version 2.0 to 4.0, as listed |
+| Figures of 1,211 case reports in [PubMed Central](https://pmc.ncbi.nlm.nih.gov/tools/openftlist/) | 1,947 | See the [list of articles](training_case_reports.csv) | CC BY, version 2.0 to 4.0, as listed |
 | [A Pulmonary Ultrasound Dataset for Tumor Segmentation and Classification](https://doi.org/10.6084/m9.figshare.32672274) | 900 | Wang, 2026 | CC BY 4.0 |
 | [Ultrasound Benchmark Dataset for Automatic Segmentation of Endometriotic Lesions](https://doi.org/10.6084/m9.figshare.31927908) | 700 | Liu et al., 2026 | CC0 1.0 |
 | [GastricUS-Seg](https://doi.org/10.6084/m9.figshare.34033485) | 500 | Zhao et al., 2026 | CC BY 4.0 |

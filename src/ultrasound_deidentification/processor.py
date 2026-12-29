@@ -53,7 +53,7 @@ def run(model: Path, picture: np.ndarray, example: Callable[[], np.ndarray]) -> 
             found = _ready[model](picture)
         if np.isfinite(found).all():
             return found
-    except Exception:  # noqa: BLE001 - whatever is wrong with it, OpenCV can do it
+    except Exception:  # whatever is wrong with it, OpenCV can do it
         pass
     turn_off()
     return None

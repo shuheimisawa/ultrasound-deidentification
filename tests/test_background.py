@@ -259,8 +259,8 @@ def test_ending_early_opens_no_more_files_and_loses_no_decision(scans, held, mon
             thread.join(PATIENCE)
             assert not thread.is_alive()
     assert len(opened) < 20 and not session.is_complete
-    assert load_files(scans).items[0].source == session.items[0].source
     again = load_files(scans)
+    assert again.items[0].source == session.items[0].source
     again.remember_decisions()
     assert again.items[0].status == SKIPPED
 

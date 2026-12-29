@@ -74,7 +74,7 @@ class FolderPage(Page):
     @changes
     def gallery(self, folder: str) -> dict:
         """Every image in a folder of original scans, whose names may name patients."""
-        self._gallery = Gallery(existing_folder(folder), hides_names=True)
+        self._gallery = Gallery(existing_folder(folder))
         return self._gallery.in_words()
 
     @reads

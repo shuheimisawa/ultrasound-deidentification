@@ -554,7 +554,6 @@ function showDecision() {
 /** Next to the title: how many files are still to come. Behind a button: which cannot be used, and what else there is to
  * know. */
 function showRest() {
-  document.body.classList.toggle("single", files.length === 1 && !problems.length && !notes.length && complete);
   const isBusy = !complete && (toCome || isSearching());
   get("coming").hidden = !isBusy;
   get("coming").replaceChildren(

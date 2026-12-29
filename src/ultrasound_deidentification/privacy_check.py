@@ -217,16 +217,15 @@ Searched = dict[tuple[str, str], list[tuple[str, str]]]
 def find_patient_details(
     folder: str | Path,
     progress: Callable[[int, int], None] | None = None,
-    known_folders: Iterable[str] = (),
     search_text: bool = True,
     searched: Searched | None = None,
     numbers: dict[str, int] | None = None,
 ) -> Findings:
     """Search every file of a folder for residual identifiers, hidden files included.
 
-    The values themselves are never shown. Finding nothing is not proof that there is nothing. `known_folders`: folder
-    names that a person has chosen, such as the classes. `search_text`: whether the network looks for text in the
-    images, which is pointless where text stays on purpose. Everything else is searched all the same.
+    The values themselves are never shown. Finding nothing is not proof that there is nothing. `search_text`:
+    whether the network looks for text in the images, which is pointless where text stays on purpose. Everything else is
+    searched all the same.
 
     `searched` remembers what this network found in which content, for the next time: who corrects one of 20,000 files
     and saves again does not wait for the search of the others. Names, headers and tables are searched every time.
@@ -236,7 +235,7 @@ def find_patient_details(
     """
     root = Path(folder).resolve()
     inside = look_into(root)
-    files, known = inside.files, {name.lower() for name in known_folders}
+    files = inside.files
 
     def check(number: int | None, path: Path) -> list[Finding]:
         if numbers is not None:
@@ -249,7 +248,7 @@ def find_patient_details(
                 return found
             for what, where in _details(path, search_text, searched):
                 found.append(Finding(named, what, where, path))
-        except Exception as error:  # noqa: BLE001 - keep what was found before the file became unreadable
+        except Exception as error:  # keep what was found before the file became unreadable
             why = reason(error) if isinstance(error, FileProblem) else ""
             found.append(
                 Finding(named, "files that could not be read completely and were not fully searched", why, path)
@@ -261,8 +260,7 @@ def find_patient_details(
         (
             Finding(named, "folder names with words or numbers that may identify a patient", path=path)
             for named, path in folders
-            if path.name.lower() not in known
-            and not _folder_passes(path.name, "" if path.parent == root else path.parent.name)
+            if not _folder_passes(path.name, "" if path.parent == root else path.parent.name)
         ),
         search_text,
     )
@@ -634,7 +632,7 @@ def field_names(ds: Dataset) -> set[str]:
     for tag in [*getattr(ds, "file_meta", {}).keys(), *ds.keys()]:
         try:
             empty = not tag.is_private and _element(ds, tag).is_empty
-        except Exception:  # noqa: BLE001 - a value that cannot be read is still there
+        except Exception:  # a value that cannot be read is still there
             empty = False
         if not empty:
             found.add(_name(tag, keyword_for_tag(tag)))
@@ -681,7 +679,7 @@ def _contents(root: Path) -> Contents:
             continue
         try:
             ds = pydicom.dcmread(path, stop_before_pixels=True)  # the pixels are described by the row Image
-        except Exception:  # noqa: BLE001 - not written by this tool, or damaged since
+        except Exception:  # not written by this tool, or damaged since
             other_files["other"] += 1
             continue
         dicom += 1

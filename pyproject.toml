@@ -37,7 +37,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# An NVIDIA graphics card runs the two networks, see graphics.py. About 2.3 GB
+# An NVIDIA graphics card runs the networks for the region and the text, see graphics.py. About 2.3 GB
 gpu = [
     "onnxruntime-gpu[cuda,cudnn]>=1.32 ; python_version >= '3.11' and platform_machine == 'x86_64' and sys_platform == 'linux'",
     "onnxruntime-gpu[cuda,cudnn]>=1.32 ; python_version >= '3.11' and platform_machine == 'AMD64' and sys_platform == 'win32'",
@@ -52,7 +52,6 @@ ultrasound-deidentification = "ultrasound_deidentification.__main__:main"
 
 [dependency-groups]
 dev = [
-    "matplotlib>=3.10",  # for its fonts only, in tests/test_text_search.py and scripts/measure_text_search.py
     "pytest>=8.0",
     "pytest-xdist>=3.6",
     "ruff>=0.17",

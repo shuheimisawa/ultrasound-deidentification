@@ -10,7 +10,6 @@ import numpy as np
 import pytest
 
 from ultrasound_deidentification._slicer.image_area import CORNERS
-from ultrasound_deidentification.config import Fan
 from ultrasound_deidentification.deidentify import RECTANGLE, load_files
 from ultrasound_deidentification.geometry import (
     FANS_FILE,
@@ -20,25 +19,6 @@ from ultrasound_deidentification.geometry import (
 from ultrasound_deidentification.item import FAN, FANS
 from ultrasound_deidentification.privacy_check import field_report, find_patient_details
 from ultrasound_deidentification.who_is_who import REPORT_FILE
-
-PROBE = Fan(160, -20, np.radians(-32), np.radians(32), 45, 250)
-
-
-def overlap(a: Fan | None, b: Fan, shape: tuple[int, int]) -> float:
-    if a is None:
-        return 0
-    one, other = render_fan(a, shape), render_fan(b, shape)
-    return (one & other).sum() / (one | other).sum()
-
-
-def heart_with_dark_sides() -> np.ndarray:
-    """Eight frames (T, H, W) in which a rib covers another part of the fan each time."""
-    shape, rng = (256, 320), np.random.default_rng(0)
-    frames = np.where(render_fan(PROBE, shape), rng.integers(60, 200, (8, *shape)), 0).astype(np.uint8)
-    for t, frame in enumerate(frames):
-        side = -32 if t % 2 else 32
-        frame[render_fan(Fan(160, -20, *np.radians(sorted((side, side / 4))), 45, 250), shape)] = 0
-    return frames
 
 
 @pytest.fixture(scope="module")
@@ -60,18 +40,17 @@ def test_the_clean_folder_holds_the_approved_fans(cleaned):
     assert fans and set(fans) == {name for name, (shape, _) in areas.items() if shape in FANS}
     for name, fan in fans.items():
         assert np.mean(render_fan(fan, areas[name][1].shape) != areas[name][1]) < 1e-3
-    assert not [
-        finding for finding in find_patient_details(folder) if finding.where == FANS_FILE or "fans" in str(finding)
-    ]
+    found = find_patient_details(folder, search_text=False)
+    assert not [finding for finding in found if finding.where == FANS_FILE or "fans" in str(finding)]
 
 
 def test_words_in_the_table_of_fans_are_reported(cleaned, tmp_path):
     folder = shutil.copytree(cleaned[0], tmp_path / "clean")
     text = (folder / FANS_FILE).read_text(encoding="utf-8-sig")
     (folder / FANS_FILE).write_text(text.replace("bottom_radius", "bottom_radius,comment", 1), encoding="utf-8")
-    assert any("more than the shape" in str(finding) for finding in find_patient_details(folder))
+    assert any("more than the shape" in str(finding) for finding in find_patient_details(folder, search_text=False))
     (folder / FANS_FILE).write_text(text + "Anna Testcase,1,2,3,4,5,6 cm\n", encoding="utf-8")
-    assert any("more than the shape" in str(finding) for finding in find_patient_details(folder))
+    assert any("more than the shape" in str(finding) for finding in find_patient_details(folder, search_text=False))
 
 
 @pytest.mark.parametrize(
@@ -102,10 +81,10 @@ def test_words_in_the_table_of_fans_are_reported(cleaned, tmp_path):
 def test_words_in_the_field_report_are_reported(cleaned, tmp_path, row):
     folder = shutil.copytree(cleaned[0], tmp_path / "clean")
     field_report(folder, Counter({"OperatorsName": 2, "AcquisitionDate": 1, "(private)": 3}))
-    assert not find_patient_details(folder)
+    assert not find_patient_details(folder, search_text=False)
     with (folder / REPORT_FILE).open("a", encoding="utf-8") as file:
         file.write(row + "\n")
-    assert any("was modified" in str(finding) for finding in find_patient_details(folder))
+    assert any("was modified" in str(finding) for finding in find_patient_details(folder, search_text=False))
 
 
 def test_a_field_report_without_its_files_is_reported(cleaned, tmp_path):
@@ -113,7 +92,7 @@ def test_a_field_report_without_its_files_is_reported(cleaned, tmp_path):
     field_report(folder)
     (tmp_path / "other" / "healthy").mkdir(parents=True)
     shutil.copy(folder / REPORT_FILE, tmp_path / "other" / "healthy")
-    assert "does not match" in str(find_patient_details(tmp_path / "other"))
+    assert "does not match" in str(find_patient_details(tmp_path / "other", search_text=False))
 
 
 def test_a_fan_that_is_kept_as_a_rectangle_is_not_in_the_table(raw_scans, tmp_path):

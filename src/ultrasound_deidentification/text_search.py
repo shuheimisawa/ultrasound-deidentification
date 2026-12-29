@@ -136,7 +136,7 @@ class _Networks:
         *_, function, part, result = first
         try:
             result.set_result(function(part))
-        except Exception as error:  # noqa: BLE001 - reported by the caller of this part
+        except Exception as error:  # reported by the caller of this part
             result.set_exception(error)
 
 

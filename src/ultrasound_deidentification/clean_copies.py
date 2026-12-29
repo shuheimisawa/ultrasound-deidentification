@@ -913,7 +913,7 @@ def _write_all(
             if before and before["written_as"] == written_as and stamp(item.source) == item._stamp:
                 return None, written_as, _as_written(item, out_dir / item.new_file, about)
             return copy, written_as, _write(item, copy, about)
-        except Exception as error:  # noqa: BLE001 - one bad file must not stop the others
+        except Exception as error:  # one bad file must not stop the others
             return copy, written_as, error
 
     # In random order, because the times of the new files would show the order of the old names

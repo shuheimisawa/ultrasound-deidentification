@@ -92,7 +92,7 @@ class Reel:
             self._came(frames, is_whole=True)
         except Closed:
             pass
-        except Exception as error:  # noqa: BLE001 - damaged files fail in many ways
+        except Exception as error:  # damaged files fail in many ways
             with self._news:
                 self._error = error
                 self._news.notify_all()

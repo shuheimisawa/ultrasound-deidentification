@@ -5,7 +5,6 @@
   color-scheme: light;
   --ground: #f5f5f5; --panel: #fff; --raised: #f5f5f5; --higher: #e6e6e6; --line: #dedede;
   --ink: #111; --quiet: #5c5c5c; --good: #111; --keep: #ffd84d; --bad: #111;
-  --second: #c2560c;
   font: 13px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
 /* `main`: areas, `on-main`: words on them, `word`: words on white */
@@ -14,18 +13,17 @@ body { accent-color: var(--word); }
 * { box-sizing: border-box; margin: 0; }
 [hidden] { display: none !important; }
 body { background: var(--ground); color: var(--ink); user-select: none; -webkit-user-select: none; }
-h1 { font-size: 15px; font-weight: 600; }
-h2 { font-size: 12px; font-weight: 600; color: var(--quiet); margin-bottom: 8px; }
+h2 { font-weight: 600; }
 .quiet { color: var(--quiet); }
 
 .icon { display: block; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 button, select, input:not([type]) , input[type=text] {
-  font: inherit; color: inherit; background: var(--raised); border: 1px solid transparent; border-radius: 2px; padding: 6px 11px;
+  font: inherit; color: inherit; background: var(--raised); border: 1px solid transparent; border-radius: 2px;
 }
 button { cursor: pointer; transition: background 120ms, opacity 120ms; white-space: nowrap; }
 button:hover:not(:disabled) { background: var(--higher); }
 button:disabled { opacity: 0.38; cursor: default; }
-button.main { background: var(--main); color: var(--on-main); font-weight: 600; }
+button.main { background: var(--main); color: var(--on-main); }
 button.main:hover:not(:disabled) { background: color-mix(in srgb, var(--main), #808080 20%); }
 button.icon { padding: 5px; background: none; width: auto; height: auto; }
 :focus-visible { outline: 2px solid var(--word); outline-offset: 1px; }
@@ -33,8 +31,8 @@ input[type=range] { width: 100%; cursor: pointer; height: 16px; }
 
 header { grid-area: top; display: flex; align-items: center; gap: 10px; height: 64px; padding: 0 24px; background: var(--panel); border-bottom: 1px solid var(--ink); }
 /* The left end is the same on every page and stays where it is, so that people can go back and forth between the steps */
-header > :is(b, h1) { margin-right: 22px; font-size: 15px; line-height: 24px; font-weight: 700; }
-#way { display: flex; gap: 24px; align-self: stretch; padding: 0; list-style: none; font-size: 15px; line-height: 24px; color: var(--quiet); }
+header > :is(b, h1) { margin-right: 22px; font-size: 15px; font-weight: 700; }
+#way { display: flex; gap: 24px; align-self: stretch; padding: 0; list-style: none; color: var(--quiet); }
 #way li { display: flex; align-items: center; }
 #way [aria-current] { color: var(--ink); font-weight: 500; box-shadow: inset 0 -3px var(--ink); }
 #way button, #way button:hover:not(:disabled) { height: 100%; padding: 0; background: none; border-width: 0; }
@@ -53,13 +51,9 @@ progress:indeterminate::-webkit-progress-bar { background: transparent; }
 @keyframes runs { from { background-position: 125% 0; } to { background-position: -25% 0; } }
 
 /* A choice of a few: one is pressed */
-.choice { display: flex; gap: 2px; padding: 2px; background: var(--raised); border-radius: 2px; }
-.choice button { flex: 1; display: flex; gap: 6px; align-items: center; justify-content: center; padding: 5px 8px; background: none; border-radius: 2px; }
-.choice button[aria-pressed=true], .choice button[aria-pressed=true]:hover:not(:disabled) { background: var(--chosen); color: var(--on-chosen); }
+.choice { display: flex; border-radius: 2px; }
+.choice button { flex: 1; display: flex; gap: 6px; align-items: center; justify-content: center; }
 .choice .icon { width: 17px; height: 17px; }
-.choice + p { margin: 10px 0 0; }
-.choice + .choice { margin-top: 6px; }
-dialog .check { margin: 0 0 9px; }
 dialog pre { white-space: pre-wrap; font: inherit; max-height: 46vh; overflow-y: auto; margin-bottom: 14px; user-select: text; }
 #saved-fields { font: 12px/1.5 ui-monospace, monospace; }  /* columns */
 dialog .buttons { justify-content: flex-end; margin-top: 16px; }
@@ -67,11 +61,10 @@ dialog .buttons .main { flex: none; }
 dialog.wide { width: min(760px, 92vw); }
 
 .buttons { display: flex; gap: 6px; }
-.buttons + button { margin-top: 6px; }
 .buttons.even button { flex: 1; display: flex; gap: 6px; align-items: center; justify-content: center; }
 .buttons .main { flex: 1; }
-.slider { display: grid; grid-template-columns: 74px 1fr; align-items: center; min-height: 26px; }
-.check { display: flex; gap: 8px; align-items: flex-start; margin-top: 8px; cursor: pointer; }
+.slider { display: grid; align-items: center; }
+.check { display: flex; align-items: flex-start; cursor: pointer; }
 .check input { flex: none; margin: 3px 0 0; }
 
 /* Over the side panel, never over the picture */
@@ -80,7 +73,7 @@ dialog.wide { width: min(760px, 92vw); }
 #message { position: fixed; z-index: 5; right: 12px; bottom: 12px; width: 248px; display: flex; flex-wrap: wrap; align-items: center; gap: 9px; padding: 11px 14px; background: var(--ink); color: #fff; border-radius: 2px; opacity: 0; translate: 0 8px; pointer-events: none; transition: opacity 160ms, translate 160ms; }
 #message.visible { opacity: 1; translate: 0 0; pointer-events: auto; }
 #message span { flex: 1 0 100%; white-space: pre-wrap; max-height: 60vh; overflow-y: auto; }
-#message button { background: rgb(255 255 255 / 18%); color: inherit; padding: 3px 10px; }
+#message button { background: rgb(255 255 255 / 18%); padding: 3px 10px; }
 #message button:hover { background: rgb(255 255 255 / 30%); }
 #message.problem { background: #fff; color: var(--ink); box-shadow: inset 0 0 0 2px var(--ink); font-weight: 500; }
 #message.problem button { background: rgb(0 0 0 / 8%); }
@@ -88,11 +81,9 @@ dialog.wide { width: min(760px, 92vw); }
 
 dialog { margin: auto; width: min(560px, 92vw); padding: 24px 26px; background: var(--panel); color: var(--ink); border: 0; border-radius: 2px; box-shadow: 0 12px 48px rgb(0 0 0 / 26%); }
 dialog::backdrop { background: rgb(0 0 0 / 38%); }
-dialog h2 { font-size: 16px; color: var(--ink); margin-bottom: 14px; }
 dialog dl { display: grid; grid-template-columns: max-content 1fr; gap: 7px 18px; margin-bottom: 18px; }
 dialog dt { color: var(--quiet); }
 dialog p { margin-bottom: 10px; user-select: text; -webkit-user-select: text; }
 dialog form { text-align: right; }
-dialog h3 { font-size: 13px; font-weight: 600; margin-bottom: 9px; }
 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }

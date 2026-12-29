@@ -17,8 +17,8 @@ from ultrasound_deidentification.clean_copies import _approved_as
 from ultrasound_deidentification.deidentify import APPROVED, TO_REVIEW, load_files, load_in_background
 from ultrasound_deidentification.files import DataError
 from ultrasound_deidentification.item import FAILED, SEARCHING, Item
-from ultrasound_deidentification.search import FOUND_FILE, Found, packed, unpacked
-from ultrasound_deidentification.session import DECISIONS_FILE, _black_before
+from ultrasound_deidentification.search import FOUND_FILE, Found, packed
+from ultrasound_deidentification.session import DECISIONS_FILE
 from ultrasound_deidentification.who_is_who import PRIVATE_FOLDER
 
 
@@ -204,9 +204,3 @@ def test_an_approval_with_damaged_marks_does_not_count(named, damage):
     saved.write_text(json.dumps({"a.png": json.loads(saved.read_text())["a.png"] | {"was_black": damage}}))
     again = load_files(named)
     assert again.remember_decisions() == 0 and again.items[0].status == TO_REVIEW
-
-
-def test_text_that_an_earlier_version_saved_as_boxes_is_still_known():
-    saved = _black_before([[2, 3, 5, 9]], (12, 10))
-    black = unpacked(saved, (12, 10))
-    assert black[3:9, 2:5].all() and black.sum() == 18 and _black_before(saved, (12, 10)) == saved

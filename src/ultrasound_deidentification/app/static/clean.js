@@ -51,7 +51,8 @@ let group = null,
 let file = null,
   area = null; // what the server says about it, and the border of the kept part as a path. null while it opens
 let view = "single",
-  sides = { one: "both", six: "result" }, // what is on the screen: "original", "result" or "both"
+  // What is on the screen: "original", "result" or "both". A label is typed on the original, and black in the result
+  sides = { one: "both", six: start.groups ? "both" : "result" },
   shownAt = 0,
   seen = new Set(); // seen: the frames that were on the screen
 
@@ -68,6 +69,7 @@ const several = new Several({
   skip: n => attempt(() => skipOne(n)),
   forLabels: start.groups && { chose: showLabels, hinted, remove: (n, each) => giveLabel({ ...each, on: false }, [n]), panel: null },
 });
+several.turnTo(sides.six);
 const labels = new LabelPanel({
   choose: giveLabel,
   add: addLabel,

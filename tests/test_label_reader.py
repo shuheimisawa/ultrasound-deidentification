@@ -106,6 +106,13 @@ def test_the_header_of_an_image_has_no_labels(line):
         assert label_reader.labels_in(reading, [label for some in groups.values() for label in some]) == [[]], name
 
 
+@pytest.mark.parametrize(
+    "line", ["Effusion?", "? Effusion", "No effusion", "Effusion no", "r/o effusion", "Effusion   -   no"]
+)
+def test_doubt_is_no_finding(line):
+    assert all_of(line, "Effusion", labels=["Effusion", "Consolidation"]) == [None, "Effusion"]
+
+
 def test_a_number_of_a_scale_is_no_time_of_the_clock():
     assert all_of("1:00", "100", "10:00", "1000", labels=["1:00", "10:00"]) == ["1:00", None, "10:00", None]
 

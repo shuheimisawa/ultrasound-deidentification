@@ -12,7 +12,7 @@ import stat
 import threading
 import time
 import zlib
-from collections import Counter, defaultdict
+from collections import Counter
 from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import NamedTuple
@@ -53,7 +53,7 @@ from ultrasound_deidentification.item import (
     brightest_of,
     small_video,
 )
-from ultrasound_deidentification.labels import Groups, Labels, is_standard, look_through, why_not
+from ultrasound_deidentification.labels import UNCLEAR, Groups, Labels, is_standard, takes_one, why_not
 from ultrasound_deidentification.originals import Finding, is_hidden, look_into, quiet, unchanged
 from ultrasound_deidentification.output_folders import RENAMED
 from ultrasound_deidentification.reel import Reel
@@ -111,7 +111,6 @@ class Session:
         self.shifts: dict[str, int] = {}  # original patient -> days by which kept dates move
         self.labels: Labels | None = None  # None: nobody wants any
         self._suggested: dict[int, tuple[tuple, list[Suggestion]]] = {}  # see `suggested`
-        self._declined: set[tuple[int, str, str]] = set()  # what a person took away is not suggested again
         self._shown: tuple[int, Reel] | None = None
         self._unseen: set[int] = set()  # numbers of the files that could not be opened as a whole the last time
         self._decisions: Path | None = None
@@ -424,7 +423,6 @@ class Session:
         if on is True and (reason := self._names_someone(group, label)):  # the list was made without knowing the folder
             raise DataError(reason)
         self.labels.choose(self.items[i]._digest, group, label, on, also)
-        (self._declined.discard if on else self._declined.add)((i, group, label))
 
     @_one_at_a_time
     def new_label(self, group: str, label: str) -> tuple[str, str]:
@@ -452,6 +450,7 @@ class Session:
             self.labels = Labels({group: [*labels] for group, labels in groups.items()})
             if before:
                 self.labels.chosen, self.labels._when = before.chosen, before._when
+                self.labels.declined = before.declined
             if self._decisions:
                 self.labels.remember(self._decisions.parent)
 
@@ -462,8 +461,8 @@ class Session:
     @_one_at_a_time
     def suggested(self, i: int) -> list[Suggestion]:
         """The labels of the list that seem to be typed on the image. The text can be misread, or be that of the image
-        before, so they count only once a person has approved the file with them, see `accept`. A group for which
-        something was chosen has none any more."""
+        before, so they count only once a person has approved the file with them, see `accept`. What a person took away
+        is not suggested again, and a second zone not beside the one that they chose."""
         item = self.items[i]
         if not self.labels or not item._read:
             return []
@@ -478,7 +477,14 @@ class Session:
             # Long on the image can be the name of the patient
             self._suggested[i] = names, [each for each in some if not self._names_someone(*each)]
         chosen = self.labels_of(i)
-        return [each for each in self._suggested[i][1] if each.group not in chosen and (i, *each) not in self._declined]
+
+        def is_open(each: Suggestion) -> bool:
+            there = chosen.get(each.group)
+            if (item._digest, *each) in self.labels.declined:
+                return False
+            return not there or not takes_one(each.group) and each.label not in there and UNCLEAR not in there
+
+        return [*filter(is_open, self._suggested[i][1])]
 
     @_one_at_a_time
     def accept(self, i: int, shown: Iterable[tuple[str, str]]) -> None:
@@ -486,23 +492,16 @@ class Session:
         for each in set(self.suggested(i)) & {Suggestion(*each) for each in shown}:
             self.label(i, *each, also=True)
 
-    @_one_at_a_time
-    def exams(self) -> list[list[int]]:
-        """The numbers of the files of each exam: of one study, or of one patient, or of one folder."""
-        exams: dict[tuple, list[int]] = defaultdict(list)
+    def _refuse_names_as_labels(self) -> None:
+        """A label can have been added before the file of a patient with that name was opened."""
         for i, item in enumerate(self.items):
-            study = item._place.study if item._place else ""
-            nobody = item._patient.startswith("file ")
-            exams[item._patient * (not nobody), study, str(item.source.parent) * (nobody and not study)].append(i)
-        return [*exams.values()]
-
-    @_one_at_a_time
-    def look_through(self, files: Iterable[int]) -> list[str]:
-        """What looks forgotten among the labels of these files. Skipped files do not count."""
-        if not self.labels:
-            return []
-        counts = {self.items[i].number: self.labels_of(i) for i in files if self.items[i].status != SKIPPED}
-        return look_through(self.labels.groups, counts)
+            if item.status == APPROVED and self.labels:
+                for group, labels in self.labels_of(i).items():
+                    if any(self._names_someone(group, label) for label in labels):
+                        raise DataError(
+                            f"A label of file {item.number} could identify a patient: it holds a name, a date or a "
+                            "long number. Remove it from that file, and save again."
+                        )
 
     @_one_at_a_time
     def scanners_to_keep(self, options: Iterable[str]) -> list[str]:
@@ -574,6 +573,7 @@ class Session:
                 "Some files are still being opened, and the assignment of patients depends on them. Wait until all "
                 "files are loaded."
             )
+        self._refuse_names_as_labels()
         if self.unsaved:
             self._save_decisions()
         return clean_copies.export(self, out_dir, keys_dir, folders, progress, frozenset(options))

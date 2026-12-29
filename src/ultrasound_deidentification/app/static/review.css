@@ -93,7 +93,6 @@ kbd { padding: 0 8px; border-radius: 2px; background: var(--higher); color: var(
 .review .chips button[aria-pressed=true], .review .chips button[aria-pressed=true]:hover { background: var(--ink); border-color: var(--ink); color: var(--on-main); font-weight: 500; }
 .review .chips button[aria-pressed=mixed] { border-color: var(--ink); }
 .review .chips :is(.plus, .unclear) { color: var(--quiet); }
-#forgotten:not(:empty) { margin-top: 16px; padding-left: 12px; border-left: 3px solid var(--ink); font-size: 13px; line-height: 20px; }
 
 /* The header of the new file, in place of the pictures */
 #metadata { position: absolute; inset: 0; z-index: 1; overflow: auto; padding: 0 24px 24px; background: var(--panel); outline: none; }

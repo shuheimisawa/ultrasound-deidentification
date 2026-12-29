@@ -13,7 +13,7 @@ a copy written.
 
 *The Setup page. All names in this picture are made up.*
 
-![The Review page: six files at once, with their labels, and one button to approve them all](docs/pictures/review_six.png)
+![The Review page: six files at once, each with its original and its result, their labels, and one button to approve them all](docs/pictures/review_six.png)
 
 ![The Review page: the original with the area that is kept outlined in yellow, the result beside it, and labels](docs/pictures/review.png)
 
@@ -33,9 +33,14 @@ Requires [uv](https://docs.astral.sh/uv/getting-started/installation/), on Linux
 Apple silicon, 14 and later on Intel). No GPU is required.
 
 ```bash
-uv tool install https://github.com/shuheimisawa/ultrasound-deidentification/archive/main.zip    # once
-ultrasound-deidentification                      # opens in the browser
+git clone https://github.com/shuheimisawa/ultrasound-deidentification
+cd ultrasound-deidentification
+uv sync
+uv run ultrasound-deidentification
 ```
+
+The last command starts the app, which opens in the browser. `uv sync` installs exactly the versions of the packages that
+were tested.
 
 **With an NVIDIA graphics card**, 40 test files were opened 4 times and checked 7 times as fast
 ([measurements](docs/measurements.md#processing-time-and-memory)). This needs a GeForce GTX 16, RTX 20 or a later card,
@@ -43,18 +48,25 @@ driver 580 or later, Linux or Windows on a 64-bit Intel or AMD processor, Python
 of 2.3 GB:
 
 ```bash
-uv tool install "ultrasound-deidentification[gpu] @ https://github.com/shuheimisawa/ultrasound-deidentification/archive/main.zip"
-uv sync --extra gpu                              # instead, in a clone of the repository
+uv sync --extra gpu
 ```
 
 The app then uses the card by itself, and says so in the terminal. If the card gives other results than the processor,
 or fails, the processor does the work, and the terminal shows the reason.
 
-Two commands start with a folder:
+**Update.** Close the app, and run in its folder `git pull`, then `uv sync`, or `uv sync --extra gpu` with a graphics
+card. `uv run ultrasound-deidentification --version` says which version is installed.
+
+**Without a clone**, `uv tool install https://github.com/shuheimisawa/ultrasound-deidentification/archive/main.zip`
+installs the command `ultrasound-deidentification` for all folders, with the newest versions of the packages. This needs
+a public repository. Later, the same line with `--reinstall` updates it; without that, the old version stays.
+
+Two commands start with a folder. The first one opens the review and writes `clean_files`. The second one searches any
+folder for residual identifiers, and changes nothing:
 
 ```bash
-ultrasound-deidentification clean my_scans       # review and approval in the browser; writes clean_files
-ultrasound-deidentification check clean_files    # searches any folder for residual identifiers, and changes nothing
+uv run ultrasound-deidentification clean my_scans
+uv run ultrasound-deidentification check clean_files
 ```
 
 For scripts, `check` ends with exit code 2 if it has findings, 0 if it has none and 1 after an error. `--help` lists the

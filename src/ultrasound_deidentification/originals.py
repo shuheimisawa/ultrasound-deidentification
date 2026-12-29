@@ -6,6 +6,7 @@ import contextlib
 import logging
 import math
 import os
+import sys
 import threading
 import warnings
 from collections.abc import Iterator
@@ -45,6 +46,7 @@ BIG_ONES = MEMORY // 8
 # Bytes of the longest recording that is opened at all. While it is read, searched and written, it takes twice as much.
 # Without this limit, the system would end the program in the middle of the work
 LONGEST = MEMORY / 3
+LONGEST_ON_WINDOWS = 260  # letters of a path. It opens no longer one as a rule, and says that there is no such file
 CHANGED = "it was changed after loading. Load the folder again and review the file"
 CHANGING = "it changed while being read. If it is still being copied, wait, and then load the folder again"
 
@@ -317,6 +319,8 @@ def reason(error: Exception) -> str:
     if isinstance(error, PermissionError):
         return "access denied"
     if isinstance(error, FileNotFoundError):
+        if sys.platform == "win32" and len(str(error.filename)) >= LONGEST_ON_WINDOWS:
+            return "its path is too long for Windows. Move the scans to a folder with a short path, such as C:\\scans"
         return "it no longer exists"
     if isinstance(error, MemoryError):
         return "this computer has too little free memory for it. Close other programs, and load the folder again"

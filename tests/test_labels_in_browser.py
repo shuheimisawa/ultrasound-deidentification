@@ -26,6 +26,15 @@ BRIGHT = """([stage, x, y]) => {
   return Math.max(...at.getImageData(0, 0, 3, 3).data.filter((_, k) => k % 4 < 3));
 }"""
 
+# How many yellow pixels a canvas has: only the original has the outline of the area that is kept
+YELLOW = """name => {
+  const canvas = document.querySelector(name);
+  const { data } = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height);
+  let n = 0;
+  for (let k = 0; k < data.length; k += 4) n += data[k] > 180 && data[k + 1] > 140 && data[k + 2] < 110;
+  return n;
+}"""
+
 
 @pytest.fixture
 def folder(raw_scans, tmp_path):
@@ -74,7 +83,7 @@ def test_labels_with_the_mouse(visit, labelled):
     until(page, lambda: all(item.status == APPROVED for item in labelled.items))
     page.locator("#save").click()
     said = page.locator("#saving-labels")
-    expect(said).to_contain_text("1 of 4 approved files labelled, 3 without a label")
+    expect(said).to_contain_text("1 of 4 approved files labelled.")
     expect(said).to_contain_text("Zone: R2")
 
 
@@ -145,6 +154,8 @@ def test_approving_six_at_once_accepts_the_labels_that_are_shown(visit, suggeste
         expect(below(page, at)).to_have_text(text)
         expect(below(page, at)).to_have_class("suggested")
     expect(below(page, 3)).to_have_count(0)  # and nothing is said about it
+    expect(page.locator("#sides [data-side=both]")).to_have_attribute("aria-pressed", "true")
+    assert page.evaluate(YELLOW, ".tile canvas") > 100  # the original is there, to compare its text with the label
     expect(page.locator("#hinted")).to_be_visible()
     below(page, 1).click()  # this one is wrong
     expect(below(page, 1)).to_have_count(0)
@@ -172,9 +183,7 @@ def test_approving_one_file_accepts_the_label_that_is_shown(visit, suggested):
     page.keyboard.press("Enter")
     on_file(page, 1)
     assert suggested.labels_of(0) == {"Zone": ["R3"]}
-    chip(page, "R1").click()
-    expect(chip(page, "R1")).to_have_attribute("aria-pressed", "true")
-    chip(page, "R1").click()  # taken away again
+    chip(page, "R1").click()  # one click takes it away
     expect(chip(page, "R1")).to_have_class("")
     expect(page.locator("#hinted")).to_be_hidden()
     page.wait_for_timeout(300)

@@ -163,12 +163,19 @@ def test_the_processor_goes_on_if_the_card_fails_later(fails, card, monkeypatch)
     assert text_search.text_boxes(picture()) == expected and not graphics.may_be_used()
 
 
-@pytest.mark.parametrize("how", ["no package", "no card", "falls back", "breaks"])
+def test_without_its_packages_the_card_is_not_tried(card, monkeypatch):
+    """The advice to install them is enough. A second message would say that they are not complete."""
+    monkeypatch.setitem(sys.modules, "onnxruntime", None)
+    monkeypatch.setattr(graphics, "find_spec", lambda name: None)
+    heard = []
+    graphics.tell(heard.append)
+    assert text_search.text_boxes(picture()) and not graphics.may_be_used()
+    assert not graphics._begun and not heard
+
+
+@pytest.mark.parametrize("how", ["no card", "falls back", "breaks"])
 def test_without_a_card_the_processor_does_it(how, card, monkeypatch):
-    if how == "no package":
-        monkeypatch.setitem(sys.modules, "onnxruntime", None)
-        monkeypatch.setattr(graphics, "find_spec", lambda name: None)
-    elif how == "no card":
+    if how == "no card":
         card.get_available_providers = lambda: ["CPUExecutionProvider"]
     elif how == "falls back":  # the package does so without an error
         monkeypatch.setattr(Network, "get_providers", lambda self: ["CPUExecutionProvider"])

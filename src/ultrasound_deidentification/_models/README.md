@@ -213,7 +213,7 @@ sees is never written down as text.
 | Architecture | Convolutional network with 0.36 million parameters (1.5 MB), designed for this task. Input: one line of text, 32 pixels high. Output, for every second column: one of 37 letters and digits, a space, a sign, another letter, or nothing. The program then looks for the labels that explain the output best, and suggests none if another text explains it clearly better, or if the line has words that are neither labels nor usual beside them |
 | Authors | This project |
 | Training data | Synthetic text only, on 11,936 sections without text from the public ultrasound images below. No text of a patient, no label of a real image |
-| Performance | 99.2% of neatly typed labels found and 1 of 1,304 wrong; on 700 synthetic screens 86% found, 4 screens with a wrong suggestion; on real images 85 of 96 labels found and 1 of 89 suggestions wrong; on 600 headers without labels 5 wrong suggestions from 15 lists. See [the measurements](../../../docs/measurements.md#suggestion-of-labels) |
+| Performance | 99.1% of neatly typed labels found and 1 of 1,304 wrong; on 700 synthetic screens 85% found, 3 screens with a wrong suggestion; on real images 82 of 96 labels found and 1 of 86 suggestions wrong; on 600 headers without labels 5 wrong suggestions from 15 lists. See [the measurements](../../../docs/measurements.md#suggestion-of-labels) |
 | SHA-256 | `62aec018abad2b126c7c42dee6fde65c90e8ac3a7a52f9f06e174b14e9670b29` |
 | License | Apache 2.0, as the rest of the project |
 
@@ -234,7 +234,7 @@ hold words that sonographers type, zones such as R1, numbers and units, settings
 in 163 typefaces (SIL Open Font License, Ubuntu Font Licence and the typefaces of the operating system), and are cut out
 as the program does it, with neighbours, curves and carets beside them.
 
-**Limits.** A label beside a word that the program does not know, such as "seq R1", is not suggested. l1 with a small l is not suggested for L1, because it looks like 11 in many typefaces. The name of a
+**Limits.** A label beside a word that the program does not know, such as "seq R1", is not suggested. The question mark of "Effusion?" is sometimes overlooked. l1 with a small l is not suggested for L1, because it looks like 11 in many typefaces. The name of a
 measured line or a setting that is spelled like a label, such as R5, is suggested as one. Letters other than A to Z are
 not known; labels in other scripts are never suggested. Tested on synthetic screens and on images of one hospital and of
 case reports.

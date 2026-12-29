@@ -8,6 +8,7 @@ from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 
+from ultrasound_deidentification import __version__
 from ultrasound_deidentification.decoder import leave_no_memory
 from ultrasound_deidentification.files import DataError
 
@@ -38,6 +39,7 @@ def _parser() -> argparse.ArgumentParser:
         "ultrasound-deidentification", description=ABOUT, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.set_defaults(do=_app, begin=False, folder=None, classes="")
+    parser.add_argument("--version", action="version", version=__version__)
     browser = argparse.ArgumentParser(add_help=False)
     for each in (parser, browser):
         each.add_argument(

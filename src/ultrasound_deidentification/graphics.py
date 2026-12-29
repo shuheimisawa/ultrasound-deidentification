@@ -64,7 +64,7 @@ def run(model: Path, picture: np.ndarray, example: Callable[[], np.ndarray]) -> 
 
     `example`: see `prepare`. Several threads can call it at once.
     """
-    if _is_off:
+    if not may_be_used():  # whoever has not installed its packages needs no message that they are not complete
         return None
     if (network := _ready.get(model)) is None:
         prepare(model, example)

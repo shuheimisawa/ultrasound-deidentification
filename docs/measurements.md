@@ -291,23 +291,27 @@ made with 420 synthetic screens without labels and tested on 600 others, with ot
 The side in the title of an exam, such as "US BREAST RT LIMITED", counts as wrong here, because it can be that of another
 image. The 5 come from one text, "Focus Mid". The price is that more labels are missing.
 
+Doubt is no finding: "No effusion", "Effusion no", "r/o effusion" and "? R1" led to no suggestion in 90 renderings each
+(30 typefaces, 3 sizes). The network does not know the question mark, so "Pneumothorax?" was suggested as Pneumothorax in
+7 of 90.
+
 All tests below were repeated with the new rule. They are not unseen any more: after a look at what was wrong and missing
 in them, "1:00" came to need its colon, because 100 on a scale was taken for it, and words such as AO and LUQ were added
 to those that may stand beside a label. In the test with the headers, this removed one wrong suggestion of 1:00.
 
 | Final test | Goal | Outside the scan | On the scan |
 |---|---:|---:|---:|
-| Synthetic screens: labels found | 95% | 84.3% of 1,068, **below the goal** | 89.3% of 355, **below the goal** |
-| Synthetic screens: suggestions that are right | 98% | 99.6% of 904 | 100% of 317 |
-| Real images: labels found | 90% | 72 of 76 | 13 of 20, **below the goal** |
-| Real images: suggestions that are right | 98% | 75 of 76 | 13 of 13 |
+| Synthetic screens: labels found | 95% | 83.3% of 1,068, **below the goal** | 89.0% of 355, **below the goal** |
+| Synthetic screens: suggestions that are right | 98% | 99.7% of 893 | 100% of 316 |
+| Real images: labels found | 90% | 69 of 76 | 13 of 20, **below the goal** |
+| Real images: suggestions that are right | 98% | 72 of 73 | 13 of 13 |
 
 | Final test | Goal | Result |
 |---|---:|---:|
-| Usual spelling, such as R1: found / wrong label | 95% / 0.5% | 99.2% / 1 of 1,304 |
-| Other spelling, such as r 1 or R-1: found / wrong label | 90% / 0.5% | 93.3% / 1 of 1,291 |
+| Usual spelling, such as R1: found / wrong label | 95% / 0.5% | 99.1% / 1 of 1,304 |
+| Other spelling, such as r 1 or R-1: found / wrong label | 90% / 0.5% | 93.1% / 1 of 1,291 |
 | Similar text and names of persons with a suggestion | 1% | 1 of 1,046 |
-| Synthetic screens with a wrong suggestion | 2% | 0.6% of 700 |
+| Synthetic screens with a wrong suggestion | 2% | 0.4% of 700 |
 | Additional time, of that of the text detection | 10% | 9.8% of all files together; still images alone 15.9%, **above the goal** |
 | Additional time for a typical file, two processor threads | 100 ms | 9 ms; 95% of the files below 21 ms |
 
@@ -322,19 +326,19 @@ several in a line, in usual and in other spellings, and with other text in betwe
 | Lung, 8 zones | 96.5% of 144 | 100% of 139 |
 | Lung, 12 zones | 97.8% of 134 | 100% of 131 |
 | Heart | 99.1% of 113 | 100% of 112 |
-| eFAST | 99.2% of 122 | 100% of 121 |
-| Abdomen | 98.4% of 129 | 100% of 127 |
+| eFAST | 98.4% of 122 | 100% of 120 |
+| Abdomen | 97.7% of 129 | 100% of 126 |
 | Kidneys | 95.3% of 129 | 100% of 123 |
 | Aorta | 98.4% of 126 | 100% of 124 |
 | Leg veins | 89.1% of 138 | 100% of 123 |
 | Carotid | 98.5% of 132 | 100% of 130 |
 | Thyroid | 97.9% of 143 | 100% of 140 |
 | Breast | 97.0% of 134 | 100% of 130 |
-| Pelvis | 95.9% of 147 | 100% of 141 |
-| Obstetrics | 96.6% of 116 | 100% of 112 |
+| Pelvis | 95.2% of 147 | 100% of 140 |
+| Obstetrics | 94.8% of 116 | 100% of 110 |
 | Scrotum | 95.8% of 143 | 100% of 137 |
 | Joints | 97.8% of 138 | 100% of 135 |
-| **All** | 96.8% of 1,988 | 100% of 1,925 |
+| **All** | 96.6% of 1,988 | 100% of 1,920 |
 
 The real images are few, so they do not prove 98%. The labels of the synthetic screens stand where sonographers type
 them, among settings, depth scales, measurements and names. `l1` with a small L is not suggested for L1, because it looks

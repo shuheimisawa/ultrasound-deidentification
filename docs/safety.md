@@ -142,11 +142,12 @@ data of any file, and names, dates and long numbers are refused.
 
 ## Rationale for removing all burned-in text
 
-The program detects text but does not read it, so it cannot distinguish a name from a scanner setting. Removing all text
-usually causes little loss: of 1,977 complete DICOM files ([retained region](measurements.md#retained-region)), 831 had
-text inside the region and lost 0.6% of the region (median). Eleven files lost more than 10%, and at most 36%: in all
-of them, labels or measurements lie over the image, which is small in eight. Text may be retained if it is essential to
-the image and contains no identifier.
+The program detects text but does not read it, so it cannot distinguish a name from a scanner setting. Only if labels are
+to be suggested, it compares the text with your list of labels, and removes it all the same. Removing all text usually
+causes little loss: of 1,977 complete DICOM files ([retained region](measurements.md#retained-region)), 831 had text
+inside the region and lost 0.6% of the region (median). Eleven files lost more than 10%, and at most 36%: in all of
+them, labels or measurements lie over the image, which is small in eight. Text may be retained if it is essential to the
+image and contains no identifier.
 
 - **Pixel size and frame rate are preserved without the text**, in the header of a DICOM file. Other settings, such as
   the frequency in MHz, are lost. PNG and AVI files contain no scale: if measurements are required, record the depth

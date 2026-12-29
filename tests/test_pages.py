@@ -54,6 +54,12 @@ def test_all_files_name_the_same_version():
         assert re.search(line, (ROOT / name).read_text(encoding="utf-8"), re.MULTILINE)[1] == __version__, name
 
 
+def test_the_command_says_its_version(capsys):
+    with pytest.raises(SystemExit):
+        _parser().parse_args(["--version"])
+    assert capsys.readouterr().out.strip() == __version__
+
+
 def test_commands_exist():
     commands = [
         shlex.split(line, comments=True)
@@ -61,6 +67,7 @@ def test_commands_exist():
         for block in re.findall(r"```bash\n(.+?)```", page.read_text(encoding="utf-8"), re.DOTALL)
         for line in block.splitlines()
     ]
+    commands = [words[2:] if words[:2] == ["uv", "run"] else words for words in commands]
     ours = [words[1:] for words in commands if words[:1] == ["ultrasound-deidentification"]]
     assert {words[0] for words in ours if words} >= {"clean", "check"}
     for words in ours:

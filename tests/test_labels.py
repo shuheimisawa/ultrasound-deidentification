@@ -21,6 +21,7 @@ from ultrasound_deidentification.app.server import Server
 from ultrasound_deidentification.app.start import StartPage
 from ultrasound_deidentification.deidentify import APPROVED, load_files
 from ultrasound_deidentification.files import DataError
+from ultrasound_deidentification.item import FAILED, SEARCHED
 from ultrasound_deidentification.labels import (
     CHOSEN_FILE,
     LABELS_FILE,
@@ -29,7 +30,6 @@ from ultrasound_deidentification.labels import (
     UNCLEAR,
     Labels,
     checked,
-    look_through,
     neat,
     read_labels,
     read_list,
@@ -247,20 +247,6 @@ def test_a_label_is_saved_at_once_also_before_the_first_decision(labelled, scans
     assert "R2" in (scans / PRIVATE_FOLDER / CHOSEN_FILE).read_text() and not labelled.labels.unsaved
 
 
-def test_what_looks_forgotten_in_an_exam():
-    groups = {"Zone": ["R1", "R2", "R3", "R4"]}
-
-    def of(*zones):
-        return look_through(groups, {n: {"Zone": [zone]} if zone else {} for n, zone in enumerate(zones, 1)})
-
-    assert of("R1", "R2", "R3", "R4") == []
-    assert of("R1", "R2", "", "R4", "R3") == ["No label: file 3."]
-    assert of("R1", "R2", "R2", "R4") == ["R2 is used 2 times: files 2 and 3.", "No file has R3."]
-    assert of(*["R1", "R2", "R3", "R4"] * 3) == []  # three loops of each view are usual
-    assert of("R1", "R1") == []  # and so is an exam of one place
-    assert of(*[""] * 9) == ["No label: files 1, 2, 3, 4, 5, 6 and 3 more."]
-
-
 # ---- the table
 
 
@@ -387,10 +373,55 @@ def test_an_approval_accepts_only_what_was_both_shown_and_suggested(typed):
 
 def test_a_suggestion_that_was_taken_away_does_not_come_back(typed):
     session = with_labels(typed)
+    session.remember_decisions()
     session.label(0, "Zone", "R3", on=False)
     assert session.suggested(0) == [] and session.labels_of(0) == {}
+    session = with_labels(typed)  # the folder is opened again
+    assert session.suggested(0)
+    session.remember_decisions()
+    assert session.suggested(0) == []
+    session.use_labels({"Zone": ["R3"], "Side": ["Left"]})  # also with another list
+    assert session.suggested(0) == []
     session.label(0, "Zone", "R3")
     assert session.labels_of(0) == {"Zone": ["R3"]}
+
+
+def test_a_second_finding_is_still_suggested_but_no_second_zone(typed):
+    session = with_labels(typed, {"Zone": ["R1"], "Finding": ["R3", "Effusion"]})
+    session.label(0, "Finding", "Effusion")
+    assert session.suggested(0) == [("Finding", "R3")]  # what is on the image is not forgotten because of the other one
+    session.label(0, "Finding", UNCLEAR)
+    assert session.suggested(0) == []
+
+
+def test_a_refused_approval_gives_no_labels(typed, tmp_path):
+    shutil.copy(typed / "a.png", typed / "b.png")
+    session = with_labels(typed)
+    with Server(CleanPage(session)) as server:
+        browser = Browser(server)
+        seen = browser.get("facts/0")
+        shown = {"corners": seen["corners"], "stays": [], "labels": [["Zone", "R3"]]}
+        session.items[0].search = FAILED  # it cannot be approved now
+        status, *_ = browser.raw("POST", browser.path + "approve/0", json.dumps(shown).encode())
+        assert status >= 400 and session.labels_of(0) == {} and session.items[0].status != APPROVED
+        session.items[0].search = SEARCHED
+        browser.send("approve/0", **shown)
+        assert session.labels_of(0) == {"Zone": ["R3"]} and session.items[0].status == APPROVED
+
+
+def test_a_label_with_the_name_of_a_patient_who_came_later_is_not_saved(scans, tmp_path, monkeypatch):
+    session = load_files(scans)
+    session.labels = Labels({"Finding": ["Effusion"]})
+    monkeypatch.setattr(session, "_people", tuple)  # the file of this patient is not open yet
+    group, label = session.new_label("Finding", "Testcase")
+    session.label(0, group, label)
+    monkeypatch.undo()
+    session.approve(0)
+    with pytest.raises(DataError, match="A label of file 1 could identify a patient") as error:
+        session.export(tmp_path / "new")
+    assert "Testcase" not in str(error.value) and not list(tmp_path.rglob(LABELS_FILE))
+    session.label(0, group, label, on=False)
+    session.export(tmp_path / "new")
 
 
 def test_only_labels_of_the_list_are_suggested(typed):
@@ -475,7 +506,7 @@ def test_the_page_gives_labels(page):
     session.approve(0)
     session.approve(1)
     said = browser.get("before_saving")["labels"]
-    assert (said["files"], said["without"]) == (1, 1) and said["used"] == [{"group": "Zone", "labels": [["R7", 1]]}]
+    assert said["files"] == 1 and said["used"] == [{"group": "Zone", "labels": [["R7", 1]]}]
 
 
 def test_without_labels_nothing_is_said_about_them(raw_scans, tmp_path):

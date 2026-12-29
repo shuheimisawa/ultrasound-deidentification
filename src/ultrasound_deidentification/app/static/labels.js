@@ -44,7 +44,7 @@ export class LabelPanel {
   }
 
   /**
-   * Show the labels of these files, each as from the server with `labels` and `forgotten`, and with `hinted`: the
+   * Show the labels of these files, each as from the server with `labels`, and with `hinted`: the
    * suggested labels that an approval accepts. `keys`: of several files on the screen, the keys of these. `isHelping`:
    * a suggested label is on the screen, which is explained.
    */
@@ -52,7 +52,7 @@ export class LabelPanel {
     if (!files.length) return; // they are on their way
     this.files = files;
     get("labels-for").replaceChildren(...keys.map(key => make("kbd", {}, String(key))));
-    const isHinted = (group, label) => files.some(({ hinted }) => hinted.some(each => each.group === group && each.label === label));
+    const isHinted = ({ hinted }, group, label) => hinted.some(each => each.group === group && each.label === label);
     get("label-groups").replaceChildren(
       ...this.groups.flatMap(({ name, labels: there, one }) => [
         make("h3", {}, name),
@@ -60,20 +60,26 @@ export class LabelPanel {
           "div",
           { className: "chips", role: "group", ariaLabel: name },
           ...there.map((label, at) => {
-            const having = files.filter(({ labels }) => labels[name]?.includes(label)).length,
-              on = having === files.length;
+            const having = files.filter(({ labels }) => labels[name]?.includes(label)),
+              suggested = files.filter(each => isHinted(each, name, label)),
+              on = having.length + suggested.length === files.length; // then a click takes it away
             const chip = make(
               "button",
               {
                 type: "button",
-                className: isHinted(name, label) ? "suggested" : at === there.length - 1 ? "unclear" : "",
-                title: one && !on && files.some(({ labels }) => labels[name]) ? "Click to replace. Ctrl and click for a second label" : "",
+                className: suggested.length ? "suggested" : at === there.length - 1 ? "unclear" : "",
+                title:
+                  suggested.length && on
+                    ? "Suggested from the image. Click to remove it"
+                    : one && !on && files.some(({ labels }) => labels[name])
+                      ? "Click to replace. Ctrl and click for a second label"
+                      : "",
                 onclick: event =>
                   this.choose({ group: name, label, on: !on, also: event.ctrlKey || event.metaKey || event.shiftKey }),
               },
               label,
             );
-            chip.setAttribute("aria-pressed", on || (having ? "mixed" : false));
+            chip.setAttribute("aria-pressed", having.length === files.length || (having.length ? "mixed" : false));
             return chip;
           }),
           make(
@@ -85,10 +91,6 @@ export class LabelPanel {
       ]),
     );
     get("hinted").hidden = !isHelping;
-    const forgotten = keys.length ? [] : files[0].forgotten;
-    get("forgotten").replaceChildren(
-      ...(forgotten.length ? [make("p", {}, "This exam"), ...forgotten.map(text => make("p", {}, text))] : []),
-    );
   }
 
   /** Whether a file has one label of this group as a rule, such as its zone. */
@@ -166,12 +168,11 @@ export class LabelPanel {
 export function showLabelsToSave(labels, approved) {
   get("saving-labels").hidden = !labels;
   if (!labels) return;
-  const { files, without, used, forgotten } = labels;
+  const { files, used } = labels;
   get("saving-labels").replaceChildren(
-    make("p", {}, `Labels, saved in labels.csv: ${files} of ${count(approved, "approved file")} labelled${without ? `, ${without} without a label` : ""}.`),
+    make("p", {}, `Labels, saved in labels.csv: ${files} of ${count(approved, "approved file")} labelled.`),
     ...used.map(({ group, labels: each }) =>
       make("p", { className: "quiet" }, `${group}: ${each.map(([label, n]) => (n > 1 ? `${label} (${n})` : label)).join(", ")}`),
     ),
-    ...forgotten.map(text => make("p", {}, text)),
   );
 }

@@ -36,6 +36,7 @@ CLOSE = 2.0  # a label may be this much less likely than what the network would 
 SHORT = 1.0  # the same for a label of one or two letters, which resembles more other text
 AHEAD = 1.5  # and it must be more likely than any other label by this much
 GAP_BETWEEN = 22  # steps of 2 pixels without a letter: what follows is another text, such as a setting on the same line
+INK = 0.1  # how likely some letter is there, from which on it must belong to a word that was understood
 NARROW = 1.5  # and a gap this much less likely a space than what the network would read ends a word as well
 
 Box = tuple[int, int, int, int]  # left, top, right, bottom in pixels, right and bottom excluded
@@ -197,15 +198,20 @@ def labels_in(places: list[list[np.ndarray]], labels: list[str]) -> list[list[st
                 taken[k].append((start, end, word if is_label else None))
 
     def is_understood(k: int) -> bool:
-        letters = np.flatnonzero(phrases[k].argmax(axis=1) >= FIRST)
+        letters = np.flatnonzero(np.exp(phrases[k][:, FIRST:]).sum(axis=1) > INK)
         return all(any(start <= step < end for start, end, _ in taken[k]) for step in letters)
 
     find(range(len(phrases)), known, True)
     # What stands beside a label is looked at only where there is one, because that takes longer
     find([k for k, some in enumerate(taken) if some and not is_understood(k)], _beside(), False)
+    others = [(k, 0, len(phrases[k]), 0.0) for k, some in enumerate(taken) if not some]
+    denied = {k for k, *_ in _denials().compare(others, phrases)}
     result, k = [], 0
     for place in places:
         there = range(k, k := k + len(place))
+        if denied & {*there}:  # a No far from its word, as in "Effusion - no"
+            result.append([])
+            continue
         found = [word for n in there if is_understood(n) for *_, word in sorted(taken[n], key=itemgetter(0)) if word]
         result.append([*dict.fromkeys(found)])
     return result
@@ -228,6 +234,11 @@ WORDS = """
     OF AND AT WITH THE S-I I-S L-M M-L A-P P-A
 """
 BESIDE = [*WORDS.split(), "B LINES", "A LINES", "NO SLIDING", "NO FLUID"]
+
+
+@cache
+def _denials() -> _Known:
+    return _Known(["NO", "NOT", "NEG", "NEGATIVE", "NONE", "WITHOUT", "ABSENT", "RULE OUT", "RULED OUT"])
 
 
 @cache
@@ -321,12 +332,14 @@ class _Known:
         padded[..., ANY] = padded[..., (GAP, SIGN)].max(axis=2)
         padded[..., APART] = padded[..., (SPACE, SIGN)].max(axis=2)
         free = padded[..., :GAP].max(axis=2).sum(axis=1) + [cost for *_, cost in spans]
-        # Only labels with about as many letters as the network would read
+        # Only labels with as many letters as the network would read, or a few more, because thin ones are overlooked. A
+        # letter too many says something else, such as the question mark of "Effusion?", which can look like a 2
         best = padded[..., :GAP].argmax(axis=2)
         best[np.arange(best.shape[1]) >= steps[:, None]] = NOTHING
         new = np.diff(best, axis=1, prepend=NOTHING) != 0
         letters = (new & (best >= FIRST)).sum(axis=1)
-        which, words = np.nonzero(np.abs(letters[:, None] - self.sizes) <= 1 + self.sizes // 5)
+        missing = self.sizes - letters[:, None]
+        which, words = np.nonzero((missing >= 0) & (missing <= 1 + self.sizes // 5))
         if not len(which):
             return {}
         fit = np.full((len(spans), len(self.labels)), -np.inf, np.float32)

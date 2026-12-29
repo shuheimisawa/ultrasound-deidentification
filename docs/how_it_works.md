@@ -144,8 +144,7 @@ same (`test_graphics.py`):
 | The copies are checked | `LastSearch`, one thread | after every save; a later save stops the earlier check |
 
 Five limits keep a small computer usable. Because of them, the memory hardly depends on the number of files: a file is
-closed once its text is known, and only its decision and two small pictures of about 50 KB stay (`Item._glance`,
-`Item._in_list`).
+closed once its text is known, and only its decision and a small picture of about 50 KB stay (`Item._glance`).
 
 | Limit | Where | Value |
 |---|---|---|

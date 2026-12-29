@@ -12,7 +12,6 @@ import json
 import re
 import time
 import unicodedata
-from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -127,8 +126,6 @@ ONE_OF = re.compile(
     r"|aspect|approach)s?\b",
     re.IGNORECASE,
 )
-# Of these, an exam shows each label as a rule. That no image is coronal says nothing
-ALL_OF = re.compile(r"\b(zone|view|vein|vessel)s?\b", re.IGNORECASE)
 
 
 def tidy(text: str) -> str:
@@ -218,6 +215,8 @@ class Labels:
     groups: Groups
     known: tuple[str, ...] = field(default=(), repr=False)  # names and numbers of the patients
     chosen: dict[str, Groups] = field(default_factory=dict, repr=False)  # content of a file -> group -> labels
+    # Content of a file, group and label that a person took away: this is not suggested again
+    declined: set[tuple[str, str, str]] = field(default_factory=set, repr=False)
     place: Path | None = field(default=None, repr=False)  # the private folder, once there is one
     unsaved: bool = False
     _when: dict[str, float] = field(default_factory=dict, repr=False)  # of each file, so that the newest one counts
@@ -258,6 +257,7 @@ class Labels:
             # "Unclear" beside a label would say two things at once
             alone = label == UNCLEAR or takes_one(group) and not also
             now = [label] if alone else [*(each for each in now if each != UNCLEAR), label]
+        (self.declined.discard if on else self.declined.add)((digest, group, label))
         mine[group] = now
         self.chosen[digest] = {name: labels for name, labels in mine.items() if labels}
         self._when[digest] = time.time()
@@ -280,8 +280,9 @@ class Labels:
                     return
                 self._take_over(self.place / CHOSEN_FILE, only_used=begins)
                 files = {digest: [self._when.get(digest, 0), self.chosen[digest]] for digest in self.chosen}
+                saved = {"groups": self.groups, "files": files, "declined": sorted(self.declined)}
                 with whole_or_nothing(self.place / CHOSEN_FILE) as file:
-                    json.dump({"groups": self.groups, "files": files}, file)
+                    json.dump(saved, file)
         except OSError:
             self.unsaved = True
 
@@ -290,11 +291,14 @@ class Labels:
             saved = json.loads(path.read_text(encoding="utf-8"))
             files = {str(digest): (float(when), _groups(labels)) for digest, (when, labels) in saved["files"].items()}
             groups = _groups(saved["groups"])
+            declined = {(str(digest), str(group), str(label)) for digest, group, label in saved.get("declined", [])}
         except (FileNotFoundError, ValueError, TypeError, KeyError, AttributeError):
             return
         for digest, (when, labels) in files.items():
             if when > self._when.get(digest, -1):
                 self.chosen[digest], self._when[digest] = labels, when
+                self.declined = {each for each in self.declined if each[0] != digest}
+                self.declined |= {each for each in declined if each[0] == digest}
         # What a file has must be in the list, also if another list was chosen since
         used = [(group, label) for labels in self.chosen.values() for group in labels for label in labels[group]]
         saved = [(group, label) for group in groups for label in groups[group]]
@@ -307,45 +311,6 @@ class Labels:
 
 def _groups(saved: object) -> Groups:
     return {str(group): [str(label) for label in labels] for group, labels in saved.items()}
-
-
-def look_through(groups: Groups, files: dict[int, Groups]) -> list[str]:
-    """What looks forgotten in the files of one exam, number of the file -> its labels.
-
-    Nobody can see in a single picture that its label is that of the picture before. In the whole exam it shows: one
-    zone is there twice, and another one is missing. Only exceptions are named: where every view has three loops, or
-    where few of the views are used, neither says anything.
-    """
-    says = []
-    if without := [n for n, labels in files.items() if not any(labels.values())]:
-        says.append(f"No label: {_files(without)}.")
-    for group, there in groups.items():
-        if not takes_one(group):
-            continue
-        used = Counter(label for labels in files.values() for label in labels.get(group, []) if label != UNCLEAR)
-        twice = [label for label in there if used[label] > 1]
-        missing = [label for label in there if not used[label]]
-        if len(used) < 3:
-            continue
-        if twice and 2 * len(twice) <= len(used):
-            says += [
-                f"{label} is used {used[label]} times: "
-                f"{_files(n for n, labels in files.items() if label in labels.get(group, []))}."
-                for label in twice
-            ]
-        if ALL_OF.search(group) and missing and 2 * len(missing) <= len(there):
-            says.append(f"No file has {_and(missing)}.")
-    return says
-
-
-def _files(numbers: Iterable[int]) -> str:
-    numbers = sorted(numbers)
-    shown = [str(n) for n in numbers[:6]] + [f"{len(numbers) - 6} more"] * (len(numbers) > 6)
-    return f"file{'s' * (len(numbers) > 1)} {_and(shown)}"
-
-
-def _and(words: Sequence[str]) -> str:
-    return " and ".join([*filter(None, [", ".join(words[:-1])]), words[-1]])
 
 
 def read_labels(out_dir: Path) -> tuple[Groups, dict[str, tuple[str, Groups]]]:

@@ -293,7 +293,7 @@ class CleanPage(Page):
             }
 
     def _labels_to_save(self) -> dict | None:
-        # Every label that will be in the table, because a person has typed some of them, and what looks forgotten
+        # Every label that will be in the table, because a person has typed some of them
         session = self.session
         if session.labels is None:
             return None
@@ -307,12 +307,6 @@ class CleanPage(Page):
         return {
             "files": sum(map(bool, mine)),
             "used": [{"group": group, "labels": labels} for group, labels in counts.items() if labels],
-            "without": len(mine) - sum(map(bool, mine)),
-            "forgotten": [
-                text
-                for exam in session.exams()
-                for text in session.look_through(i for i in exam if i in approved and session.labels_of(i))
-            ],
         }
 
     @changes
@@ -364,9 +358,9 @@ class CleanPage(Page):
                 raise DataError(
                     "The retained region was changed elsewhere, for example in another tab. Review the file again."
                 )
+            self.session.approve(*files)  # first, because it can be refused
             for i, seen in files.items():
                 self.session.accept(i, map(tuple, seen.get("labels", [])))
-            self.session.approve(*files)
             self.session.now = self.session.items[max(files)].number + 1  # what is looked at next is searched first
             return {i: self._decided(i) | (self._labelled(i) if self.session.labels else {}) for i in files}
 
@@ -386,11 +380,9 @@ class CleanPage(Page):
 
     def _labelled(self, i: int) -> dict:
         # What a label changes: nothing about the picture, so the approval of the file stays
-        exam = next((each for each in self.session.exams() if i in each), [i])
         return {
             "labels": self.session.labels_of(i),
             "suggested": [each._asdict() for each in self.session.suggested(i)],
-            "forgotten": self.session.look_through(exam) if len(exam) > 1 else [],
             "unsaved": self.session.unsaved or self.session.labels.unsaved,
         }
 

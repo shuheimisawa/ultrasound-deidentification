@@ -122,16 +122,23 @@ def test_setup_and_review_are_one_click_apart(visit, raw_scans, tmp_path, size):
     page.wait_for_selector("body[data-group]")
     assert front.server.page.session is session
 
-    # Now something is different, and the review begins with that. An approval stays if the picture is still the same
-    for change, left in (("[name=layout][value='one folder']", 3), ("#text", 4)):
-        setup.click()
-        page.locator(change).click()
-        review.click()
-        page.wait_for_selector("body[data-group]")
-        before, session = session, front.server.page.session
-        assert session is not before and before.stopped
-        until(page, lambda now=session: now.is_complete)
-        assert sum(item.status == "to review" for item in session.items) == left
+    # Something else was chosen for the copies: the pictures and the decisions are the same
+    setup.click()
+    page.locator("[name=layout][value='one folder']").click()
+    review.click()
+    page.wait_for_selector("body[data-group]")
+    assert front.server.page.session is session and front.server.page.folders == "one folder"
+    expect(page.locator("#far")).to_contain_text("3 of 4")
+
+    # Now the pictures are different, and all files are opened again
+    setup.click()
+    page.locator("#text").click()
+    review.click()
+    page.wait_for_selector("body[data-group]")
+    anew = front.server.page.session
+    assert anew is not session and session.stopped
+    until(page, lambda: anew.is_complete)
+    assert sum(item.status == "to review" for item in anew.items) == 4
     assert front.layout == "one folder" and not front.text
 
 

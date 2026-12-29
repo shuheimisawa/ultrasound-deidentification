@@ -520,9 +520,11 @@ def _about_the_study(continued: int, study: Study) -> str:
             f"{counted(continued, 'patient')} {'was' if one else 'were'} there already, from another input folder, and "
             f"{'keeps the new name' if one else 'keep their new names'}: all visits stay together."
         )
+    lost = "" if study.names == study.recorded else f", or from before {PRIVATE_FOLDER} was removed"
     return (
         f"The output folder also holds {counted(len(study.others), 'copy', 'copies')} of "
-        f"{counted(len(study.names), 'patient')} from other input folders. None of them was recognized in this one."
+        f"{counted(len(study.names), 'patient')} from other input folders{lost}. None of them was recognized in this "
+        "one."
     )
 
 

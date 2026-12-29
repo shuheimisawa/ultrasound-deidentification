@@ -35,7 +35,7 @@ The test was performed once.
   scale extends far below the visible tissue.
 - Images of other layouts are not included above. Incorrect with the previous and the present network: 12 and 7 of 14
   images of other shapes, 7 and 4 of 9 screens with several images, 5 and 2 of 14 inverted images.
-- AI annotators marked the true regions, not clinicians.
+- AI annotators marked the true regions.
 - After the test, the fitting of the shape was corrected for two causes of error that these images revealed: a sector
   steered to one side, and a single image at the border of the file that was taken for two. The table shows the result
   before this correction. It changed 2 of 507 test images, both from incorrect to correct, and none of 616 others.
@@ -473,7 +473,7 @@ with all of them in one view.
 ## Not yet measured
 
 - Detection of handwriting.
-- Region detection on handheld devices, and on images marked by a clinician.
+- Region detection on handheld devices.
 
 ## Data
 

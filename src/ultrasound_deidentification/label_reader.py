@@ -21,6 +21,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from ultrasound_deidentification import graphics
+
 MODEL = Path(__file__).parent / "_models" / "label_reader.onnx"
 HEIGHT = 32  # pixels of a line as the network sees it
 NARROWEST = 32  # and its width, which is a multiple of WHOLE
@@ -105,7 +107,7 @@ def read(crops: list[np.ndarray]) -> list[list[np.ndarray]]:
     """
     if not hasattr(_own, "network"):
         try:
-            _own.network = cv2.dnn.readNetFromONNX(np.fromfile(MODEL, np.uint8))
+            _own.network = graphics.for_processor(MODEL)
         except cv2.error:
             _damaged.add(MODEL)
             raise

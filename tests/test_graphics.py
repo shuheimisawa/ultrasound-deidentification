@@ -1,5 +1,6 @@
 """The graphics card may only make the search faster. With whatever goes wrong there, the processor does the work."""
 
+import hashlib
 import sys
 import types
 
@@ -91,6 +92,14 @@ def test_the_example_of_a_large_first_picture_is_a_part_of_it(card, monkeypatch)
     large = np.pad(picture(), ((0, 1500), (0, 1400)))
     assert text_search.text_boxes(large) and loaded(text_search.MODEL)
     assert sizes[0] <= graphics.LARGE
+
+
+def test_the_networks_are_those_that_their_description_names():
+    folder = text_search.MODEL.parent
+    there = {hashlib.sha256(path.read_bytes()).hexdigest() for path in folder.glob("*.onnx")}
+    assert there == graphics.NETWORKS
+    described = (folder / "README.md").read_text(encoding="utf-8")
+    assert all(digest in described for digest in there)
 
 
 @pytest.mark.parametrize("module", [find_area, text_search])

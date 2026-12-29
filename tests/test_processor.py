@@ -2,7 +2,9 @@
 
 import subprocess
 import sys
+import time
 import types
+from concurrent.futures import ThreadPoolExecutor
 from importlib.util import find_spec
 
 import cv2
@@ -132,3 +134,43 @@ def test_large_pictures_are_left_to_opencv(package):
     side = int((processor.LARGE / text_search.PLANES) ** 0.5) + 32
     large = np.zeros((1, text_search.PLANES, side, side), np.float32)
     assert processor.run(text_search.MODEL, large, lambda: pytest.fail("it was loaded")) is None
+
+
+@needs_it
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="it reads the memory where Linux keeps it")
+def test_pictures_of_many_sizes_do_not_fill_the_memory():
+    """OpenVINO prepares itself anew for every size and kept all of that: 1.9 GB after some hundred sizes. A folder with
+    100 photos ended the program where 1.5 GB were allowed, and earlier versions did it."""
+    code = (
+        "import numpy as np; from ultrasound_deidentification import processor, text_search\n"
+        "def memory(): return int(open('/proc/self/statm').read().split()[1]) * 4096 / 1e6\n"
+        "example = np.zeros((1, text_search.PLANES, 256, 256), np.float32)\n"
+        "def search(sizes):\n"
+        "    for width in sizes:\n"
+        "        seen = np.zeros((1, text_search.PLANES, 256, 32 * width), np.float32)\n"
+        "        assert processor.run(text_search.MODEL, seen, lambda: text_search._with_text(example)) is not None\n"
+        "    return memory()\n"
+        "before = search([128, *range(8, 28)]); after = search(range(28, 128))\n"
+        "assert after - before < 300, (before, after)"
+    )
+    subprocess.run([sys.executable, "-c", code], check=True, timeout=120)
+
+
+def test_threads_load_it_once_and_take_turns(package, monkeypatch):
+    """A second picture at the same time is an error of OpenVINO, and OpenCV would do all the others from then on."""
+    inside, loaded, real, infer = [], [], processor._load, Request.infer
+
+    def alone(self, pictures):
+        inside.append(1)
+        time.sleep(0.01)
+        assert len(inside) == 1, "two pictures at the same time"
+        found = infer(self, pictures)
+        inside.pop()
+        return found
+
+    monkeypatch.setattr(Request, "infer", alone)
+    monkeypatch.setattr(processor, "_load", lambda *asked: loaded.append(1) or real(*asked))
+    with ThreadPoolExecutor(4) as pool:
+        found = [*pool.map(text_search.text_in_frames, [frames()] * 4)]
+    assert not processor._is_off and len(loaded) == 1
+    assert found == [found_by_opencv()] * 4

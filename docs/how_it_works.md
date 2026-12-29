@@ -106,8 +106,8 @@ hospitals and settings are full of words that are labels elsewhere.
 | Region | Any model that returns, for a gray image, the probability of each pixel to belong to the ultrasound image | Replace the file and keep input and output as above, or rewrite `find_area.area_map`: nothing else touches the network. Everything behind it needs only the map and the overlap |
 | Text | Any model that returns a score map; the pixels of the text and a box around every line are the only results that are used | Replace the file, or rewrite `text_search._enlarged`. `PLANES`, `CELL`, `REACH`, `LIKELY`, `SURE`, `CERTAIN` and `FAINT` belong to the present network |
 
-After either change: write the new SHA-256 into the model card (`test_find_area.py` and `test_text_search.py` compare
-it), and repeat `scripts/measure_area.py` or `scripts/measure_text_search.py`, because the numbers in
+After either change: write the new SHA-256 into `graphics.NETWORKS` and into the model card (`test_graphics.py` compares
+them; any other file counts as damaged), and repeat `scripts/measure_area.py` or `scripts/measure_text_search.py`, because the numbers in
 [measurements.md](measurements.md) describe the present networks. Saved results of earlier searches are discarded
 automatically: `search.fingerprint` changes with both files.
 

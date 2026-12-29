@@ -1,12 +1,10 @@
 """Names have to be found on the empty screen, over tissue and in videos, and plain tissue must not look like text."""
 
-import hashlib
 import subprocess
 import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 
 import cv2
 import numpy as np
@@ -523,11 +521,6 @@ def test_one_line_of_text_is_one_place():
 def test_pictures_of_any_size(shape):
     assert text_in_frames(np.zeros((1, *shape), np.uint8)) == [[]]
     assert text_in_frames(np.zeros((9, *shape), np.uint8)) == [[]] * 9
-
-
-def test_the_network_is_the_one_that_its_description_names():
-    described = Path(text_search.MODEL).with_name("README.md").read_text(encoding="utf-8")
-    assert hashlib.sha256(text_search.MODEL.read_bytes()).hexdigest() in described
 
 
 def test_a_huge_picture_gets_the_same_scores_in_tiles(monkeypatch):

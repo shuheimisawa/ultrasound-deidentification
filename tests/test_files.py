@@ -28,7 +28,9 @@ from pydicom.datadict import tag_for_keyword
 from pydicom.encaps import encapsulate, generate_frames
 from pydicom.pixels import iter_pixels
 from pydicom.uid import (
+    DeflatedExplicitVRLittleEndian,
     EnhancedUSVolumeStorage,
+    ExplicitVRBigEndian,
     ExplicitVRLittleEndian,
     HTJ2KLossless,
     ImplicitVRLittleEndian,
@@ -39,7 +41,7 @@ from pydicom.uid import (
 
 import synthetic
 from synthetic import write_dicom
-from ultrasound_deidentification import decoder
+from ultrasound_deidentification import decoder, files
 from ultrasound_deidentification._slicer.dicom_header import MAKER, MODEL
 from ultrasound_deidentification.clean_copies import write_video
 from ultrasound_deidentification.config import usable_cores, usable_memory
@@ -883,3 +885,73 @@ def test_the_header_is_not_read_again_for_every_step(tmp_path, monkeypatch):
     session = load_files(tmp_path / "scans", remove_text=False)
     assert len(session.items) == 1
     assert len(read) <= 2
+
+
+@pytest.mark.parametrize("syntax", ["implicit", "explicit"])
+@pytest.mark.parametrize(
+    "what",
+    [
+        {},
+        {"PhotometricInterpretation": "MONOCHROME1"},
+        {"PixelRepresentation": 1},
+        {"BitsStored": 7, "HighBit": 6},
+        {"NumberOfFrames": 0},
+        {"NumberOfFrames": 2},
+        {"NumberOfFrames": 4},
+        {"PlanarConfiguration": 1},
+        {"PhotometricInterpretation": "RGB", "SamplesPerPixel": 3, "NumberOfFrames": 1},
+        {"PhotometricInterpretation": "YBR_FULL", "SamplesPerPixel": 3, "NumberOfFrames": 1, "PlanarConfiguration": 0},
+    ],
+)
+def test_frames_read_directly_are_those_of_pydicom_in_odd_files_too(tmp_path, monkeypatch, syntax, what):
+    path = plain_file(tmp_path / "scan.dcm", ImplicitVRLittleEndian if syntax == "implicit" else ExplicitVRLittleEndian)
+    file = pydicom.dcmread(path)
+    for keyword, value in what.items():
+        setattr(file, keyword, value)
+    file.save_as(path)
+
+    def result(only=None):
+        try:
+            pixels = read_dicom(path, colour=True, only=only)
+            return pixels.frames.shape, pixels.frames.tobytes(), pixels.warning
+        except files.UnreadableDicom as error:
+            return error.reason
+
+    direct = [result(only) for only in (None, 0, 1)]
+    monkeypatch.setattr(files, "_where_plain", lambda *_: 0)  # pydicom opens it
+    assert direct == [result(only) for only in (None, 0, 1)]
+
+
+@pytest.mark.parametrize("syntax", [ExplicitVRBigEndian, DeflatedExplicitVRLittleEndian])
+def test_a_field_in_another_order_is_not_taken_for_more_frames(tmp_path, syntax):
+    assert read_dicom(plain_file(tmp_path / "scan.dcm", syntax)).warning == ""
+
+
+def test_a_file_that_becomes_shorter_while_it_is_read_is_refused(tmp_path, monkeypatch):
+    """Otherwise, its last frames would show what was in the memory before."""
+    path, real = plain_file(tmp_path / "scan.dcm", ExplicitVRLittleEndian), files._where_plain
+
+    def then_cut_off(path, header):
+        start = real(path, header)
+        assert start, "it is not read directly"
+        path.write_bytes(path.read_bytes()[: start + 1000])
+        return start
+
+    monkeypatch.setattr(files, "_where_plain", then_cut_off)
+    with pytest.raises(files.UnreadableDicom):
+        read_dicom(path)
+
+
+def plain_file(path, syntax):
+    """Three gray frames, uncompressed."""
+    file = pydicom.Dataset()
+    file.file_meta = pydicom.dataset.FileMetaDataset()
+    file.file_meta.TransferSyntaxUID = syntax
+    file.SOPClassUID, file.SOPInstanceUID = "1.2.840.10008.5.1.4.1.1.3.1", pydicom.uid.generate_uid()
+    file.Rows, file.Columns, file.NumberOfFrames, file.SamplesPerPixel = 21, 33, 3, 1
+    file.PhotometricInterpretation = "MONOCHROME2"
+    file.BitsAllocated, file.BitsStored, file.HighBit, file.PixelRepresentation = 8, 8, 7, 0
+    pixels = np.random.default_rng(3).integers(0, 256, 3 * 21 * 33, np.uint8).tobytes()
+    file.add_new("PixelData", "OW" if syntax.is_implicit_VR else "OB", pixels + b"\0")
+    file.save_as(path, enforce_file_format=True)
+    return path

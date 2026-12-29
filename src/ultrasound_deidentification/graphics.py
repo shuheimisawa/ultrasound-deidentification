@@ -11,6 +11,7 @@ as the processor.
 
 from __future__ import annotations
 
+import hashlib
 import re
 import shutil
 import subprocess
@@ -32,6 +33,12 @@ SETTINGS = {
 # What the libraries of CUDA 13 need, which the optional packages bring: a driver of this version, and a card of the
 # series GeForce GTX 16 or RTX 20, or a later one. NVIDIA numbers the abilities of its cards, and those have 7.5
 DRIVER, ABILITIES = 580, 7.5
+# SHA-256 of each network, as in `_models/README.md`. One with damaged numbers inside still answers, and finds no text
+NETWORKS = {
+    "3e8cb566ba0f2a83321e460407c638ff1fe8cd12e3380f03c603745b15e20dfa",
+    "8165f250e10bc698751d9d97f348314c3a45743e65126e984b0d0e951bad4d81",
+    "62aec018abad2b126c7c42dee6fde65c90e8ac3a7a52f9f06e174b14e9670b29",
+}
 LARGE = 10_000_000  # numbers in a picture. For more, the card would keep up to several GB until the app ends
 
 _lock = threading.Lock()
@@ -125,7 +132,9 @@ def for_processor(model: Path) -> cv2.dnn.Net:
     try:
         content = np.fromfile(model, np.uint8)
     except OSError:
-        content = np.zeros(1, np.uint8)  # OpenCV says no to it, as to any other damaged file
+        content = np.zeros(1, np.uint8)
+    if hashlib.sha256(content).hexdigest() not in NETWORKS:
+        raise cv2.error(f"{model.name} is damaged")
     return cv2.dnn.readNetFromONNX(content)
 
 

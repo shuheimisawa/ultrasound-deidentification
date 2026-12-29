@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import math
 from pathlib import Path
@@ -114,11 +113,6 @@ def test_no_picture_is_too_small_or_too_large(shape):
         assert corners is None or np.isfinite(list(corners.values())).all()
         corners, _ = find_area.by_rules(picture[None], picture, {})  # a line of 900 pixels once ended the search
         assert corners is None or np.isfinite(list(corners.values())).all()
-
-
-def test_the_network_is_the_one_that_is_described():
-    described = MODEL.with_name("README.md").read_text(encoding="utf-8")
-    assert hashlib.sha256(MODEL.read_bytes()).hexdigest() in described
 
 
 # From what the network has coloured to a shape
@@ -372,7 +366,10 @@ def test_a_damaged_network_is_like_a_missing_one_and_the_folder_says_so(left, sc
 def test_without_the_network_for_text_no_file_can_be_approved_and_the_folder_says_why(scans, monkeypatch, tmp_path):
     damaged = tmp_path / "damaged.onnx"
     damaged.write_bytes(text_search.MODEL.read_bytes()[:100_000])
-    for missing in (damaged, MODEL.with_name("missing.onnx")):
+    inside = tmp_path / "damaged_inside.onnx"  # it can be loaded, and finds nothing
+    whole = text_search.MODEL.read_bytes()
+    inside.write_bytes(whole[:900_000] + b"\xff" * 4000 + whole[904_000:])
+    for missing in (damaged, inside, MODEL.with_name("missing.onnx")):
         monkeypatch.setattr(text_search, "MODEL", missing)
         session = load_files(scans)
         assert [item.search for item in session.items] == [FAILED, FAILED] and NO_TEXT_NETWORK in session.notes

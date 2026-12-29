@@ -28,8 +28,13 @@ de-identified today and the other half tomorrow.
 - Without a graphics card, text detection takes about half the time per picture on Linux and Windows. It runs with
   OpenVINO there, a new package of about 180 MB that `uv sync` installs. It has to give the same scores as before, or
   OpenCV does the work as in earlier versions.
-- The header of a DICOM file is read twice when it is opened, and no longer seven times. Folders with many small images
-  open faster.
+- The header of a DICOM file is read two or three times when it is opened, and no longer up to seven times. Folders with
+  many small images open faster.
+
+**Fixed**
+
+- A network file with damaged numbers inside was used, and no text was found. The app now compares each of the three files
+  with its checksum, and treats any other content like a missing file.
 
 **Known limitation**
 

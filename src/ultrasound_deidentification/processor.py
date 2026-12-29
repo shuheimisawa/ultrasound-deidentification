@@ -25,6 +25,8 @@ SETTINGS = {
     "NUM_STREAMS": 1,  # one picture at a time, by all threads together: several at a time are no faster
     "INFERENCE_NUM_THREADS": max(1, int(CORES)),
     "INFERENCE_PRECISION_HINT": "f32",  # calculates with all digits, also on processors that offer fewer
+    # It prepares itself for every new size of a picture, and would keep all of that: 1.9 GB after some hundred sizes
+    "CPU_RUNTIME_CACHE_CAPACITY": 200,
     "ENABLE_CPU_PINNING": False,  # or its threads would hold on to cores that the browser needs
 }
 

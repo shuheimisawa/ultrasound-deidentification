@@ -8,6 +8,8 @@ and a Python package. The program proposes what to retain of each file, a person
 a copy written.
 
 > For research use only. Not a medical device, and not intended for diagnosis.
+>
+> The same patient can get a different new ID in another batch ([when this happens](#output)).
 
 ![The Setup page: input and output folder, what is removed from the image, and the new names of the folders](docs/pictures/setup.png)
 
@@ -97,6 +99,9 @@ the visits stays exact if the dates are retained (*Research*, or *Custom*). The 
 holds patients of other input folders, and *Make one folder for each patient* puts all visits of a patient together.
 Good to know:
 
+- **The same patient can get a different new ID in another batch**: if it is saved to another output folder or on another
+  computer, or if the patient ID is missing or typed in another way. Check this before you count or compare patients
+  over several batches. [More about this](docs/safety.md#known-limitations)
 - Patients are recognized by the patient ID, by a full name with the birth date, or by their name in your `patients.csv`,
   and never by the name of a file or folder. If two input folders have the same ID, but not the same birth date, name or
   issuer of the ID, they stay two patients, and the summary says so. Within one input folder, one ID is one patient.

@@ -51,8 +51,10 @@ de-identified today and the other half tomorrow.
 - A network file with damaged numbers inside was used, and no text was found. The app now compares each of the three files
   with its checksum, and treats any other content like a missing file.
 
-**Known limitation**
+**Known limitations**
 
+- The same patient can get a different new ID in another batch, for example with another output folder or computer, or if
+  the patient ID was typed in another way. The Setup page and the README say so.
 - Series and images are counted for each input folder. In an exam that was split over two input folders, the numbers of
   the second half therefore begin with 1 again. The UIDs are right.
 

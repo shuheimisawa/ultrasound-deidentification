@@ -8,6 +8,7 @@ import shutil
 from pathlib import Path
 
 import cv2
+import numpy as np
 import pydicom
 import pytest
 
@@ -15,7 +16,8 @@ from test_app import when
 from test_approvals import named  # noqa: F401 - a fixture
 from test_background import finished
 from test_cleaning import approved, dicom, files_in, photo, picture
-from ultrasound_deidentification import clean_copies, find_area, text_search
+from ultrasound_deidentification import clean_copies, find_area, privacy_check, text_search
+from ultrasound_deidentification._slicer.image_area import rectangle_corners
 from ultrasound_deidentification.app.clean import CleanPage
 from ultrasound_deidentification.clean_copies import usual_folder
 from ultrasound_deidentification.deidentify import (
@@ -430,6 +432,31 @@ def test_the_check_of_the_copies_does_not_search_for_text_that_stays(remove_text
     folder = page.last_search.folder
     (folder / "Testcase_Anna.txt").write_text("a name")  # everything else is still searched
     assert find_patient_details(folder, search_text=False)
+
+
+def test_the_check_searches_no_image_twice_and_every_new_one(named, monkeypatch):  # noqa: F811
+    """Who corrects one of 20,000 files and saves again would wait 11 minutes more for the search of all others."""
+    seen, really = [], privacy_check.text_in_frames
+    monkeypatch.setattr(privacy_check, "text_in_frames", lambda frames: seen.append(len(frames)) or really(frames))
+    session = approved(named)
+    page = CleanPage(session)
+
+    def after_saving():
+        seen.clear()
+        page.save()
+        when(lambda: page.last_search.state()["over"])
+        return len(seen)
+
+    assert after_saving() == len(session.items) and after_saving() == 0
+    session.set_corners(0, rectangle_corners(20, 20, 90, 90))
+    session.approve(0)
+    assert after_saving() == 1
+    folder = page.last_search.folder
+    (copy,) = (path for path in folder.rglob("*.png") if path.name == session.items[0].new_file)
+    screen = cv2.putText(np.zeros((200, 400), np.uint8), "DOE JANE", (20, 90), cv2.FONT_HERSHEY_SIMPLEX, 1.2, 230, 2)
+    cv2.imwrite(str(copy), screen)  # another content under the same name
+    assert "burned-in text" in str(find_patient_details(folder, searched=page._searched))
+    assert "burned-in text" in str(find_patient_details(folder, searched=page._searched))  # and it is remembered
 
 
 def test_a_screen_that_was_not_searched_is_not_proposed_as_a_whole(named, monkeypatch):  # noqa: F811

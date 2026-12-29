@@ -424,12 +424,17 @@ def test_the_page_is_told_if_a_decision_could_not_be_saved(cleaning):
     session.remember_decisions()
     private = session.folder / PRIVATE_FOLDER
     assert page.send("skip/0")["unsaved"] is False
-    private.chmod(0o500)  # as if the disk were full
+    files = [*private.glob("PRIVATE_review_decisions*")]
+    for path in files:
+        path.chmod(0o400)  # as if the disk were full
+    private.chmod(0o500)
     try:
         assert page.send("skip/1")["unsaved"] is True
         assert page.send("shape/2", shape=RECTANGLE)["unsaved"] is True
     finally:
         private.chmod(0o700)
+        for path in files:
+            path.chmod(0o600)
     assert [answer["unsaved"] for answer in page.send("back").values()] == [False]
     later = load_files(session.folder)
     later.remember_decisions()

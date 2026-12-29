@@ -195,6 +195,7 @@ def test_decisions_of_an_earlier_session_come_with_the_files(scans, held):
         first.approve(i)
     first.keep_text(0, first.items[0].text)
     first.approve(0)
+    first.stop()
     (scans / PRIVATE_FOLDER / "PRIVATE_found.json").unlink()  # so that all files are searched again
     held.clear()
     second = load_in_background(scans)
@@ -202,7 +203,7 @@ def test_decisions_of_an_earlier_session_come_with_the_files(scans, held):
     second.wait_for_a_file()
     assert second.items[0].status == APPROVED
     second.skip(0)
-    saved = json.loads((scans / PRIVATE_FOLDER / "PRIVATE_review_decisions.json").read_text())
+    saved = sessions._read_decisions(second._decisions)
     states = {name: each["status"] for name, each in saved.items()}
     mine = first.items[0].source.name
     assert len(states) == len(first.items) and states[mine] == SKIPPED  # also those of files that are not open yet
@@ -236,7 +237,7 @@ def test_a_decision_that_is_saved_while_a_file_arrives_keeps_the_one_about_that_
     threading.Timer(0.3, go_on.set).start()
     second.skip(0)
     arrival.join(PATIENCE)
-    saved = json.loads((scans / PRIVATE_FOLDER / "PRIVATE_review_decisions.json").read_text())
+    saved = sessions._read_decisions(second._decisions)
     states = [saved[item.source.relative_to(scans).as_posix()]["status"] for item in (there, coming)]
     assert states == [SKIPPED, APPROVED]
 
@@ -389,3 +390,38 @@ def test_files_arrive_in_the_order_of_the_folder(scans):
     session = finished(load_in_background(scans))
     assert [item.source for item in session.items] == sorted(item.source for item in session.items)
     assert sorted({*session.news}) == list(range(len(session.items))) and len(session.problems) == 1
+
+
+@pytest.fixture
+def ten(raw_scans, tmp_path):
+    (tmp_path / "ten").mkdir()
+    one = next(path for path in raw_scans.rglob("*.png"))
+    for n in range(10):
+        shutil.copy(one, tmp_path / "ten" / f"scan_{n}.png")
+    return tmp_path / "ten"
+
+
+@pytest.mark.parametrize("little", ["files", "memory"])
+def test_all_files_arrive_while_there_is_room_for_few_to_be_searched(ten, held, monkeypatch, little):
+    """With videos of 500 MB, the first six took 15 s, because each waited for the search of one before it."""
+    monkeypatch.setattr(deidentify, *(("FILES", 4) if little == "files" else ("ROOM", 1)))
+    session = load_in_background(ten)
+    wait_for(session, lambda: len(session.items) == 10)
+    assert {item.search for item in session.items} == {SEARCHING}
+    held.set()
+    assert {item.search for item in finished(session).items} == {SEARCHED}
+    at_once = load_files(ten)
+    assert [(i.text, i.corners, i._found) for i in session.items] == [
+        (i.text, i.corners, i._found) for i in at_once.items
+    ]
+
+
+def test_a_file_that_has_changed_before_its_late_search_cannot_be_approved(ten, held, monkeypatch):
+    monkeypatch.setattr(deidentify, "FILES", 4)
+    session = load_in_background(ten)
+    wait_for(session, lambda: len(session.items) == 10)
+    cv2.imwrite(str(ten / "scan_9.png"), np.random.default_rng(1).integers(0, 200, (200, 300), np.uint8))
+    held.set()
+    assert [item.search for item in finished(session).items] == [SEARCHED] * 9 + [FAILED]
+    with pytest.raises(DataError):
+        session.approve(9)

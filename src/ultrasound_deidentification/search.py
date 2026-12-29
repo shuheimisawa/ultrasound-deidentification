@@ -19,7 +19,7 @@ import numpy as np
 from ultrasound_deidentification import find_area, fit_area, geometry, text_search, whole_top
 from ultrasound_deidentification._slicer import image_area
 from ultrasound_deidentification._slicer.image_area import Corners, names_in
-from ultrasound_deidentification.tables import whole_or_nothing
+from ultrasound_deidentification.tables import Ledger
 from ultrasound_deidentification.text_search import Box
 from ultrasound_deidentification.who_is_who import digest_of
 
@@ -48,16 +48,19 @@ def fingerprint() -> str:
 def found_before(private: Path) -> dict[str, Found]:
     """What the same search found and saved in this private folder: SHA-256 of the file -> text and area."""
     try:
-        saved = json.loads((private / FOUND_FILE).read_text(encoding="utf-8"))
-        if saved["search"] != fingerprint():
+        saved, later = Ledger(private / FOUND_FILE).read()
+        search, all_found = fingerprint(), {}
+        if saved["search"] != search:
             return {}
+        for each in (saved, *later):
+            all_found |= each["found"] if each["search"] == search else {}  # another version may have added its own
         return {
             digest: Found(
                 None if found["text"] is None else {tuple(box): frames for box, frames in found["text"]},
                 corners_from(found["area"]),
                 found["marked"],
             )
-            for digest, found in saved["found"].items()
+            for digest, found in all_found.items()
         }
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
         return {}  # then everything is searched again
@@ -65,13 +68,20 @@ def found_before(private: Path) -> dict[str, Found]:
 
 def remember(private: Path, found: dict[str, Found]) -> None:
     """Save what was found: SHA-256 of the file -> text, its pixels, and area. Nothing else stays saved."""
+    Ledger(private / FOUND_FILE).write(_as_text(found))
+
+
+def remember_more(private: Path, found: dict[str, Found]) -> None:
+    """Save this beside what `remember` or an earlier session has saved with the same search."""
+    Ledger(private / FOUND_FILE).add(_as_text(found))
+
+
+def _as_text(found: dict[str, Found]) -> str:
     as_lists = {
         digest: {**vars(each), "text": None if each.text is None else list(each.text.items())}
         for digest, each in found.items()
     }
-    with whole_or_nothing(private / FOUND_FILE) as file:
-        # The same text as from json.dump, which is five times as slow
-        file.write(json.dumps({"search": fingerprint(), "found": as_lists}))
+    return json.dumps({"search": fingerprint(), "found": as_lists})
 
 
 def packed(pixels: np.ndarray) -> str:

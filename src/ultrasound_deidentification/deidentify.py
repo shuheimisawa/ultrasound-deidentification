@@ -17,6 +17,7 @@ notebooks save their output.
 from __future__ import annotations
 
 import contextlib
+import os
 import re
 import tempfile
 import threading
@@ -32,7 +33,7 @@ import numpy as np
 from ultrasound_deidentification import find_area, label_reader, search, text_search
 from ultrasound_deidentification._slicer.annotation_file import read_area
 from ultrasound_deidentification._slicer.dicom_header import is_rendered, people, place_of, scanner_names
-from ultrasound_deidentification._slicer.image_area import Corners, area_pixels
+from ultrasound_deidentification._slicer.image_area import CORNERS, Corners, area_pixels
 from ultrasound_deidentification.clean_copies import NO_RATE, Summary
 from ultrasound_deidentification.config import MEMORY
 from ultrasound_deidentification.files import DataError, give_back_memory, header_words, runs_unevenly
@@ -113,11 +114,15 @@ __all__ = [
 ]
 
 AHEAD = 11  # files that are open before they are needed: with six on the screen, also the next six
-# Files that are open at the same time, and the bytes for their pictures, not counting the largest file. Most only wait
-# for the search for text. If no place is left, the next pictures wait for that search as well, and so does the person:
-# with an eighth of 2 GB in place of a quarter, once for 23 s
+# Files that are open at the same time, and the bytes for their pictures, not counting the largest file. Half of them
+# can wait for the search for text with their pictures in memory. The others are opened for it once more, so that nobody
+# waits for the search of one file to see the next: with videos of 500 MB, that took 15 s for the first six
 FILES = 32
 ROOM = min(3 * WORKERS * BIG_PICTURE, MEMORY // 4)
+# The same for files that are opened to be looked at, beside those that are searched. A file that takes a larger part of
+# the memory than TOO_BIG waits for its place among those
+LOOKS, TOO_BIG = min(ROOM, MEMORY // 14), MEMORY // 12
+SEARCHES = 3  # files that are opened once more at the same time
 A_PHOTO = 30_000_000  # bytes: a picture of 10 million pixels in colour, for files that do not say their size
 
 # DICOM kinds of pictures that can be ultrasound: also from inside vessels or the eye, old names, and photos of a screen
@@ -207,14 +212,27 @@ def load_in_background(
 class _Room:
     """The memory for the files that are open at the same time. First come, first served."""
 
-    def __init__(self):
+    def __init__(self, limit: float | None = None):
+        self._limit = ROOM if limit is None else limit
         self._sizes, self._changed = [], threading.Condition()
 
+    def _has_room(self, size: float) -> bool:
+        # The largest one does not count, or it could never be opened
+        return sum(both := [*self._sizes, size]) - max(both) <= self._limit
+
     def enter(self, size: float) -> None:
-        """Wait until there is room for one more. The largest one does not count, or it could never be opened."""
+        """Wait until there is room for one more."""
         with self._changed:
-            self._changed.wait_for(lambda: sum(both := [*self._sizes, size]) - max(both) <= ROOM)
+            self._changed.wait_for(lambda: self._has_room(size))
             self._sizes.append(size)
+
+    def takes(self, size: float) -> bool:
+        """The same without waiting. False if there is no room now, or if half of all FILES are here already."""
+        with self._changed:
+            if len(self._sizes) >= FILES // 2 or not self._has_room(size):
+                return False
+            self._sizes.append(size)
+            return True
 
     def leave(self, size: float) -> None:
         with self._changed:
@@ -228,6 +246,21 @@ def _memory(path: Path) -> float:
         return size_when_open(path, kind_of(path)) or A_PHOTO
     except Exception:  # noqa: BLE001 - opening it reports what is wrong with it
         return A_PHOTO
+
+
+class _Later(NamedTuple):
+    """A file that has arrived, and is searched later."""
+
+    number: int
+    item: Item
+    size: float  # bytes, when it is open
+    is_over: threading.Event
+    search: Callable[[np.ndarray], None]  # with its frames
+
+
+def _turn(number: int, session: Session) -> tuple[bool, float]:
+    """How soon the text of a file is needed: that of files which the person has passed already comes last."""
+    return number < session.now, number
 
 
 class _Opening:
@@ -244,7 +277,7 @@ class _Opening:
         if not remove_outside and not remove_text:
             raise DataError(NOTHING_REMOVED)
         give_back_memory()  # of the folder before
-        self.root = Path(folder).resolve()
+        self.root, self.insides = Path(folder).resolve(), {}
         self.classes = {folded(name): name for name in keep_folders}
         self.keeps = {"keeps_outside": not remove_outside, "keeps_text": not remove_text}
         # Where nobody searches for text, nobody reads any either
@@ -267,10 +300,16 @@ class _Opening:
         self.found_before = search.found_before(self.root / PRIVATE_FOLDER)
         self.session = Session(self.root, len(self.numbered), self.found_before)
         self.session.kept_folders = self.classes
-        self.room = _Room()
+        self.room, self.looks = _Room(), _Room(LOOKS)  # for the files that are searched, and that are looked at
+        self._later: list[_Later] = []  # files that were looked at, and have to be opened once more for the search
+        self._lock = threading.Lock()
 
     def _inside(self, path: Path) -> Path:
-        return path.relative_to(self.root)
+        """The path in the folder. Kept, because it is asked for several times, and `relative_to` is slow: with 20,000
+        files, both together made the person wait for a second."""
+        if (inside := self.insides.get(path)) is None:
+            inside = self.insides[path] = Path(str(path)[len(os.path.join(self.root, "")) :])
+        return inside
 
     def _belongs(self, path: Path) -> bool:
         return not is_hidden(self._inside(path)) and PRIVATE_FOLDER not in self._inside(path).parts
@@ -280,8 +319,15 @@ class _Opening:
         one arrives only when the search for text in this one is over."""
         session = self.session
         names, taken, coming = {}, set(), [(Future(), threading.Event()) for _ in self.numbered]
-        with quiet, networks, ThreadPoolExecutor(FILES) as pool, self._until_interrupted():
-            pool.submit(self._let_in, pool, coming)
+        # The order matters: `searches` gets its work from `pool`, so it has to end after it
+        with (
+            quiet,
+            networks,
+            ThreadPoolExecutor(SEARCHES) as searches,
+            ThreadPoolExecutor(FILES) as pool,
+            self._until_interrupted(),
+        ):
+            pool.submit(self._let_in, pool, searches, coming)
             # In the order of the folder, whichever file is ready first: the new names follow this order
             for n, (arrives, is_over) in enumerate(coming, 1):
                 result = arrives.result()
@@ -321,19 +367,41 @@ class _Opening:
             self.session.stop()
             raise
 
-    def _let_in(self, pool: ThreadPoolExecutor, coming: list[tuple[Future, threading.Event]]) -> None:
+    def _let_in(
+        self, pool: ThreadPoolExecutor, searches: ThreadPoolExecutor, coming: list[tuple[Future, threading.Event]]
+    ) -> None:
         # A thread of its own, because it waits for memory while `run` waits for files
         for (number, path), each in zip(self.numbered, coming):
             if self.session.stopped:
                 each[0].set_result(None)  # `run` may be waiting for this one, and ends with it
                 return
-            self.room.enter(size := _memory(path))
-            pool.submit(self._open_one, number, path, size, *each)
+            size = _memory(path)
+            room = self.room if size > TOO_BIG else self.looks
+            room.enter(size)
+            pool.submit(self._open_one, searches, number, path, size, room, *each)
 
-    def _open_one(self, number: int, path: Path, size: float, arrives: Future, is_over: threading.Event) -> None:
+    def _open_one(
+        self,
+        searches: ThreadPoolExecutor,
+        number: int,
+        path: Path,
+        size: float,
+        room: _Room,
+        arrives: Future,
+        is_over: threading.Event,
+    ) -> None:
         """Open one file. `arrives` gets the file as soon as a person can look at it, or what is wrong with it.
-        `is_over` is set when its text is searched as well."""
-        session = self.session
+        `is_over` is set when its text is searched as well, which can be later. `room`: where it has its place."""
+        session, search = self.session, None
+
+        def may_stay() -> bool:
+            # Whether it can be searched while it is open. If others wait for that, it has to wait as well
+            nonlocal room
+            if room is self.looks and not self._later and self.room.takes(size):
+                room.leave(size)
+                room = self.room
+            return room is self.room
+
         try:
             if session.stopped:
                 raise Stopped
@@ -342,15 +410,46 @@ class _Opening:
             if not (kind := kind_of(path)):
                 raise FileProblem("this file format is not supported. Export the examination as DICOM, PNG or MP4")
             here = partial(self._arrive, number, arrives)
-            _open(path, kind, number, session, self.found_before, here, self.keeps, self.suggests)
+            search = _open(path, kind, number, session, self.found_before, here, self.keeps, self.suggests, may_stay)
         except Exception as error:  # noqa: BLE001 - damaged files fail in many ways; every one is listed
-            if not arrives.done():
-                arrives.set_result(Finding(label(path, number), reason(error), path=path))
-            elif not session.stopped:  # it is in the list already, and says there why it cannot be approved
-                session.not_searched(arrives.result())
+            self._report(error, number, path, arrives)
         finally:
-            self.room.leave(size)
-            is_over.set()
+            room.leave(size)
+            if search:
+                with self._lock:
+                    self._later.append(_Later(number, arrives.result(), size, is_over, search))
+                searches.submit(self._search_the_most_urgent)
+            else:
+                is_over.set()
+
+    def _search_the_most_urgent(self) -> None:
+        """Open one of the files once more that have arrived without a search, and search it."""
+        session = self.session
+        with self._lock:  # asked anew each time, because the person has gone on
+            each = min(self._later, key=lambda each: _turn(each.number, session))
+            self._later.remove(each)
+        self.room.enter(each.size)
+        try:
+            if session.stopped:
+                raise Stopped
+            item = each.item
+            with opened(item.source, item.kind, waits=False) as picture:
+                if stamp(item.source) != item._stamp:
+                    raise FileProblem(CHANGING)
+                item._open = weakref.ref(picture.frames)
+                each.search(picture.frames)
+        except Exception:  # as in `_open_one`: the file is in the list, and says there why it cannot be approved
+            if not session.stopped:
+                session.not_searched(each.item)
+        finally:
+            self.room.leave(each.size)
+            each.is_over.set()
+
+    def _report(self, error: Exception, number: int, path: Path, arrives: Future) -> None:
+        if not arrives.done():
+            arrives.set_result(Finding(label(path, number), reason(error), path=path))
+        elif not self.session.stopped:  # it is in the list already, and says there why it cannot be approved
+            self.session.not_searched(arrives.result())
 
     def _arrive(self, number: int, arrives: Future, item: Item) -> None:
         """A person can look at this file. It gets what the folder says about it: its number and the patient."""
@@ -374,7 +473,8 @@ def _open(
     here: Callable[[Item], None],
     keeps: dict[str, bool],
     suggests: bool,
-) -> None:
+    may_stay: Callable[[], bool],
+) -> Callable[[np.ndarray], None] | None:
     """The path of one file, from its bytes to a proposal that a person reviews.
 
     1. Decoding: `originals.opened` gives all frames as 8-bit gray levels or RGB, whatever the format (`files.py`).
@@ -385,7 +485,8 @@ def _open(
        the places with text (`find_area.by_both`), so there the text is searched first.
     4. Arrival: `here` hands the file to the session. From then on, a person can look at it and approve it.
     5. Text: a second network searches the frames (`text_search.text_in_frames`). `session.searched` records what it
-       found, which becomes black in the copy.
+       found, which becomes black in the copy. If there is no room for the open file (`may_stay`), this returns what is
+       left to do with its frames later.
 
     If text stays (`keeps_text`), it is never searched for: step 5 is left out, and in step 3 the rules go without the
     places with text, unless an earlier session has found them.
@@ -402,22 +503,14 @@ def _open(
         def soon() -> tuple[bool, float]:  # is it one that was passed, and how far is it
             return False, number - AHEAD - 0.5
 
-        def in_turn() -> tuple[bool, float]:
-            return number < session.now, number
-
-        def text_there(due: Due) -> tuple[dict[Box, list[int]], str]:  # step 5
-            marked = np.zeros(picture.frames.shape[1:3], bool)
-            boxes = text_in_frames(picture.frames, due, lambda: session.stopped, marked)
-            return places(boxes), packed(marked)
-
         look = networks.do(soon, lambda: _first_look(path, kind, before, files, found_before))
         picture, brightest, found, area = look.picture, look.brightest, look.found, look.area
         text, marked = (found.text, found.marked) if found else (None, "")
         if area:
-            corners, is_proposed = None if area_pixels(area, brightest.shape).all() else area, True
+            corners, is_proposed = None if _is_whole(area, brightest.shape) else area, True
         else:  # the rules need to know where there is text
             if text is None and not keeps["keeps_text"]:
-                text, marked = text_there(soon)
+                text, marked = _text_in(picture.frames, soon, session)
             # In a search thread, too: every thread that uses a network keeps one of its own
             corners, is_proposed = networks.do(soon, lambda: find_area.by_both(picture.frames, brightest, text or {}))
             if text is None and corners is None:  # it may be a screen full of text, so a person has to decide
@@ -435,16 +528,58 @@ def _open(
         if item.keeps_text:  # `text` is None if nobody has ever searched, so a later session with the search does
             item.search, item._found = OFF, Found(text, area, marked)
             here(item)
-            return
-        is_shown = text is None
-        if is_shown:  # step 4, before the text is known
+            return None
+        if text is None:  # step 4, before the text is known
             item._open = weakref.ref(picture.frames)
             here(item)
-            text, marked = text_there(in_turn)
-        dark = [box for box in text if is_dark(brightest, box)]
-        if suggests:  # as long as the file is open
-            seen = {box: shown_in for box, shown_in in text.items() if box not in dark}
-            item._read = networks.do(in_turn, lambda: _read(picture.frames, seen))
+            search = partial(_search, item, area, session, suggests)
+            if not may_stay():
+                return search
+            search(picture.frames)
+        else:
+            _has_text(item, area, session, suggests, picture.frames, brightest, text, marked)
+            here(item)
+        return None
+
+
+def _is_whole(area: Corners, shape: tuple[int, int]) -> bool:
+    """Whether an area leaves out nothing of the picture."""
+    if area.keys() == {*CORNERS}:  # nothing of it lies beside its corners
+        across = [x / shape[1] for x, _ in area.values()]
+        if min(across) > 0.05 or max(across) < 0.95:  # to draw it takes longer than all else about a known file
+            return False
+    return bool(area_pixels(area, shape).all())
+
+
+def _text_in(frames: np.ndarray, due: Due, session: Session) -> tuple[dict[Box, list[int]], str]:
+    marked = np.zeros(frames.shape[1:3], bool)
+    boxes = text_in_frames(frames, due, lambda: session.stopped, marked)
+    return places(boxes), packed(marked)
+
+
+def _search(item: Item, area: Corners | None, session: Session, suggests: bool, frames: np.ndarray) -> None:
+    """Step 5 of `_open`, for a file that has arrived."""
+    text, marked = _text_in(frames, partial(_turn, item.number, session), session)
+    brightest = overview(frames, BRIGHTEST)
+    brightest = brightest.max(axis=2) if brightest.ndim == 3 else brightest
+    _has_text(item, area, session, suggests, frames, brightest, text, marked)
+
+
+def _has_text(
+    item: Item,
+    area: Corners | None,
+    session: Session,
+    suggests: bool,
+    frames: np.ndarray,
+    brightest: np.ndarray,
+    text: dict[Box, list[int]],
+    marked: str,
+) -> None:
+    """The search in a file is over: the end of step 5. `area`: as the networks found it."""
+    dark = [box for box in text if is_dark(brightest, box)]
+    if suggests:  # as long as the file is open
+        seen = {box: shown_in for box, shown_in in text.items() if box not in dark}
+        item._read = networks.do(partial(_turn, item.number, session), lambda: _read(frames, seen))
     item._found = Found(text, area, marked)
     session.searched(
         item,
@@ -452,8 +587,6 @@ def _open(
         dark,
         [DARK_TEXT] * bool(dark),
     )
-    if not is_shown:
-        here(item)
 
 
 class _FirstLook(NamedTuple):

@@ -343,13 +343,17 @@ function nudge(corner, across, down) {
   steps.down += down;
 }
 
+function showLayout() {
+  get("upside-down").setAttribute("aria-pressed", file.upside_down);
+  get("two").setAttribute("aria-pressed", file.two);
+}
+
 function take(answer) {
   file = files[i] = answer;
   area = asPath(answer.area);
   several.update(i, answer);
   for (const button of get("shapes").children) button.setAttribute("aria-pressed", button.dataset.shape === file.shape);
-  get("upside-down").setAttribute("aria-pressed", file.upside_down);
-  get("two").setAttribute("aria-pressed", file.two);
+  showLayout();
   const inside = file.text.filter(({ inside }) => inside),
     black = inside.filter(({ stays }) => !stays).length;
   get("text-how").textContent = black
@@ -934,10 +938,15 @@ get("inspect").onclick = () => attempt(turnInspection);
 get("about-button").onclick = () => get("about-files").showModal();
 for (const button of get("views").children) button.onclick = () => attempt(() => show(button.dataset.view));
 for (const button of get("shapes").children) button.onclick = () => change("shape", { shape: button.dataset.shape });
-const changeLayout = other =>
-  change("layout", ({ upside_down, two }) => ({ upside_down, two, ...other({ upside_down, two }) }));
-const turnOver = () => changeLayout(({ upside_down }) => ({ upside_down: !upside_down })),
-  double = () => changeLayout(({ two }) => ({ two: !two }));
+/** The button answers at once. The new area comes a moment later, because the network looks at the picture again. */
+function changeLayout(button, other) {
+  if (!file) return;
+  get(button).setAttribute("aria-pressed", get(button).getAttribute("aria-pressed") !== "true");
+  const done = change("layout", ({ upside_down, two }) => ({ upside_down, two, ...other({ upside_down, two }) }));
+  return done.finally(() => file && showLayout()); // as it is, also after an error
+}
+const turnOver = () => changeLayout("upside-down", ({ upside_down }) => ({ upside_down: !upside_down })),
+  double = () => changeLayout("two", ({ two }) => ({ two: !two }));
 get("upside-down").onclick = turnOver;
 get("two").onclick = double;
 for (const name of ["brightness", "contrast"])

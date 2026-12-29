@@ -391,6 +391,43 @@ computer, once each. The compressed files have 64 to 200 frames with 1024 x 768 
 | JPEG, lossless JPEG | 0.04 to 0.05 s |
 | JPEG 2000, JPEG-LS | 0.14 to 0.17 s |
 
+**Every button, with 20 to 20,000 files.** From the key until the screen shows the result, in Chromium on the same
+computer without a graphics card, timed by scripts that are not in the repository. The first column has 24 cine loops and
+images from scanners, the other one 20,000 made-up images of 640 x 480 pixels in 23 folders that an earlier session had
+searched. One run each, and the median of up to three presses:
+
+| Step | 24 files | 20,000 files | 20,000 files, version 0.2.1 |
+|---|---:|---:|---:|
+| *Approve*, six files at a time | 0.05 s | 0.03 s | 0.10 s |
+| Next six files | 0.04 s | 0.05 s | 0.03 s |
+| *Approve*, one file | 0.06 s | 0.05 s | 0.11 s |
+| A label | 0.05 s | 0.03 s | 0.05 s |
+| *Undo* | 0.11 s | 0.05 s | 0.11 s |
+| Another shape of the region | 0.05 s | 0.01 s | 0.10 s |
+| *All files* | 0.08 s | 0.5 s | 0.7 s |
+| *All files*, to the end of the list | | 0.2 s | 1.8 s |
+| Go on with a review, until the first six files are displayed | | 1.3 s | 2.8 s |
+| The same, until all files are listed | | 42 s | 66 s |
+
+**Large recordings.** Cine loops of 220 frames with 1024 x 768 pixels in color, 519 MB each if they are not compressed. A
+script approved six files every 1.5 seconds, faster than a person can look at them:
+
+| Step | Version 0.2.1 | Now |
+|---|---:|---:|
+| Open the folder, until the first six loops are displayed | 15 s | 3 s |
+| From Enter until the next six loops are displayed, longest | 21 s | 1.0 s |
+| The same with 24 files from scanners, on 4 of the 24 threads of the processor | 9.4 s | 0.2 s |
+
+With 8 GB of memory and 8 threads of the processor, set as limits of the program, the first six take 5.5 s instead of
+16 s, and the program takes up to 3.4 GB.
+
+The text detection takes 4 seconds for such a loop. It is needed in every frame, continues during the review, and has to
+end before the copies can be saved. A graphics card does it in about a fifth of the time, see above.
+
+**Lossless images.** The page gets every frame as a lossless PNG. Of 24 files from scanners, it took 4.2 ms to make one and
+2.2 ms to show it. A JPEG of quality 95 took 1.7 and 2.4 ms, and faint letters, 4 gray levels brighter than their
+background, lost 6% of their contrast. That difference in time cannot be noticed, so the images stay lossless.
+
 **The app on a low-performance computer.** App and browser were limited to a third of one core and 2 GB of memory, which
 by its PassMark single-core score corresponds to a laptop with an Intel Celeron N4020. This is an emulation; no such
 device was tested. A script, not in the repository, operated the pages in Chromium with 5 cine loops of 100 frames and

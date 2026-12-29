@@ -553,11 +553,11 @@ def test_decisions_wait_while_another_program_writes_its_own(then, monkeypatch, 
     session = load_files(folder)
     session.remember_decisions()
     session.keep_whole_image(0)
-    before = session._decisions.read_bytes()
-    with locked(session._decisions.with_name("PRIVATE_review_decisions.lock")) as is_theirs:
+    before = session._decisions.read()
+    with locked(session._decisions.path.with_name("PRIVATE_review_decisions.lock")) as is_theirs:
         assert is_theirs
         session.approve(0)
-        assert session.unsaved and session._decisions.read_bytes() == before
+        assert session.unsaved and session._decisions.read() == before
         assert "could not be saved" in str(session.export())
     if then == "another decision":
         session.skip(1)

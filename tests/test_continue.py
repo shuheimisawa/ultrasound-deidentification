@@ -30,6 +30,7 @@ def scans(tmp_path) -> Path:
     session.approve(0)
     session.skip(1)
     session.export()
+    session.stop()
     return folder
 
 

@@ -2,6 +2,27 @@
 
 Tested on Linux: every version. Tested last on Windows and macOS: the state of 2026-12-27, before labels were added.
 
+## 0.2.2 (2026-12-28)
+
+Faster with many and with large files. What is found and what is removed are the same as before.
+
+**Changed**
+
+- The next files open without waiting for the text detection in earlier ones. With cine loops of 220 frames and 500 MB,
+  the first six are there after 3 seconds instead of 15, and somebody who approves quickly no longer waits for up to 20.
+- A decision or a label is saved as one line, and not together with all others. With 20,000 files, *Approve* takes
+  0.03 seconds instead of 0.1, as with 20 files.
+- If a review with 20,000 files goes on, its first six files are there after half the time, and *All files* shows them
+  faster and scrolls without delay.
+- After saving again, the residual-identifier check searches only the images that have changed. For 20,000 images, that
+  is less than a minute instead of 11. Names, headers and tables are checked every time.
+- *Two images* and *Upside down* show at once that they were pressed.
+
+**Fixed**
+
+- With labels on, the app became slower with each labelled file, because each label was compared with the names of all
+  patients again.
+
 ## 0.2.1 (2026-12-28)
 
 **Fixed**

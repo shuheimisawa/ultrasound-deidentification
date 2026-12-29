@@ -18,7 +18,7 @@ from pathlib import Path
 
 from ultrasound_deidentification.files import DataError
 from ultrasound_deidentification.names import may_name_someone
-from ultrasound_deidentification.tables import locked, read_text, whole_or_nothing, write_table
+from ultrasound_deidentification.tables import Ledger, locked, read_text, write_table
 
 LABELS_FILE = "labels.csv"  # in the output folder
 CHOSEN_FILE, CHOSEN_LOCK = "PRIVATE_labels.json", "PRIVATE_labels.lock"  # in the private folder
@@ -213,13 +213,16 @@ class Labels:
     """
 
     groups: Groups
-    known: tuple[str, ...] = field(default=(), repr=False)  # names and numbers of the patients
+    known: Iterable[str] = field(default=(), repr=False)  # names and numbers of the patients
     chosen: dict[str, Groups] = field(default_factory=dict, repr=False)  # content of a file -> group -> labels
-    # Content of a file, group and label that a person took away: this is not suggested again
-    declined: set[tuple[str, str, str]] = field(default_factory=set, repr=False)
+    # Content of a file -> group and label of what a person took away: this is not suggested again
+    declined: dict[str, set[tuple[str, str]]] = field(default_factory=dict, repr=False)
     place: Path | None = field(default=None, repr=False)  # the private folder, once there is one
     unsaved: bool = False
     _when: dict[str, float] = field(default_factory=dict, repr=False)  # of each file, so that the newest one counts
+    _file: Ledger | None = field(default=None, repr=False)
+    _unwritten: set[str] = field(default_factory=set, repr=False)  # contents of files with new labels
+    _has_new_label: bool = field(default=False, repr=False)  # which is not saved yet
 
     def of(self, digest: str) -> Groups:
         """The labels of a file, in the order of the list."""
@@ -244,6 +247,7 @@ class Labels:
         if sum(map(len, self.groups.values())) >= MOST:
             raise DataError(f"The list has {MOST} labels already.")
         self.groups.setdefault(group, []).append(label)
+        self._has_new_label = True
         self.save()
         return group, label
 
@@ -257,20 +261,28 @@ class Labels:
             # "Unclear" beside a label would say two things at once
             alone = label == UNCLEAR or takes_one(group) and not also
             now = [label] if alone else [*(each for each in now if each != UNCLEAR), label]
-        (self.declined.discard if on else self.declined.add)((digest, group, label))
+        declined = self.declined.setdefault(digest, set())
+        (declined.discard if on else declined.add)((group, label))
         mine[group] = now
         self.chosen[digest] = {name: labels for name, labels in mine.items() if labels}
         self._when[digest] = time.time()
+        self._unwritten.add(digest)
         self.save()
 
     def remember(self, private: Path) -> None:
         """From now on, save every change in the private folder, and take over what was chosen before. Labels that no
         file has are not taken over: they may have been taken out of the list since."""
-        self.place = private
+        self.place, self._file = private, Ledger(private / CHOSEN_FILE)
         self.save(begins=True)
 
-    def save(self, begins: bool = False) -> None:
-        """Another tab may have written since, so of each file the newest labels count, and no new label is lost."""
+    def finish(self) -> None:
+        """Bring all that was saved together in one file."""
+        if self._file and self._file.has_changes():
+            self.save(whole=True)
+
+    def save(self, begins: bool = False, whole: bool = False) -> None:
+        """Save what was chosen since the last time, or with `whole` everything anew. Another tab may have written
+        since, so of each file the newest labels count, and no new label is lost."""
         if self.place is None:
             return
         try:
@@ -278,29 +290,49 @@ class Labels:
                 self.unsaved = not is_mine
                 if not is_mine:
                     return
-                self._take_over(self.place / CHOSEN_FILE, only_used=begins)
-                files = {digest: [self._when.get(digest, 0), self.chosen[digest]] for digest in self.chosen}
-                saved = {"groups": self.groups, "files": files, "declined": sorted(self.declined)}
-                with whole_or_nothing(self.place / CHOSEN_FILE) as file:
-                    json.dump(saved, file)
+                if begins or not self._file.is_as_left():
+                    self._take_over(only_used=begins)
+                    whole = True
+                if whole:
+                    self._file.write(json.dumps({"groups": self.groups} | self._about(self.chosen)))
+                else:
+                    new = {"groups": self.groups} if self._has_new_label else {}
+                    self._file.add(json.dumps(new | self._about(self._unwritten)))
+                self._unwritten.clear()
+                self._has_new_label = False
         except OSError:
             self.unsaved = True
 
-    def _take_over(self, path: Path, only_used: bool) -> None:
+    def _about(self, files: Iterable[str]) -> dict:
+        files = sorted(files)
+        return {
+            "files": {digest: [self._when.get(digest, 0), self.chosen[digest]] for digest in files},
+            "declined": [[digest, *each] for digest in files for each in sorted(self.declined.get(digest, ()))],
+        }
+
+    def _take_over(self, only_used: bool) -> None:
         try:
-            saved = json.loads(path.read_text(encoding="utf-8"))
-            files = {str(digest): (float(when), _groups(labels)) for digest, (when, labels) in saved["files"].items()}
-            groups = _groups(saved["groups"])
-            declined = {(str(digest), str(group), str(label)) for digest, group, label in saved.get("declined", [])}
-        except (FileNotFoundError, ValueError, TypeError, KeyError, AttributeError):
+            whole, later = self._file.read()
+        except ValueError:
             return
-        for digest, (when, labels) in files.items():
-            if when > self._when.get(digest, -1):
-                self.chosen[digest], self._when[digest] = labels, when
-                self.declined = {each for each in self.declined if each[0] != digest}
-                self.declined |= {each for each in declined if each[0] == digest}
+        groups: Groups = {}
+        for part in (whole, *later):
+            try:
+                files = {
+                    str(digest): (float(when), _groups(labels)) for digest, (when, labels) in part["files"].items()
+                }
+                declined: dict[str, set[tuple[str, str]]] = {}
+                for digest, group, label in part.get("declined", []):
+                    declined.setdefault(str(digest), set()).add((str(group), str(label)))
+                groups |= _groups(part.get("groups", {}))
+            except (ValueError, TypeError, KeyError, AttributeError):
+                continue
+            for digest, (when, labels) in files.items():
+                if when > self._when.get(digest, -1):
+                    self.chosen[digest], self._when[digest] = labels, when
+                    self.declined[digest] = declined.get(digest, set())
         # What a file has must be in the list, also if another list was chosen since
-        used = [(group, label) for labels in self.chosen.values() for group in labels for label in labels[group]]
+        used = dict.fromkeys((group, label) for mine in self.chosen.values() for group in mine for label in mine[group])
         saved = [(group, label) for group in groups for label in groups[group]]
         added = [each for each in saved if (each in used if only_used else each[0] in self.groups)]
         for group, label in [*added, *used]:

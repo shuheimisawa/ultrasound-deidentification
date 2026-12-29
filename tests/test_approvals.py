@@ -61,6 +61,7 @@ def test_an_approval_that_does_not_say_what_was_black_is_none(named):
     first = load_files(named)
     first.remember_decisions()
     first.approve(0)
+    first.stop()
     path = named / PRIVATE_FOLDER / DECISIONS_FILE
     saved = json.loads(path.read_text())
     for decision in saved.values():
@@ -198,6 +199,7 @@ def test_an_approval_with_damaged_marks_does_not_count(named, damage):
     first = load_files(named)
     first.remember_decisions()
     first.approve(0)
+    first.stop()
     saved = named / PRIVATE_FOLDER / DECISIONS_FILE
     saved.write_text(json.dumps({"a.png": json.loads(saved.read_text())["a.png"] | {"was_black": damage}}))
     again = load_files(named)

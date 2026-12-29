@@ -470,13 +470,14 @@ def test_notes_that_the_computer_keeps_beside_a_file(tmp_path):
 
 def test_copies_of_the_private_lists_are_known_by_their_content(raw_scans, tmp_path):
     from ultrasound_deidentification.deidentify import load_files
+    from ultrasound_deidentification.tables import Ledger
     from ultrasound_deidentification.who_is_who import PRIVATE_FOLDER
 
     session = load_files(raw_scans)
-    session._decisions = tmp_path / "x" / "decisions.json"
+    session._decisions = Ledger(tmp_path / "x" / "decisions.json")
     session.keep_whole_image(0)
     (tmp_path / "shared").mkdir()
-    (tmp_path / "shared" / "list (1).json").write_bytes(session._decisions.read_bytes())
+    (tmp_path / "shared" / "list (1).json").write_bytes(session._decisions.path.read_bytes())
     columns = "new_file,patient,original_file,original_patient,sha256\n"
     (tmp_path / "shared" / "table (1).csv").write_text(columns, encoding="utf-8-sig")
     (tmp_path / "shared" / "table (2).txt").write_text(columns.replace(",", "\t"), encoding="utf-16")

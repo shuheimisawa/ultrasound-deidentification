@@ -12,6 +12,9 @@ const GAP = 6,
   ABOVE = 16,
   SHAPE = 3 / 4; // pixels, and height to width. As in grid.css
 
+const contents = new WeakMap(); // image on the screen -> what puts its picture in
+let nearby; // sees which images are on the screen, or soon will be
+
 export const isOpen = () => Boolean(get("all-of-them")?.open);
 export const close = () => get("all-of-them").close();
 
@@ -29,6 +32,7 @@ function build(controls, closed) {
     {
       id: "all-of-them",
       onclose: () => {
+        nearby.disconnect();
         get("images-there").replaceChildren();
         closed();
       },
@@ -54,6 +58,16 @@ function build(controls, closed) {
   );
   box.setAttribute("aria-labelledby", "grid-name");
   document.body.append(box);
+  nearby = new IntersectionObserver(
+    seen => {
+      for (const { isIntersecting, target } of seen)
+        if (isIntersecting) {
+          nearby.unobserve(target);
+          contents.get(target)();
+        }
+    },
+    { root: get("images-there"), rootMargin: "100%" },
+  );
 }
 
 function resize(size) {
@@ -101,12 +115,20 @@ export function showGrid({ name, about, groups, controls = [], closed = () => {}
     ),
   );
   get("images-there").scrollTop = 0;
+  for (const { tiles } of groups) tiles.forEach(watch);
 }
 
-/** One of the images. `address`: where its picture is. It is loaded once it is visible. */
-export function tileOf(address, name, onclick) {
-  const image = make("img", { loading: "lazy", alt: name, onerror: () => tile.classList.add("unreadable") });
-  const tile = make("button", { type: "button", title: name, onclick }, image);
-  image.src = address;
+/** Put the picture into an image as soon as it is nearly on the screen. With 20,000 images, all of them at once would
+ * take half a second. */
+export const watch = tile => nearby.observe(tile);
+
+/** One of the images. `address`: where its picture is. `mark()`: what stands on it. Both come with `watch`. */
+export function tileOf(address, name, onclick, mark = () => []) {
+  const tile = make("button", { type: "button", title: name, onclick });
+  contents.set(tile, () => {
+    const image = make("img", { loading: "lazy", alt: name, onerror: () => tile.classList.add("unreadable") });
+    image.src = address;
+    tile.append(image, ...mark());
+  });
   return tile;
 }

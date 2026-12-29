@@ -692,13 +692,13 @@ def _compared_with_now(
     """Earlier copies of files that are here: those that stay as they are, those of which only the name or the folder
     changes, and those of which the picture changes as well, or that nobody approves any more."""
     approved_as = {item.new_file: _approved_as(item, options) for item in approved}
-    as_before, renamed, outdated = [], [], []
+    as_before, renamed, outdated, all_now = [], [], [], {*approved_as.values()}
     for row in rows:
         before = row.get("approved_as")  # empty in tables of earlier versions
         if before and before == approved_as.get(row["new_file"]):
             as_before.append(row)
         else:
-            (renamed if before and before in approved_as.values() else outdated).append(row)
+            (renamed if before and before in all_now else outdated).append(row)
     return as_before, renamed, outdated
 
 

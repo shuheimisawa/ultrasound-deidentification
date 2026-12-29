@@ -20,7 +20,7 @@ from pydicom.dataset import Dataset
 from ultrasound_deidentification._slicer.dicom_header import OPTIONS, PRESETS, STANDARD
 from ultrasound_deidentification._slicer.image_area import CORNERS, SECOND, Corners, area_pixels, resized
 from ultrasound_deidentification.app import folder_window, inspection
-from ultrasound_deidentification.app.last_search import LastSearch
+from ultrasound_deidentification.app.last_search import LastSearch, Searched
 from ultrasound_deidentification.app.server import File, Page, changes, picture, reads
 from ultrasound_deidentification.clean_copies import NO_RATE, new_header, usual_folder, withdrawn_copies
 from ultrasound_deidentification.deidentify import APPROVED, SKIPPED, TO_REVIEW, UNEVEN_RATE, Session
@@ -59,6 +59,7 @@ class CleanPage(Page):
         super().__init__()
         self.session, self.out_dir = session, out_dir  # `out_dir`: for the clean copies, None for the usual place
         self._saved_in: Path | None = None  # where the copies were written last
+        self._searched: Searched = {}  # what the checks of the copies have found in their images
         self.options, self.folders = frozenset(options), folders
         # The session holds the pictures of one file, and an approval is about the area as it was when it was checked
         self._one_at_a_time = session.lock
@@ -327,7 +328,9 @@ class CleanPage(Page):
             )
             self._saved_in = summary.out_dir
             self.last_search = LastSearch(
-                summary.out_dir, search_text=not any(item.keeps_text for item in self.session.items)
+                summary.out_dir,
+                search_text=not any(item.keeps_text for item in self.session.items),
+                searched=self._searched,
             )
         return {
             "summary": str(summary),

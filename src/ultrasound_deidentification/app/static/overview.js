@@ -2,7 +2,7 @@
 // what looks wrong: letters are too small to be read here, so nothing is approved here, and a click opens a file for
 // that.
 import { count, icon, make } from "./common.js";
-import { close, isOpen, showGrid, tileOf } from "./grid.js";
+import { close, isOpen, showGrid, tileOf, watch } from "./grid.js";
 
 export class Overview {
   /** `files`: what the page knows about each file. `open(n)` shows file n alone. */
@@ -20,20 +20,23 @@ export class Overview {
 
   tile(n) {
     const { old, status, shape } = this.files[n];
-    const tile = tileOf(`small/${n}/${this.files[n].drawn}`, old, () => {
-      close();
-      this.open(n);
-    });
-    tile.dataset.status = status;
-    tile.append(
-      ...(status === "approved"
-        ? [make("span", { className: "mark" }, icon("done"))]
-        : status === "skipped"
-          ? [make("span", { className: "mark" }, "Skipped")]
-          : shape
-            ? []
-            : [make("span", { className: "mark" }, "Region required")]),
+    const tile = tileOf(
+      `small/${n}/${this.files[n].drawn}`,
+      old,
+      () => {
+        close();
+        this.open(n);
+      },
+      () =>
+        status === "approved"
+          ? [make("span", { className: "mark" }, icon("done"))]
+          : status === "skipped"
+            ? [make("span", { className: "mark" }, "Skipped")]
+            : shape
+              ? []
+              : [make("span", { className: "mark" }, "Region required")],
     );
+    tile.dataset.status = status;
     return tile;
   }
 
@@ -45,6 +48,7 @@ export class Overview {
         tile = (this.tiles[n] = this.tile(n));
       if (before) before.replaceWith(tile);
       else document.querySelector("#images-there .images").append(tile);
+      watch(tile);
     }
     document.getElementById("grid-count").textContent = this.inWords(toCome);
   }

@@ -6,18 +6,18 @@ import threading
 from pathlib import Path
 
 from ultrasound_deidentification.originals import reason
-from ultrasound_deidentification.privacy_check import find_patient_details
+from ultrasound_deidentification.privacy_check import Searched, find_patient_details
 from ultrasound_deidentification.text_search import Stopped
 
 
 class LastSearch:
     """Searches the de-identified files of a folder for residual identifiers, in the background. Starts immediately.
 
-    `search_text`: whether it looks for text in the images, too.
+    `search_text`: whether it looks for text in the images, too. `searched`: see `find_patient_details`.
     """
 
-    def __init__(self, folder: Path, search_text: bool = True):
-        self.folder, self.search_text = folder, search_text
+    def __init__(self, folder: Path, search_text: bool = True, searched: Searched | None = None):
+        self.folder, self.search_text, self.searched = folder, search_text, searched
         self.was_told = False  # whether a page has got the result
         self._progress, self._result, self._stopped = (0, 0), None, False
         threading.Thread(target=self._run, name="ultrasound_deidentification last search", daemon=True).start()
@@ -35,7 +35,9 @@ class LastSearch:
 
     def _run(self) -> None:
         try:
-            found = find_patient_details(self.folder, self._report, search_text=self.search_text)
+            found = find_patient_details(
+                self.folder, self._report, search_text=self.search_text, searched=self.searched
+            )
             self._result = not found, str(found)
         except Stopped:
             pass

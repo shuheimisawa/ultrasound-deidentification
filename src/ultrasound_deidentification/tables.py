@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import csv
 import io
+import json
 import os
 import re
 import secrets
@@ -109,6 +110,74 @@ def locked(path: Path, patience: float = 0) -> Iterator[bool]:
         while not (is_mine := take_lock(file)) and time.monotonic() < until:
             time.sleep(0.01)
         yield is_mine
+
+
+class Ledger:
+    """A private JSON file, and a second one beside it with what has changed since, one change per line.
+
+    So a change is saved as quickly with 20,000 files as with 20: only its own line is written, and not everything
+    anew. `write` brings both together again. Whoever uses it holds the lock of the file, see `locked`.
+    """
+
+    def __init__(self, path: Path):
+        self.path, self.changes = path, path.with_name(f"{path.stem}_changes.jsonl")
+        self._left: tuple | None = None  # what both files were like when this program was done with them
+
+    def is_as_left(self) -> bool:
+        """Whether nobody else has written since."""
+        return self._left is not None and self._left == self._on_disk()
+
+    def has_changes(self) -> bool:
+        return bool(self._on_disk()[1])
+
+    def read(self) -> tuple[object, list[dict]]:
+        """What the file holds, and the changes since in their order. None and [] if there is nothing.
+
+        Raises ValueError if the file is damaged, and OSError if a drive or another program gives no access for a
+        moment. A line that broke off, as in a power cut, is passed over."""
+        try:
+            whole = json.loads(self.path.read_text(encoding="utf-8"))
+        except (FileNotFoundError, NotADirectoryError):
+            whole = None
+        try:
+            lines = self.changes.read_bytes().split(b"\n")
+        except (FileNotFoundError, NotADirectoryError):
+            lines = []
+        changes = []
+        for line in filter(None, lines):
+            with contextlib.suppress(ValueError):
+                changes.append(json.loads(line))
+        return whole, [change for change in changes if isinstance(change, dict)]
+
+    def write(self, text: str) -> None:
+        """Write everything anew."""
+        with whole_or_nothing(self.path) as file:
+            file.write(text)
+        # After a crash right here, the old changes are read once more: whoever reads them compares the times
+        self.changes.unlink(missing_ok=True)
+        self._left = self._on_disk()
+
+    def add(self, change: str) -> None:
+        """Write one more change, JSON text without a line break."""
+        with self.changes.open("ab") as file:
+            file.write(f"\n{change}\n".encode())  # the break before it ends a line that broke off
+            file.flush()
+            os.fsync(file.fileno())
+        self._left = self._on_disk()
+
+    def _on_disk(self) -> tuple:
+        """Another answer if anybody has written one of the files since. They are opened for that, because a network
+        drive may answer from its memory otherwise."""
+        return tuple(map(_facts, (self.path, self.changes)))
+
+
+def _facts(path: Path) -> tuple[int, ...] | None:
+    try:
+        with path.open("rb") as file:
+            facts = os.fstat(file.fileno())
+    except OSError:
+        return None
+    return facts.st_ino, facts.st_size, facts.st_mtime_ns
 
 
 def take_lock(file: IO) -> bool:

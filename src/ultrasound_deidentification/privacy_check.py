@@ -72,9 +72,9 @@ from ultrasound_deidentification.originals import (
     kind_of,
     list_files,
     look_into,
-    opened,
     quiet,
     reason,
+    unchanged,
 )
 from ultrasound_deidentification.tables import (
     listed_as,
@@ -84,7 +84,7 @@ from ultrasound_deidentification.tables import (
     write_table,
 )
 from ultrasound_deidentification.text_search import DARK, networks, text_in_frames
-from ultrasound_deidentification.who_is_who import PATIENTS_FILE, REPORT_FILE, UID_KEY_TEXT, counted
+from ultrasound_deidentification.who_is_who import PATIENTS_FILE, REPORT_FILE, UID_KEY_TEXT, counted, digest_of
 
 if TYPE_CHECKING:
     from pydicom.dataelem import DataElement
@@ -209,17 +209,25 @@ class Findings(list):
     __repr__ = __str__
 
 
+# SHA-256 of a file and its kind, which says how it is opened -> the text in its images, as (what, where)
+Searched = dict[tuple[str, str], list[tuple[str, str]]]
+
+
 def find_patient_details(
     folder: str | Path,
     progress: Callable[[int, int], None] | None = None,
     known_folders: Iterable[str] = (),
     search_text: bool = True,
+    searched: Searched | None = None,
 ) -> Findings:
     """Search every file of a folder for residual identifiers, hidden files included.
 
     The values themselves are never shown. Finding nothing is not proof that there is nothing. `known_folders`: folder
     names that a person has chosen, such as the classes. `search_text`: whether the network looks for text in the
     images, which is pointless where text stays on purpose. Everything else is searched all the same.
+
+    `searched` remembers what this network found in which content, for the next time: who corrects one of 20,000 files
+    and saves again does not wait for the search of the others. Names, headers and tables are searched every time.
     """
     root = Path(folder).resolve()
     inside = look_into(root)
@@ -232,7 +240,7 @@ def find_patient_details(
             if is_hidden(path.relative_to(root)):
                 found.append(Finding(named, "hidden files, which were not searched", path=path))
                 return found
-            for what, where in _details(path, search_text):
+            for what, where in _details(path, search_text, searched):
                 found.append(Finding(named, what, where, path))
         except Exception as error:  # noqa: BLE001 - keep what was found before the file became unreadable
             why = reason(error) if isinstance(error, FileProblem) else ""
@@ -286,7 +294,7 @@ def _folder_passes(name: str, around: str) -> bool:
     return is_new_folder(name, around) or _name_passes(name)
 
 
-def _details(path: Path, search_text: bool) -> Iterator[tuple[str, str]]:
+def _details(path: Path, search_text: bool, searched: Searched | None = None) -> Iterator[tuple[str, str]]:
     # (what, where) of every possible patient detail in one file
     if private := _private_list(path):
         yield private, ""
@@ -345,9 +353,14 @@ def _details(path: Path, search_text: bool) -> Iterator[tuple[str, str]]:
         yield from kept
     elif kind := kind_of(path):
         yield from {"DICOM": _dicom_details, "photo": photo_parts, "video": video_parts}[kind](path)
-        with opened(path, kind) as picture:
-            if search_text:
-                yield from _text_details(picture.frames)
+        content = digest_of(path)
+        known = search_text and searched and searched.get((content, file_type(path)))
+        if not isinstance(known, list):
+            with unchanged(path, kind, content) as picture:
+                known = [*_text_details(picture.frames)] if search_text else []
+            if search_text and searched is not None:
+                searched[content, file_type(path)] = known
+        yield from known
         yield from kept
     else:
         yield "files that are not images. They were not searched and require manual inspection", ""
@@ -375,8 +388,10 @@ def _private_list(path: Path) -> str:
         return "THE PRIVATE TABLE OF FOLDERS with the original names. Never share it"
     if b'"sha256"' in start and b'"status"' in start and b'"corners"' in start:
         return "THE PRIVATE LIST OF REVIEW DECISIONS with the original file names. Never share it"
-    if start.startswith(b'{"groups"') and b'"files"' in path.read_bytes():
-        return "THE PRIVATE LIST OF LABELS with checksums of the original files. Never share it"
+    # What was added to a list since (`tables.Ledger`) begins with an empty line, and does not name all groups each time
+    for begins, holds in ((b'{"groups"', b'"files"'), (b'{"files"', b'"declined"')):
+        if start.lstrip().startswith(begins) and holds in path.read_bytes():
+            return "THE PRIVATE LIST OF LABELS with checksums of the original files. Never share it"
     if b'"search"' in start and b'"found"' in start:
         return "THE PRIVATE LIST OF DETECTION RESULTS for the originals. Never share it"
     if start.startswith(UID_KEY_TEXT[:40].encode()):

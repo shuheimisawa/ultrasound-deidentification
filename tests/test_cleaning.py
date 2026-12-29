@@ -56,6 +56,7 @@ from ultrasound_deidentification.originals import FileProblem
 from ultrasound_deidentification.output_folders import FOLDERS_FILE
 from ultrasound_deidentification.privacy_check import field_report, find_patient_details
 from ultrasound_deidentification.search import FOUND_FILE
+from ultrasound_deidentification.session import _read_decisions
 from ultrasound_deidentification.tables import listed_as, read_rows, write_table
 from ultrasound_deidentification.text_search import text_in_frames
 from ultrasound_deidentification.who_is_who import (
@@ -729,7 +730,8 @@ def test_a_damaged_list_of_decisions_changes_nothing(tmp_path):
     first = load_files(tmp_path / "scans")
     first.remember_decisions()
     first.approve(0)
-    saved = first._decisions
+    first.stop()
+    saved = first._decisions.path
     for content in ("", "[1]", '{"a.png": 5}', saved.read_text().replace('"approved"', '"sent to everybody"')):
         saved.write_text(content)
         again = load_files(tmp_path / "scans")
@@ -742,9 +744,10 @@ def test_a_damaged_corner_is_no_decision(corner, tmp_path):
     first = load_files(tmp_path / "scans")
     first.remember_decisions()
     first.approve(0)
-    saved = json.loads(first._decisions.read_text())
+    first.stop()
+    saved = json.loads(first._decisions.path.read_text())
     saved["a.png"]["corners"]["upper_left"] = corner
-    first._decisions.write_text(json.dumps(saved))
+    first._decisions.path.write_text(json.dumps(saved))
     again = load_files(tmp_path / "scans")
     assert again.remember_decisions() == 0 and again.items[0].corners == first.items[0].corners
 
@@ -761,7 +764,7 @@ def test_every_change_is_saved_and_only_the_changes_of_others_are_read(tmp_path,
         session.remember_decisions()
 
     def as_saved(session):
-        saved = json.loads(session._decisions.read_text(encoding="utf-8"))
+        saved = _read_decisions(session._decisions)
         assert list(saved) == [item.source.name for item in session.items]
         for item, entry in zip(session.items, saved.values()):
             corners = item.corners and {name: list(point) for name, point in item.corners.items()}

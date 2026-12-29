@@ -59,7 +59,7 @@ from ultrasound_deidentification.originals import Finding, is_hidden, look_into,
 from ultrasound_deidentification.output_folders import RENAMED
 from ultrasound_deidentification.reel import Reel
 from ultrasound_deidentification.search import Found, corners_from, packed, unpacked
-from ultrasound_deidentification.tables import locked, whole_or_nothing
+from ultrasound_deidentification.tables import Ledger, locked
 from ultrasound_deidentification.text_search import Box
 from ultrasound_deidentification.who_is_who import PRIVATE_FOLDER, counted
 
@@ -113,7 +113,12 @@ class Session:
         self._began_anew = -math.inf  # decisions from before this time do not count, see `remember_decisions`
         self._names: dict[Path, str] = {}  # of the files in the table of decisions, see `_called`
         self._found_before = found_before or {}
+        self._found_goes_on = bool(found_before)  # what is found now can be added to what is saved
         self._found_saved_at = -math.inf  # on the clock `time.monotonic`
+        self._new_found: list[Item] = []  # files whose search is over, and not saved yet
+        self._patients: set[str] = set()  # see `_people`
+        self._met = 0  # how many files are in there
+        self._verdicts: dict[tuple[str, str], str] = {}  # see `_names_someone`
         self.kept_folders: dict[str, str] = {}  # names of folders that stay, by their `names.folded` form
         self.folder_numbers: dict[str, int] = {}  # of folders that were numbered before the first export
         self.shifts: dict[str, int] = {}  # original patient -> days by which kept dates move
@@ -121,9 +126,9 @@ class Session:
         self._suggested: dict[int, tuple[tuple, list[Suggestion]]] = {}  # see `suggested`
         self._shown: tuple[int, Reel] | None = None
         self._unseen: set[int] = set()  # numbers of the files that could not be opened as a whole the last time
-        self._decisions: Path | None = None
-        self._written: tuple[int, ...] | None = None  # what the file of decisions was like when this session wrote it
-        self._entries: dict[Path, tuple[tuple, str]] = {}  # see `_entry`
+        self._decisions: Ledger | None = None
+        self._unwritten: set[int] = set()  # numbers of the files about which something is not saved yet
+        self._latest = 0.0  # when the newest decision was made
         self.unsaved = False  # decisions that last only as long as the program
         self._only_mine: set[Path] = set()  # private folders of this session that no group can open yet
 
@@ -159,10 +164,14 @@ class Session:
 
     def complete(self, problems: Iterable[Finding], notes: Iterable[str]) -> None:
         """All files are here, and all are searched. What there is to say about the folder as a whole."""
+        for folder in tuple(self._only_mine):  # without the lock: this looks at every file once more
+            self._share(folder)
         with self.lock:
             self.to_come, self.is_complete = 0, True
             self.problems += problems
             self.notes += notes
+            if not self._found_before.keys() <= {item._digest for item in self.items}:  # some of the files are gone
+                self._found_goes_on, self._new_found = False, [item for item in self.items if item._found]
             self._found_before = {}
             self._save_decisions()  # with what was found
             self._arrival.notify_all()
@@ -177,8 +186,10 @@ class Session:
         """Open no more files. What was decided stays saved, and what was found, so that it is not searched again."""
         with self.lock:
             self.stopped = True
-            if self.unsaved or not self.is_complete:  # the last chance
-                self._save_decisions()
+            if self._decisions and (self.unsaved or not self.is_complete or self._decisions.has_changes()):
+                self._save_decisions(whole=True)  # the last chance
+            if self.labels:
+                self.labels.finish()
             self._arrival.notify_all()
 
     def _announce(self, item: Item) -> None:
@@ -189,6 +200,10 @@ class Session:
         if item.is_settled:
             item.kept_text = frozenset(item.kept_text & item.text.keys())
         self._check_approval(item)
+        if item.status != TO_REVIEW:  # the text that was found belongs to what is saved about an approval
+            self._unwritten.add(item._at)
+        if item._found and not item._found_is_saved:
+            self._new_found.append(item)
         self.news.append(item._at)
 
     def _check_approval(self, item: Item) -> None:
@@ -349,12 +364,14 @@ class Session:
         `anew`: take over none, so that every file is reviewed again. The earlier decisions stay in a file of their own
         (SET_ASIDE_FILE), and the new names of patients and files stay the same. Returns how many files have a decision.
         """
-        decisions = self.folder / PRIVATE_FOLDER / DECISIONS_FILE
+        decisions = Ledger(self.folder / PRIVATE_FOLDER / DECISIONS_FILE)
         if anew:
             self._began_anew = time.time()  # another tab may still write older ones
             try:
-                if any(_was_decided(each) for each in _read_decisions(decisions).values()):  # not twice in a row
-                    os.replace(decisions, decisions.with_name(SET_ASIDE_FILE))
+                before = _read_decisions(decisions)
+                if any(map(_was_decided, before.values())):  # not twice in a row
+                    decisions.write(json.dumps(before))
+                    os.replace(decisions.path, decisions.path.with_name(SET_ASIDE_FILE))
             except OSError as error:
                 raise DataError(
                     "The earlier decisions could not be set aside. Close other programs that use the folder "
@@ -363,13 +380,13 @@ class Session:
         self._decisions = decisions  # not before: `stop` would save over them
         self._save_decisions()
         if self.labels:
-            self.labels.remember(decisions.parent)
+            self.labels.remember(decisions.path.parent)
         return sum(item.status != TO_REVIEW for item in self.items)
 
     @_one_at_a_time
     def read_decisions(self) -> None:
         """Take over what was decided in another tab or program since."""
-        if self._decisions is None:
+        if self._decisions is None or self._decisions.is_as_left():
             return
         try:
             saved = _read_decisions(self._decisions)
@@ -417,6 +434,7 @@ class Session:
         if status == APPROVED and not was_black:
             status = TO_REVIEW  # an early version did not save what was black: more could stay than was seen
         item.corners, item.status, item._decided, item._was_black = corners, status, decided, was_black
+        self._latest = max(self._latest, decided)
         self._check_approval(item)
 
     def _decision_before_a_move(self, item: Item) -> dict | None:
@@ -452,25 +470,34 @@ class Session:
                 raise MayBeAName(MAY_BE_A_NAME)
         return self.labels.add(group, label)
 
-    def _people(self) -> tuple[str, ...]:
+    def _people(self) -> set[str]:
         """Names and numbers of the patients of this folder."""
         # Without the word for where the patient was found, see `Item._patient`: File is no name
         found_in = re.compile("^(DICOM patient (ID|name)|listed|named|file [0-9a-f]*$) ?")
-        return tuple({f"{item._person} {item._people[0]} {found_in.sub('', item._patient)}" for item in self.items})
+        arrived, self._met = self.items[self._met :], len(self.items)
+        new = {f"{item._person} {item._people[0]} {found_in.sub('', item._patient)}" for item in arrived}
+        if not new <= self._patients:
+            self._patients |= new
+            self._verdicts.clear()
+        return self._patients
 
     def _words_around(self) -> set[str]:
         """What may be a name: the words in the paths of the files that are not known as harmless, and everybody in the
         headers who is no patient, such as doctors."""
-        names = [self.folder.name, *(item.source.relative_to(self.folder).with_suffix("") for item in self.items)]
-        words = {word for name in names for word in re.findall(r"[^\W\d_]+", str(name))}
+        names = [self.folder.name, *(self._called(item).removesuffix(item.source.suffix) for item in self.items)]
+        words = {word for name in names for word in re.findall(r"[^\W\d_]+", name)}
         return {word for word in words if not is_harmless(word) and not is_standard(word)} | {
             item._people[1] for item in self.items
         }
 
     def _names_someone(self, group: str, label: str) -> str:
-        # A word of the lists of this program names nobody, also if a patient is called Long or Rest
-        reasons = (why_not(each, self._people()) for each in (group, label) if not is_standard(each))
-        return next(filter(None, reasons), "")
+        # A word of the lists of this program names nobody, also if a patient is called Long or Rest. The answer is kept
+        # until another patient arrives: many files have the same label, and there can be very many patients
+        people = self._people()
+        if (group, label) not in self._verdicts:
+            reasons = (why_not(each, people) for each in (group, label) if not is_standard(each))
+            self._verdicts[group, label] = next(filter(None, reasons), "")
+        return self._verdicts[group, label]
 
     @_one_at_a_time
     def use_labels(self, groups: Groups | None) -> None:
@@ -483,7 +510,7 @@ class Session:
                 self.labels.chosen, self.labels._when = before.chosen, before._when
                 self.labels.declined = before.declined
             if self._decisions:
-                self.labels.remember(self._decisions.parent)
+                self.labels.remember(self._decisions.path.parent)
 
     def labels_of(self, i: int) -> Groups:
         """The labels that a person has given to a file."""
@@ -511,7 +538,7 @@ class Session:
 
         def is_open(each: Suggestion) -> bool:
             there = chosen.get(each.group)
-            if (item._digest, *each) in self.labels.declined:
+            if (each.group, each.label) in self.labels.declined.get(item._digest, ()):
                 return False
             return not there or not takes_one(each.group) and each.label not in there and UNCLEAR not in there
 
@@ -612,9 +639,10 @@ class Session:
     def _decide(self, files: Iterable[int], status: str) -> None:
         # Later than all decisions before, also if the clock of the computer is coarse or was set back: the newest one
         # counts, and what was decided at once has the same time
-        now = max(time.time(), float(np.nextafter(max(item._decided for item in self.items), np.inf)))
+        self._latest = max(time.time(), float(np.nextafter(self._latest, np.inf)))
         for i in files:
-            self.items[i].status, self.items[i]._decided = status, now
+            self.items[i].status, self.items[i]._decided = status, self._latest
+            self._unwritten.add(i)
 
     def _change(self, i: int, **values: object) -> None:
         item = self.items[i]
@@ -626,33 +654,32 @@ class Session:
         self._save_decisions()
 
     @_one_at_a_time
-    def _save_decisions(self) -> None:
+    def _save_decisions(self, whole: bool = False) -> None:
+        """Save what was decided since the last time, or with `whole` everything anew.
+
+        With every decision, only what it changes is written: the user should not wait, even with 20,000 files.
+        """
         if self._decisions is None:
             return
+        private = self._decisions.path.parent
         try:
-            self.make_private(self._decisions.parent)
-            with locked(self._decisions.with_name(DECISIONS_LOCK), patience=2) as is_mine:
+            self.make_private(private)
+            with locked(private / DECISIONS_LOCK, patience=2) as is_mine:
                 if not is_mine:  # what the other program is writing would be lost. The next save has all of it
                     self.unsaved = True
                     return
-                if self._written is None or self._on_disk() != self._written:  # another tab has decided since
+                if not self._decisions.is_as_left():  # another tab has decided since
                     self.read_decisions()
-                self._write_decisions()
-                self._written = self._on_disk()
+                    whole = True
+                if whole:
+                    self._write_decisions()
+                elif self._unwritten:
+                    self._decisions.add("{" + ", ".join(self._entry(self.items[i]) for i in self._unwritten) + "}")
+                self._unwritten.clear()
                 self.unsaved = False
                 self._write_found()
         except (OSError, DataError):
             self.unsaved = True  # the decisions then last as long as the program runs; the export says so
-
-    def _on_disk(self) -> tuple[int, ...] | None:
-        """Another answer if anybody has written the file of decisions since. It is opened for that, because a network
-        drive may answer from its memory otherwise."""
-        try:
-            with self._decisions.open("rb") as file:
-                facts = os.fstat(file.fileno())
-        except OSError:
-            return None
-        return facts.st_ino, facts.st_size, facts.st_mtime_ns
 
     def _write_decisions(self) -> None:
         entries = [self._entry(item) for item in self.items]
@@ -662,45 +689,35 @@ class Session:
             contents = {item._digest for item in self.items}  # the others were renamed or moved
             away = {name: each for name, each in away.items() if each.get("sha256") not in contents}
             entries += [json.dumps(away)[1:-1]] * bool(away)
-        with whole_or_nothing(self._decisions) as file:
-            file.write("{" + ", ".join(entries) + "}")
+        self._decisions.write("{" + ", ".join(entries) + "}")
 
     def _entry(self, item: Item) -> str:
-        """The decision about a file as JSON text. It is kept until something about it changes: the decisions about all
-        files are saved with every single one, and the user should not wait for that, even with 10,000 files."""
-        corners = item.corners and dict(item.corners)
-        decision = (
-            *(item._digest, item.status, corners, item.undecided, item.kept_text, item._decided, item._was_black),
-            *(item.keeps_outside, item.keeps_text, dict(item._elsewhere)),
-        )
-        before, text = self._entries.get(item.source, (None, ""))
-        if before != decision:
-            values = {
-                "sha256": item._digest,
-                "status": item.status,
-                "corners": corners,
-                "undecided": item.undecided,
-                "kept_text": sorted(item.kept_text),
-                "keeps": [item.keeps_outside, item.keeps_text],
-                "decided": item._decided,
-                "was_black": item._was_black,
-                "elsewhere": [_alone(each) for each in item._elsewhere.values()],
-            }
-            text = json.dumps({self._called(item): values}, default=float)[1:-1]
-            self._entries[item.source] = decision, text
-        return text
+        """The decision about a file as JSON text, without the braces around it."""
+        values = {
+            "sha256": item._digest,
+            "status": item.status,
+            "corners": item.corners,
+            "undecided": item.undecided,
+            "kept_text": sorted(item.kept_text),
+            "keeps": [item.keeps_outside, item.keeps_text],
+            "decided": item._decided,
+            "was_black": item._was_black,
+            "elsewhere": [_alone(each) for each in item._elsewhere.values()],
+        }
+        return json.dumps({self._called(item): values}, default=float)[1:-1]
 
     def _write_found(self) -> None:
-        new = [item for item in self.items if item._found and not item._found_is_saved]
         waits = not self.is_complete and not self.stopped and time.monotonic() - self._found_saved_at < NOW_AND_THEN
-        if not new or waits:
+        if not self._new_found or waits:
             return
-        found = self._found_before | {item._digest: item._found for item in self.items if item._found}
+        found = {item._digest: item._found for item in self._new_found}
         with contextlib.suppress(OSError):  # it only saves time
-            search.remember(self._decisions.parent, found)
+            (search.remember_more if self._found_goes_on else search.remember)(self._decisions.path.parent, found)
+            self._found_goes_on = True
         self._found_saved_at = time.monotonic()
-        for item in new:
+        for item in self._new_found:
             item._found_is_saved = True
+        self._new_found.clear()
 
     @_one_at_a_time
     def make_private(self, folder: Path) -> None:
@@ -713,9 +730,15 @@ class Session:
             with contextlib.suppress(FileExistsError):  # another tab was faster, and decides about its rights
                 folder.mkdir(stat.S_IRWXU, parents=True)
                 self._only_mine.add(folder)
-        if folder not in self._only_mine or not self.is_complete:
-            return
-        self._only_mine.remove(folder)
+        if self.is_complete:
+            self._share(folder)
+
+    def _share(self, folder: Path) -> None:
+        """Open a private folder of this session for the group, if the group can read all originals."""
+        with self.lock:
+            if folder not in self._only_mine:
+                return
+            self._only_mine.remove(folder)
         with contextlib.suppress(OSError, DataError):  # some drives know no rights
             still_mine = stat.S_IMODE(folder.stat().st_mode) & 0o777 == stat.S_IRWXU  # nobody has changed it since
             if self.items and still_mine and _is_for_the_group(self.folder, folder):
@@ -751,15 +774,19 @@ def _is_for_the_group(originals: Path, private: Path) -> bool:
     )
 
 
-def _read_decisions(path: Path) -> dict:
+def _read_decisions(decisions: Ledger) -> dict:
     # Name of the file -> what was decided about it. Empty if there is nothing, or if the file is damaged. Any other
     # error is raised: if a drive or another program gives no access for a moment, the next save must not replace all
     # that was decided
     try:
-        saved = json.loads(path.read_text(encoding="utf-8"))
-    except (FileNotFoundError, NotADirectoryError, ValueError):
+        saved, later = decisions.read()
+    except ValueError:
         return {}
-    return saved if isinstance(saved, dict) else {}
+    saved = saved if isinstance(saved, dict) else {}
+    for name, each in (pair for change in later for pair in change.items()):
+        if name not in saved or _decided_at(_newest(each)) >= _decided_at(_newest(saved[name])):
+            saved[name] = each
+    return saved
 
 
 # What the front page leaves in the images: the area around the scan, and text. An approval covers what a person has
@@ -825,7 +852,7 @@ def reviewed_before(folder: Path, names: Iterable[str]) -> dict[Setting, dict[st
     as new, and one that was renamed keeps its decision."""
     saved = {}
     with contextlib.suppress(OSError):
-        saved = _read_decisions(folder / PRIVATE_FOLDER / DECISIONS_FILE)
+        saved = _read_decisions(Ledger(folder / PRIVATE_FOLDER / DECISIONS_FILE))
     of_each, counts = [_by_setting(saved.get(name)) for name in names], {}
     for setting in SETTINGS:
         states = [_status_under(setting, known)[0] for known in of_each]

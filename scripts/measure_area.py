@@ -4,7 +4,7 @@
 
 Go through a folder in the app first, correct every area that is wrong, and approve the files. This script searches the
 files again and compares what the network and what the rules propose with what you approved. An area counts as wrong if
-its border is somewhere more than 2 % of the picture's width away from yours. It changes nothing.
+its border is somewhere more than 2 % of the picture's width away from yours. It changes none of your decisions.
 """
 
 from __future__ import annotations

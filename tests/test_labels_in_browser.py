@@ -83,7 +83,7 @@ def test_labels_with_the_mouse(visit, labelled):
     until(page, lambda: all(item.status == APPROVED for item in labelled.items))
     page.locator("#save").click()
     said = page.locator("#saving-labels")
-    expect(said).to_contain_text("1 of 4 approved files labelled.")
+    expect(said).to_contain_text("1 of 4 approved files labeled.")
     expect(said).to_contain_text("Zone: R2")
 
 

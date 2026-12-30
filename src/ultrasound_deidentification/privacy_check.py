@@ -78,6 +78,7 @@ from ultrasound_deidentification.originals import (
     stamp,
     unchanged,
 )
+from ultrasound_deidentification.regions import REGION_COLUMNS, REGIONS_FILE, read_regions
 from ultrasound_deidentification.tables import (
     listed_as,
     read_rows,
@@ -325,6 +326,12 @@ def _details(path: Path, search_text: bool, searched: Searched | None = None) ->
         header, rows = read_rows(path)
         if tuple(header) != FAN_COLUMNS or len(read_fans(path)) != len(rows):
             yield f"{FANS_FILE} contains more than the shape of each image", ""
+        yield from _table_details(path, header, rows)
+        return
+    if path.name == REGIONS_FILE:
+        header, rows = read_rows(path)
+        if tuple(header) != REGION_COLUMNS or len(read_regions(path)) != len(rows):
+            yield f"{REGIONS_FILE} contains more than the region of each image", ""
         yield from _table_details(path, header, rows)
         return
     if path.name == LABELS_FILE:
@@ -705,7 +712,9 @@ def _contents(root: Path) -> Contents:
     per_row, pictures, other_files, scanners = Counter(), Counter(), Counter(), []
     dicom, held = 0, {}
     for path in list_files(root):
-        if path.name in (PATIENTS_FILE, REPORT_FILE, FANS_FILE, LABELS_FILE) or is_hidden(path.relative_to(root)):
+        if path.name in (PATIENTS_FILE, REPORT_FILE, FANS_FILE, REGIONS_FILE, LABELS_FILE) or is_hidden(
+            path.relative_to(root)
+        ):
             continue
         if kind_of(path) != "DICOM":
             other_files[{".png": "PNG", ".avi": "video"}.get(file_type(path), "other")] += 1

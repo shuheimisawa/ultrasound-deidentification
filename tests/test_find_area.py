@@ -115,7 +115,7 @@ def test_no_picture_is_too_small_or_too_large(shape):
         assert corners is None or np.isfinite(list(corners.values())).all()
 
 
-# From what the network has coloured to a shape
+# From what the network has colored to a shape
 
 
 @pytest.mark.parametrize("name", SHAPES)

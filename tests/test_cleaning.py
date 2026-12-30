@@ -490,8 +490,8 @@ def test_a_copy_with_anything_left_outside_the_area_is_refused(tmp_path):
     keep[100:150, 100:200] = True
     good = np.repeat(np.where(keep, 200, 0).astype(np.uint8)[None, ..., None], 3, -1)
     left, blue, blot = good.copy(), good.copy(), good.copy()
-    left[0, 99, 100] = 1  # a PNG file holds every pixel as it was, so the darkest grey right beside the area counts
-    blue[0, 99, 100] = 0, 0, 4  # rounded to a grey level, this is black
+    left[0, 99, 100] = 1  # a PNG file holds every pixel as it was, so the darkest gray right beside the area counts
+    blue[0, 99, 100] = 0, 0, 4  # rounded to a gray level, this is black
     cv2.circle(blot[0], (240, 120), 6, (90, 90, 90), -1)
     for name, frames, passes in (
         ("good.png", good, True),
@@ -582,7 +582,7 @@ def test_the_copies_are_written_in_random_order(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("name", ["grey.dcm", "colour.dcm", "colour.avi"])
 def test_a_good_copy_is_never_refused_for_what_jpeg_does(name, tmp_path):
-    """The hardest content: every pixel black or as bright as possible, and full colours, around small black areas."""
+    """The hardest content: every pixel black or as bright as possible, and full colors, around small black areas."""
     rng, colour = np.random.default_rng(0), name.startswith("colour")
     size = (482, 643)
     written_on = np.zeros(size, np.uint8)
@@ -883,7 +883,7 @@ def test_two_exports_into_one_output_folder_are_refused(tmp_path):
     assert done.exported == 1 and "other file" not in str(done)
     listed = {row["file"] for row in read_rows(out_dir / "patients.csv")[1]}
     assert listed == {one.items[0].new_file, two.items[0].new_file}
-    assert set(files_in(out_dir)) == {*listed, "patients.csv", "fans.csv", "fields_report.csv"}
+    assert set(files_in(out_dir)) == {*listed, "patients.csv", "fans.csv", "regions.csv", "fields_report.csv"}
 
 
 def test_the_next_export_goes_where_the_first_one_was_cut_off(tmp_path, monkeypatch):
@@ -909,7 +909,13 @@ def test_the_next_export_goes_where_the_first_one_was_cut_off(tmp_path, monkeypa
     assert list(out_dir.glob(f"{UNFINISHED}_*/*.png")) and (out_dir / OUTPUT_LOCK).exists()
     assert usual_folder(session.folder) == out_dir
     assert session.export().out_dir == out_dir
-    assert files_in(out_dir) == {session.items[0].new_file, "patients.csv", "fans.csv", "fields_report.csv"}
+    assert files_in(out_dir) == {
+        session.items[0].new_file,
+        "patients.csv",
+        "fans.csv",
+        "regions.csv",
+        "fields_report.csv",
+    }
     assert not list(private.glob("*.tmp"))
     photo(tmp_path / "others" / "b.png", 1)
     assert usual_folder(tmp_path / "others") == tmp_path / "clean_files_2"  # never to the copies of other scans

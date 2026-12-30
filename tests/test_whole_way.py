@@ -112,7 +112,7 @@ def test_from_the_command_to_the_copies(raw_scans, tmp_path):
     assert not any("PRIVATE" in name or name.startswith(".") for name in copies)
     with (scans / PRIVATE / "PRIVATE_who_is_who.csv").open(encoding="utf-8-sig", newline="") as file:
         table = {row["new_file"]: row for row in csv.DictReader(file)}
-    assert copies.keys() == table.keys() | {"patients.csv", "fans.csv", "fields_report.csv"}
+    assert copies.keys() == table.keys() | {"patients.csv", "fans.csv", "regions.csv", "fields_report.csv"}
 
     numbers = {path: n for n, path in enumerate(sorted(originals), 1)}
     for name, row in table.items():

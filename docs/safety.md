@@ -33,8 +33,8 @@ settings.
 
 Before a copy is written, the original is compared with the approved file; if it has changed, no copy is created.
 Afterwards, each copy is opened again. It is discarded if frames are missing or if any content remains outside the
-approved region. In a PNG file, this means a single pixel that is not 0. DICOM files and videos are stored as JPEG,
-which spreads the retained content within blocks. The check therefore has two limits: a gray level of 80 of 255 in every
+approved region. In a PNG file, and in a DICOM file saved without loss, this means a single pixel that is not 0. Other
+DICOM files and videos are stored as JPEG, which spreads the retained content within blocks. The check therefore has two limits: a gray level of 80 of 255 in every
 block of 8 x 8 pixels without retained content, and a gray level of 8 in blocks of 16 x 16 pixels (DICOM: 16 x 8)
 without retained content, except for the 3 pixels next to other blocks. The first limit also applies to the black area
 of a removed text inside the region if it is at least 15 pixels high and wide. Not verified are smaller black areas and
@@ -62,6 +62,10 @@ as ZIP, DICOM data without the file header of PS3.10, and raw data of the scanne
 The images are saved again as JPEG with quality 95 and 8 bits per channel; images with more bits are converted. In 297
 public files, this changed a pixel by 0.3 of 255 gray levels on average, and by 1.5 in the worst file. The file is
 always an *Ultrasound Image* or an *Ultrasound Multi-frame Image*.
+
+With *Save without loss* in Setup, the images are saved as lossless JPEG 2000 instead. Every retained pixel then has the
+value that it has when this program opens the original. Images with more than 8 bits per channel are converted here, too.
+Thirty DICOM files became 1.4 times as large as with JPEG in total, and each of them 1.3 to 2.3 times.
 
 In addition to the description of the file type and the pixels, the header contains only the following fields, and those
 selected as described below:
@@ -113,7 +117,6 @@ The app proposes the region that contains the ultrasound image and sets all text
 verifies that no name, date or number of the patient remains inside the yellow line. Cine loops play automatically.
 
 - **Enter approves every file on the screen**, up to six at once, and shows the next ones. *One* shows a single file.
-
 - The proposed region [can be incorrect](measurements.md#retained-region). Correct it by dragging its corners or
   selecting another shape. *Upside down* and *Two images* select the layout of the screen.
 - Backspace reverts the last decision and displays its files again.
@@ -158,14 +161,14 @@ macOS. On Windows, the first is in `%APPDATA%\ultrasound-deidentification`, and 
   damaged, the program begins a new one, and keeps the old one beside it as `PRIVATE_known_patients_damaged.json`.
 
 None of these hashes and keys enters a copy. The new names are drawn at random and are not derived from the ID, not even
-with a key, as 45 CFR 164.514(c) requires of codes in de-identified data. The file can be deleted at any time. The copies and
-the private folders stay valid; only, patients of earlier sessions are not recognized until their input folders were
-opened again, with the original files in them.
+with a key, as 45 CFR 164.514(c) requires of codes in de-identified data. The file can be deleted at any time. The
+copies and the private folders stay valid, but patients of earlier sessions are not recognized until their input folders
+are opened again, with the original files in them.
 
 ## Rationale for removing all burned-in text
 
-The program detects text but does not read it, so it cannot distinguish a name from a scanner setting. Only if labels are
-to be suggested, it compares the text with your list of labels, and removes it all the same. Removing all text usually
+The program detects text but does not read it, so it cannot distinguish a name from a scanner setting. If labels are to
+be suggested, it compares the text with your list of labels, and removes it all the same. Removing all text usually
 causes little loss: of 1,977 complete DICOM files ([retained region](measurements.md#retained-region)), 831 had text
 inside the region and lost 0.6% of the region (median). Eleven files lost more than 10%, and at most 36%: in all of
 them, labels or measurements lie over the image, which is small in eight. Text may be retained if it is essential to the
@@ -216,16 +219,17 @@ image and contains no identifier.
 - **Faces.** A 3D image of a face identifies a person. The program reports a header that indicates a 3D image but does
   not detect faces: skip such files.
 - **Files can be assigned to the wrong patient.** The program relies on the patient ID, the name or the file name
-  ([README](../README.md#output)). A patient with two IDs becomes two patients, and patients who share a placeholder
-  such as `ANONYMOUS` become one. The summary points out such cases where the files show them.
+  ([README](../README.md#which-files-belong-to-one-patient)). A patient with two IDs becomes two patients, and patients
+  who share a placeholder such as `ANONYMOUS` become one. The summary points out such cases where the files show them.
 - **A patient can be split over several input folders.** Patients are recognized only if the same way of identification
   is present in both: the patient ID; or the full name with the birth date, if there is no ID; or the name in the user's
-  `patients.csv`. A name such as Baby or Twin is not enough. They become two patients if the ID was typed in another way, if the birth date is wrong in one of the
-  folders, if one of the sessions was saved with another computer or user account, or if the second folder had been saved
-  to another output folder before. The summary reports each case that the program can see. To join two of them, copy the
-  scans of the patient into one of the two input folders, where the same ID is one patient, skip them in the other one,
-  and save both again. If there is no ID, add a `patients.csv` with the same patient name to both input folders
-  instead. Such a table does not join patients whose birth dates in the headers differ.
+  `patients.csv`. A name such as Baby or Twin is not enough. They become two patients if the ID was typed in another
+  way, if the birth date is wrong in one of the folders, if one of the sessions was saved with another computer or user
+  account, or if the second folder had been saved to another output folder before. The summary reports each case that
+  the program can see. To join two of them, copy the scans of the patient into one of the two input folders, where the
+  same ID is one patient, skip them in the other one, and save both again. If there is no ID, add a `patients.csv` with
+  the same patient name to both input folders instead. Such a table does not join patients whose birth dates in the
+  headers differ.
 - **Two persons with the same ID can become one.** Between input folders, this happens if the headers contain nothing
   else that tells them apart: no birth date, no other name and no issuer of the ID. If the ID and the birth date are the
   same but the name is another, they become one as well, because names change, and the summary has a caution. Within one
@@ -250,7 +254,8 @@ and burned-in text. It reports its findings and changes nothing. The absence of 
 identifiers. The app performs this check automatically after writing the de-identified copies, while the user continues.
 Share the copies only after reviewing its result.
 
-The check accounts for every byte of PNG, JPEG, DICOM and NIfTI files, and of AVI videos with JPEG images. Other
+The check accounts for every byte of PNG, JPEG and NIfTI files, of DICOM files with uncompressed, JPEG or lossless JPEG
+2000 images, and of AVI videos with JPEG images. Other
 formats, such as TIFF, GIF or MP4, can contain hidden details. They are not searched for these but reported; create
 de-identified copies of them with the app. Data deliberately hidden in the pixel values are not detected.
 

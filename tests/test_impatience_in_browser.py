@@ -65,7 +65,7 @@ def test_nothing_goes_wrong_in_buttons_that_are_pressed_while_a_file_opens(visit
     }""")
     page.wait_for_selector("body[data-scan='1']")
     page.wait_for_timeout(500)
-    expect(page.locator("#message")).not_to_have_class("visible")
+    expect(page.locator("#message.visible")).to_have_count(0)
 
 
 def test_a_corner_in_the_hand_belongs_to_its_file(visit, folder):
@@ -222,7 +222,7 @@ def test_two_clicks_on_save_ask_once(visit, folder):
     page.locator("#save").dblclick()
     expect(page.locator("#saving-what")).to_contain_text("0 approved files")
     page.wait_for_timeout(500)
-    expect(page.locator("#message")).not_to_have_class("visible")
+    expect(page.locator("#message.visible")).to_have_count(0)
 
 
 def test_start_with_a_folder_that_was_just_typed(visit, folder, many, monkeypatch):
@@ -382,7 +382,7 @@ def test_a_frame_that_cannot_be_opened_is_told(visit, folder, monkeypatch):
     message = page.locator("#message")
     expect(message).to_contain_text("This frame is damaged.")
     message.get_by_role("button", name="Close").click()
-    expect(message).not_to_have_class("visible")
+    expect(page.locator("#message.visible")).to_have_count(0)
     page.keyboard.press("End")
     expect(message).to_contain_text("This frame is damaged.")
 
@@ -505,9 +505,9 @@ def test_a_decision_that_could_not_be_saved_is_told(visit, many):
         message.get_by_role("button", name="Close").click()
         page.locator(".tile").nth(1).get_by_text("Skip").click()  # it was said already
         until(page, lambda: session.items[1].status == SKIPPED)
-        expect(message).not_to_have_class("visible")
+        expect(page.locator("#message.visible")).to_have_count(0)
     finally:
         private.chmod(0o700)
     page.locator(".tile").nth(2).get_by_text("Skip").click()
     until(page, lambda: not session.unsaved)
-    expect(message).not_to_have_class("visible")
+    expect(page.locator("#message.visible")).to_have_count(0)

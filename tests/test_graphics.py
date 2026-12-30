@@ -8,7 +8,7 @@ import cv2
 import numpy as np
 import pytest
 
-from ultrasound_deidentification import find_area, graphics, text_search
+from ultrasound_deidentification import find_area, graphics, processor, text_search
 from ultrasound_deidentification.files import read_pixels
 
 CARD = "CUDAExecutionProvider"
@@ -29,9 +29,9 @@ class Network:
     asked, options = 0, None
     changed = staticmethod(lambda found: found)
 
-    def __init__(self, path, providers, enable_fallback=1):
+    def __init__(self, content, providers, enable_fallback=1):
         assert not enable_fallback  # the package would print the error and go on, on the processor
-        self.network, self.providers = cv2.dnn.readNet(path), [CARD]
+        self.network, self.providers = cv2.dnn.readNetFromONNX(np.frombuffer(content, np.uint8)), [CARD]
 
     def get_providers(self):
         return self.providers
@@ -127,6 +127,32 @@ def test_a_network_that_cannot_be_read_is_an_error_of_opencv(content, tmp_path):
         path.write_bytes(whole[: len(whole) // 2] if content == "half" else content)
     with pytest.raises(cv2.error):
         graphics.for_processor(path)
+
+
+def test_no_package_loads_a_damaged_network(tmp_path, monkeypatch):
+    path, loaded = tmp_path / "network.onnx", []
+    content = bytearray(text_search.MODEL.read_bytes())
+    content[len(content) // 2] ^= 1
+    path.write_bytes(content)
+    for name, package in {
+        "onnxruntime": types.SimpleNamespace(
+            get_available_providers=lambda: ["CUDAExecutionProvider"],
+            set_default_logger_severity=lambda level: None,
+            disable_telemetry_events=lambda: None,
+            preload_dlls=lambda: None,
+            InferenceSession=lambda *given, **options: loaded.append(given),
+        ),
+        "openvino": types.SimpleNamespace(
+            Core=lambda: types.SimpleNamespace(read_model=loaded.append, compile_model=None),
+            __spec__=types.SimpleNamespace(),
+        ),
+    }.items():
+        monkeypatch.setitem(sys.modules, name, package)
+    monkeypatch.setitem(sys.modules, "openvino_telemetry", None)
+    for load in (lambda: graphics._on_card(path), lambda: processor._load(path, np.zeros((1, 4, 32, 32), np.float32))):
+        with pytest.raises(cv2.error, match="damaged"):
+            load()
+    assert not loaded
 
 
 def test_both_networks_use_the_card(card):

@@ -76,7 +76,7 @@ def _load(model: Path, picture: np.ndarray) -> None:
 
     core = openvino.Core()
     # Its content and not its path, as in `graphics.for_processor`
-    network = core.compile_model(core.read_model(model.read_bytes()), "CPU", SETTINGS)
+    network = core.compile_model(core.read_model(graphics.content_of(model).tobytes()), "CPU", SETTINGS)
     request, answer = network.create_infer_request(), network.output(0)
 
     def answers(picture: np.ndarray) -> np.ndarray:

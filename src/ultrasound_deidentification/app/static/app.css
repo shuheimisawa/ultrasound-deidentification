@@ -1,4 +1,4 @@
-/* The interface is black, white and grey. Only marks on a picture have a colour, because they must stand out from tissue:
+/* The interface is black, white and gray. Only marks on a picture have a color, because they must stand out from tissue:
    yellow for the border of what is kept, red for text that stays. Ultrasound is read on black, so the pictures, and what
    lies on them or belongs to them, stay dark. Distances are 4, 8, 12, 16, 24, 32, 48 or 64 pixels. */
 :root {
@@ -17,7 +17,7 @@ h2 { font-weight: 600; }
 .quiet { color: var(--quiet); }
 
 .icon { display: block; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
-button, select, input:not([type]) , input[type=text] {
+button, select, input[type=text] {
   font: inherit; color: inherit; background: var(--raised); border: 1px solid transparent; border-radius: 2px;
 }
 button { cursor: pointer; transition: background 120ms, opacity 120ms; white-space: nowrap; }
@@ -54,7 +54,7 @@ progress:indeterminate::-webkit-progress-bar { background: transparent; }
 .choice { display: flex; border-radius: 2px; }
 .choice button { flex: 1; display: flex; gap: 6px; align-items: center; justify-content: center; }
 .choice .icon { width: 17px; height: 17px; }
-dialog pre { white-space: pre-wrap; font: inherit; max-height: 46vh; overflow-y: auto; margin-bottom: 14px; user-select: text; }
+dialog pre { white-space: pre-wrap; font: inherit; max-height: 46vh; overflow-y: auto; margin-bottom: 14px; user-select: text; -webkit-user-select: text; }
 #saved-fields { font: 12px/1.5 ui-monospace, monospace; }  /* columns */
 dialog .buttons { justify-content: flex-end; margin-top: 16px; }
 dialog .buttons .main { flex: none; }
@@ -67,9 +67,10 @@ dialog.wide { width: min(760px, 92vw); }
 .check { display: flex; align-items: flex-start; cursor: pointer; }
 .check input { flex: none; margin: 3px 0 0; }
 
-/* Over the side panel, never over the picture */
 /* Without scripts, or in a browser too old for them. No variables: such a browser may not know them */
 .no-scripts { display: block; position: fixed; z-index: 9; top: 0; left: 0; right: 0; margin: 0; padding: 10px 14px; background: #fff; color: #111; border-bottom: 2px solid #111; font-weight: 600; }
+
+/* Over the side panel, never over the picture */
 #message { position: fixed; z-index: 5; right: 12px; bottom: 12px; width: 248px; display: flex; flex-wrap: wrap; align-items: center; gap: 9px; padding: 11px 14px; background: var(--ink); color: #fff; border-radius: 2px; opacity: 0; translate: 0 8px; pointer-events: none; transition: opacity 160ms, translate 160ms; }
 #message.visible { opacity: 1; translate: 0 0; pointer-events: auto; }
 #message span { flex: 1 0 100%; white-space: pre-wrap; max-height: 60vh; overflow-y: auto; }

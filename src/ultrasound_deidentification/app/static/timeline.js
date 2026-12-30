@@ -28,19 +28,11 @@ export class Timeline {
 
   /**
    * frames, now: how many there are, and the one on the screen. states: one per frame.
-   * marks: state -> { word, shape, colour }, where shape is full, dot or bar, and colour a CSS variable.
+   * marks: state -> { word, shape, color }, where shape is full, dot or bar, and color a CSS variable.
    */
   show(data) {
     this.data = data;
     this.draw();
-  }
-
-  /** Another frame is on the screen. */
-  move(t) {
-    if (this.data) {
-      this.data.now = t;
-      this.draw();
-    }
   }
 
   get wide() {
@@ -57,7 +49,7 @@ export class Timeline {
     const { frames, now, states, marks } = data,
       style = getComputedStyle(canvas),
       context = canvas.getContext("2d");
-    this.colour = name => style.getPropertyValue(name).trim();
+    this.color = name => style.getPropertyValue(name).trim();
     canvas.width = canvas.clientWidth * devicePixelRatio;
     canvas.height = canvas.clientHeight * devicePixelRatio;
     context.scale(devicePixelRatio, devicePixelRatio);
@@ -69,19 +61,19 @@ export class Timeline {
     const room = this.wide / Math.max(1, frames - 1),
       middle = canvas.clientHeight / 2;
     states.forEach((state, t) => this.drawMark(context, this.x(t), middle, marks[state], room));
-    for (const [t, colour] of [
+    for (const [t, color] of [
       [this.over, "--quiet"],
       [now, "--ink"],
     ]) {
       if (t === null || t === undefined) continue;
-      context.fillStyle = this.colour(colour);
+      context.fillStyle = this.color(color);
       context.fillRect(Math.round(this.x(t)) - 0.75, middle - 15, 1.5, 30);
     }
   }
 
-  drawMark(context, x, y, { shape, colour }, room) {
-    // Shapes differ as well as colours. Where the frames lie close together, bars of different height take their place.
-    context.fillStyle = context.strokeStyle = this.colour(colour);
+  drawMark(context, x, y, { shape, color }, room) {
+    // Shapes differ as well as colors. Where the frames lie close together, bars of different height take their place.
+    context.fillStyle = context.strokeStyle = this.color(color);
     if (room < 9 || shape === "bar") {
       const height = { full: 10, bar: 16, dot: 2 }[shape],
         wide = Math.max(1, Math.min(5, room - (room > 3 ? 1 : 0)));

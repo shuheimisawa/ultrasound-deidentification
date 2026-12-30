@@ -117,6 +117,11 @@ def test_a_number_of_a_scale_is_no_time_of_the_clock():
     assert all_of("1:00", "100", "10:00", "1000", labels=["1:00", "10:00"]) == ["1:00", None, "10:00", None]
 
 
+@pytest.mark.parametrize("label", ["1-2-3-4", "2-3-4", "1:1:1:1", "T1-2", "RT 12:00"])
+def test_the_signs_between_numbers_are_no_missing_letters(label):
+    assert all_of(label, label.replace("-", "").replace(":", ""), labels=[label]) == [label, None]
+
+
 @pytest.mark.parametrize("line", ["L1 2.31 cm", "R12 SUP", "L12-3", "9L-D", "MI 1.2", "1 L 2.3 cm", "LONGER"])
 def test_measured_lines_and_probes_are_no_labels(line):
     assert label_reader.labels_in(label_reader.read([typed(line)]), [*ZONES, "Long"]) == [[]]
@@ -130,6 +135,17 @@ def test_a_very_long_line_is_read_from_its_start():
 def test_dark_letters_and_empty_places():
     readings = label_reader.read([255 - typed("R3"), np.zeros((30, 60), np.uint8), np.zeros((3, 2), np.uint8)])
     assert label_reader.labels_in(readings, ZONES) == [["R3"], [], []]
+
+
+def test_the_first_frame_that_shows_the_text_is_read():
+    speckle = np.random.default_rng(0).integers(0, 120, (6, *typed("R3").shape), np.uint8)
+    for frame in speckle:
+        cv2.GaussianBlur(frame, (0, 0), 1.2, dst=frame)  # as smooth as tissue
+    for frame in speckle[2:]:
+        np.maximum(frame, typed("R3"), out=frame)
+    assert np.array_equal(label_reader.first_with_text([*speckle]), speckle[2])
+    empty = [np.zeros((30, 1), np.uint8)] * 2  # nothing in it, as narrow as can be
+    assert label_reader.first_with_text(empty) is empty[0]
 
 
 def test_a_place_is_cut_out_of_a_frame_in_color():

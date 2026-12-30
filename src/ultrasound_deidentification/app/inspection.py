@@ -14,7 +14,8 @@ LONGEST = 160  # characters of a value on the screen
 
 
 def compared(source: Dataset, copy: Dataset) -> list[dict]:
-    """One row for each field that one of them holds: `field`, `what` happened to it, and `new`, its value in the copy.
+    """One row for each field that one of them holds: its `name`, `field`, the name in plain words, `what` happened to
+    it, and `new`, its value in the copy.
 
     What happened comes from the values themselves and not from the rules that made the copy, so that a mistake in a
     rule shows here. The original values are not in these rows, see `originals`.

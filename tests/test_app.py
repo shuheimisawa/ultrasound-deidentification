@@ -22,6 +22,7 @@ import cv2
 import numpy as np
 import pydicom
 import pytest
+from pydicom.uid import JPEG2000Lossless
 
 import synthetic
 from test_trouble import needs_rights
@@ -447,7 +448,7 @@ def test_the_page_shows_the_area_that_will_be_kept(cleaning):
     for i, item in enumerate(session.items):
         file = page.get(f"open/{i}")
         shown = np.zeros(item.shape, np.uint8)
-        # Pixel centres are at .5 on the page
+        # Pixel centers are at .5 on the page
         lines = [np.round((np.array(line) - 0.5) * 16).astype(np.int32) for line in file["area"]]
         cv2.fillPoly(shown, lines, 1, shift=4)
         assert (shown != item.keep).mean() < 0.004
@@ -636,10 +637,8 @@ def test_the_fields_chosen_on_the_front_page_are_what_is_written(raw_scans, tmp_
     scans = shutil.copytree(raw_scans, tmp_path / "scans")
     with Server(StartPage(tmp_path)) as here:
         page = Browser(here)
-        assert (
-            page.raw("POST", page.path + "clean", json.dumps({"folder": str(scans), "keep": ["name"]}).encode())[0]
-            >= 400
-        )
+        wrong = json.dumps({"folder": str(scans), "keep": ["name"]}).encode(), {"Content-Type": "application/json"}
+        assert page.raw("POST", page.path + "clean", *wrong)[0] >= 400
         page.send("clean", folder=str(scans), keep=["sex", "model"])
         page.load()
         when(lambda: page.get("state")["complete"])
@@ -669,8 +668,8 @@ def test_the_output_chosen_on_the_front_page_is_what_is_written(raw_scans, tmp_p
             ("Testcase_Anna_1950", 1, False)
         ]
         for wrong in ({"layout": "other"}, {"kept_folders": ["Testcase_Anna_1950"]}):
-            sent = json.dumps({"folder": str(scans), **wrong}).encode()
-            assert page.raw("POST", page.path + "clean", sent)[0] >= 400
+            sent = json.dumps({"folder": str(scans), **wrong}).encode(), {"Content-Type": "application/json"}
+            assert page.raw("POST", page.path + "clean", *sent)[0] >= 400
         assert "at least one" in page.send("clean", folder=str(scans), outside=False, text=False)["error"]
         assert "MAY_CONTAIN_PHI" in page.send("clean", folder=str(scans), to=told["to"], layout="original")["error"]
         here.page.classes = ("Echo",)  # given with the command; the page sends the name as the folder has it
@@ -782,7 +781,7 @@ def test_the_review_stays_open_behind_the_front_page(raw_scans, tmp_path):
     with Server(front) as server:
         page = Browser(server)
         assert page.get("state")["review"] is False
-        assert page.raw("POST", page.path + "resume", b"{}")[0] == 404
+        assert page.raw("POST", page.path + "resume", b"{}", {"Content-Type": "application/json"})[0] == 404
         page.send("clean", folder=str(scans))
         first = server.page
 
@@ -837,14 +836,18 @@ def test_other_choices_for_the_copies_keep_the_review(raw_scans, tmp_path):
         page.load()
         page.send("leave")
         page.load()
-        page.send("clean", folder=str(scans), to=str(other), keep=["sex"], layout=BY_PATIENT, may_resume=True)
+        page.send(
+            "clean", folder=str(scans), to=str(other), keep=["sex"], layout=BY_PATIENT, lossless=True, may_resume=True
+        )
         page.load()
         said = page.get("before_saving")
+        assert said["lossless"] is True and front.lossless
         assert (said["to"], said["folders"], said["withdrawn"]) == (str(other), BY_PATIENT, 0)
         assert said["fields"] == [OPTIONS["sex"].label] and said["approved"] == review.save()["written"] > 0
         copies = [*other.rglob("*.dcm")]
         assert copies and all(path.parent.name.startswith("patient") for path in copies)
         assert not any(pydicom.dcmread(path).get("Manufacturer") for path in copies)
+        assert {pydicom.dcmread(path).file_meta.TransferSyntaxUID for path in copies} == {JPEG2000Lossless}
 
 
 def test_a_review_that_a_second_tab_opened_meanwhile_keeps_its_choices(raw_scans, tmp_path, monkeypatch):

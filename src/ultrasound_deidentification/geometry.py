@@ -27,7 +27,7 @@ MIN_OVERLAP = 0.75  # IoU of the outlines; lower than MIN_INSIDE because shadow 
 HALF_HIDDEN = 0.6, 0.99  # also enough: less overlap, if next to nothing of the picture lies outside
 
 DARK_SCREEN = 40  # 0..255; brighter corners belong to the empty screen only if they are even, which tissue never is
-EVEN = 8  # grey levels between the darkest and the brightest tenth of a corner
+EVEN = 8  # gray levels between the darkest and the brightest tenth of a corner
 
 # The fans of a folder of pictures: where the beams of each file start and end
 FANS_FILE = "fans.csv"
@@ -128,7 +128,7 @@ def fit_fan(image: np.ndarray) -> Fan | None:
     fan = Fan(apex_x, apex_y, angle_min, angle_max, r_min, r_max)
     if not _matches(render_fan(fan, small.shape), visible):
         return None
-    # +0.5 / -0.5: pixel centres, so that shrinking and enlarging do not shift the fan
+    # +0.5 / -0.5: pixel centers, so that shrinking and enlarging do not shift the fan
     return Fan(
         (apex_x + 0.5) / scale - 0.5, (apex_y + 0.5) / scale - 0.5, angle_min, angle_max, r_min / scale, r_max / scale
     )
@@ -146,7 +146,7 @@ def polar(fan: Fan, shape: tuple[int, int], stretch: float = 1.0) -> tuple[np.nd
 
 def _visible_picture(image: np.ndarray) -> np.ndarray | None:
     level = cv2.medianBlur(np.clip(image, 0, 255).astype(np.uint8), 3).astype(np.float32)
-    # Many scanners export a dark grey screen, not a black one. A fan never reaches both top corners of the image.
+    # Many scanners export a dark gray screen, not a black one. A fan never reaches both top corners of the image.
     size = max(3, min(level.shape) // 40)
     corners = level[:size, :size], level[:size, -size:]
     screen = min(np.median(corner) for corner in corners)

@@ -90,10 +90,10 @@ class UnreadableDicom(DataError):
 class Pixels:
     """Content of a picture or video file."""
 
-    frames: np.ndarray  # (T, H, W) grey, or (T, H, W, 3) red, green, blue if colour was asked for and the file has it
+    frames: np.ndarray  # (T, H, W) gray, or (T, H, W, 3) red, green, blue if color was asked for and the file has it
     fps: float = DEFAULT_FPS
     fps_known: bool = True
-    finished: bool = False  # already 0..255; otherwise only the whole dataset can tell which value is white
+    finished: bool = False  # already 0..255; otherwise `as_shown` makes it so
     warning: str = ""  # that these are not all frames
 
 
@@ -179,11 +179,11 @@ def preview(path: Path) -> np.ndarray:
 
 
 def common_range(low: float, high: float) -> tuple[float, float]:
-    """Lowest and highest value of a dataset or file -> the values to show as black and white."""
+    """Lowest and highest value of a file -> the values to show as black and white."""
     # The next usual bit depth rather than the brightest pixel, which may belong to a label on the screen. The 5 %
     # allow for overshoot where a program has resampled the picture.
     if low < -0.05 * abs(high):
-        return low, max(high, low + 1e-6)  # normalised values, which follow no bit depth
+        return low, max(high, low + 1e-6)  # normalized values, which follow no bit depth
     return 0.0, float(next((level for level in WHITE_LEVELS if high <= 1.05 * level), high))
 
 
@@ -388,10 +388,8 @@ def read_dicom(
 def _ready_ones(came: Came, file: Dataset, is_colour: bool) -> Came:
     """`came`, but only with frames that `read_dicom` leaves as they are."""
     shown_as, bits = file.PhotometricInterpretation, (file.BitsAllocated, file.BitsStored, file.PixelRepresentation)
-    is_grey, is_sure = (
-        shown_as == "MONOCHROME2" and bits == (8, 8, 0),
-        is_colour and (file.BitsAllocated == 8 or shown_as == "PALETTE COLOR"),
-    )
+    is_grey = shown_as == "MONOCHROME2" and bits == (8, 8, 0)
+    is_sure = is_colour and (file.BitsAllocated == 8 or shown_as == "PALETTE COLOR")
 
     def ready(so_far: np.ndarray) -> None:
         nonlocal is_sure
@@ -476,7 +474,7 @@ def _pictures_inside(path: Path, file: Dataset) -> int:
 
 
 def _dicom_frames(path: Path, header: Dataset, only: int | None) -> Iterator[np.ndarray]:
-    # One frame after the other, colours as RGB
+    # One frame after the other, colors as RGB
     import pydicom
     from pydicom.pixels import iter_pixels, pixel_array
     from pydicom.uid import DeflatedExplicitVRLittleEndian, RLELossless
@@ -494,7 +492,7 @@ def _dicom_frames(path: Path, header: Dataset, only: int | None) -> Iterator[np.
         yield from _coded_frames(path, header, first, last or int(header.get("NumberOfFrames") or 1))
         return
     colour, done = header.PhotometricInterpretation, 0
-    # Some scanners leave out how the colours are ordered. Pixel by pixel is the usual way.
+    # Some scanners leave out how the colors are ordered. Pixel by pixel is the usual way.
     assume_order = plain and header.SamplesPerPixel == 3 and "PlanarConfiguration" not in header
     one_by_one = plain and colour == "YBR_FULL_422"  # pydicom 3.0 loses its place after the first of these frames
     if syntax == DeflatedExplicitVRLittleEndian or assume_order or one_by_one:
@@ -554,7 +552,7 @@ def _coded_frames(path: Path, header: Dataset, first: int, last: int) -> Iterato
     stopped_at = yield from _usual_frames(path, header, first, last)
     if stopped_at is not None:
         _refuse_other_size(path, header)
-        # pydicom turns YBR colours into RGB. In lossless JPEG it trusts a mark in the picture that says YBR, although
+        # pydicom turns YBR colors into RGB. In lossless JPEG it trusts a mark in the picture that says YBR, although
         # the header is right there (PS3.5, 8.2.1).
         is_lossless = header.file_meta.TransferSyntaxUID in (JPEGLossless, JPEGLosslessSV1)
         is_raw = is_lossless and header.PhotometricInterpretation == "RGB"
@@ -637,7 +635,7 @@ def _usual_frames(path: Path, header: Dataset, first: int, last: int) -> Generat
 
 
 def _colours_agree(picture: Image.Image, mode: str, is_rgb: bool) -> bool:
-    """Whether the marks and names in a JPEG say the same about its colours as the header, and Pillow goes by them.
+    """Whether the marks and names in a JPEG say the same about its colors as the header, and Pillow goes by them.
 
     Without a mark, the parts called R, G and B are taken for RGB, and all others for YBR.
     """
@@ -830,7 +828,7 @@ def is_lossy(header: Dataset) -> bool:
 def _expected_bytes(file: Dataset, n_frames: int | None = None) -> int:
     # Of all frames that the header speaks of, or of `n_frames`
     pixels = file.Rows * file.Columns * (n_frames or int(file.get("NumberOfFrames") or 1))
-    # In 4:2:2, two pixels that are side by side share their colour
+    # In 4:2:2, two pixels that are side by side share their color
     samples = 2 if file.PhotometricInterpretation == "YBR_FULL_422" else file.SamplesPerPixel
     return pixels * samples * file.BitsAllocated // 8
 

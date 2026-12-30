@@ -37,7 +37,7 @@ FOUND = 0.9  # a name counts as found if at least this share of its letters woul
 
 
 def tissue(path: Path, rng: np.random.Generator) -> np.ndarray:
-    """Up to FRAMES grey frames from a random place of the file, enlarged to the size of a scanner's screen."""
+    """Up to FRAMES gray frames from a random place of the file, enlarged to the size of a scanner's screen."""
     frames = as_shown(read_pixels(path, colour=False))
     start = rng.integers(max(1, len(frames) - FRAMES + 1))
     frames = frames[start : start + FRAMES]
@@ -49,7 +49,7 @@ def with_name(
     frames: np.ndarray, size: int, rng: np.random.Generator, colour: str = "white"
 ) -> tuple[np.ndarray, np.ndarray, float] | None:
     """The frames in RGB with a synthetic name, its letters (H, W) bool, and how much brighter they are than the tissue
-    there, in the strongest of the three colours."""
+    there, in the strongest of the three colors."""
     fonts = [font_manager.findfont(name) for name in ("DejaVu Sans", "DejaVu Sans Mono", "DejaVu Sans:bold")]
     font = ImageFont.truetype(str(rng.choice(fonts)), size)
     h, w = frames.shape[1:]
@@ -122,7 +122,7 @@ def main() -> None:
     line("all", np.ones(len(table), bool))
     for low, high in ((-255, 40), (40, 80), (80, 140), (140, 256)):
         title = (
-            f"less than {high} grey levels brighter" if low < 0 else f"{low} to {min(high, 255)} grey levels brighter"
+            f"less than {high} gray levels brighter" if low < 0 else f"{low} to {min(high, 255)} gray levels brighter"
         )
         line(title, (table[:, 1] >= low) & (table[:, 1] < high))
     for size in SIZES:

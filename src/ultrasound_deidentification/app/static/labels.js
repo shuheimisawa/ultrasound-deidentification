@@ -199,7 +199,7 @@ export function showLabelsToSave(labels, approved) {
   if (!labels) return;
   const { files, used } = labels;
   get("saving-labels").replaceChildren(
-    make("p", {}, `Labels, saved in labels.csv: ${files} of ${count(approved, "approved file")} labelled.`),
+    make("p", {}, `Labels, saved in labels.csv: ${files} of ${count(approved, "approved file")} labeled.`),
     ...used.map(({ group, labels: each }) =>
       make(
         "p",

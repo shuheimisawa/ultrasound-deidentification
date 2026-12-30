@@ -1,7 +1,7 @@
 /* The front page: one column with room around it. */
-body.plain { display: block; height: auto; min-height: 100vh; overflow: auto; background: var(--panel); font-size: 15px; line-height: 24px; }
-.plain main { display: block; width: min(960px, 100% - 48px); margin: 0 auto; padding: 48px 0 64px; }
-.plain h2 { font-size: 15px; color: var(--ink); }
+body.plain { min-height: 100vh; background: var(--panel); font-size: 15px; line-height: 24px; }
+.plain main { width: min(960px, 100% - 48px); margin: 0 auto; padding: 48px 0 64px; }
+.plain h2 { font-size: 15px; }
 .plain #message { right: 50%; width: min(560px, 92vw); translate: 50% 8px; }
 .plain #message.visible { translate: 50% 0; }
 .plain #busy { position: fixed; }
@@ -66,7 +66,6 @@ body.plain { display: block; height: auto; min-height: 100vh; overflow: auto; ba
 .place input:focus { outline: 2px solid var(--ink); outline-offset: -1px; }
 .place button, #begin { flex: none; width: 144px; height: 40px; padding: 0; border-color: var(--ink); font-weight: 500; }
 .place button { background: var(--panel); }
-
 
 .found { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
 .found .link { flex: none; margin-top: 8px; }

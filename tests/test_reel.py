@@ -215,7 +215,7 @@ def test_a_file_that_was_only_touched_is_shown(item):
 
 
 def test_frames_wait_while_their_brightness_is_open(tmp_path):
-    # Dark at first: how a grey picture is shown then depends on the brightest value of all frames
+    # Dark at first: how a gray picture is shown then depends on the brightest value of all frames
     frames = np.zeros((6, 40, 60), np.uint8)
     frames[:, 5:9, 5:9], frames[4:, 20:30, 20:30] = 9, 200
     seen = []

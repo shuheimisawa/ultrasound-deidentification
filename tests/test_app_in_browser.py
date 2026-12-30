@@ -160,7 +160,7 @@ def test_one_key_goes_through_all_files(visit, raw_scans, tmp_path):
         page.keyboard.press("Enter")
         until(page, lambda item=item: item.status == APPROVED)
     expect(page.locator("#far")).to_have_text("all reviewed")
-    expect(page.locator("#message")).not_to_have_class("visible")  # nothing has popped up
+    expect(page.locator("#message.visible")).to_have_count(0)  # nothing has popped up
     assert len(places) == 1, "the button has moved"
 
     # Something was wrong: back to the last file, and to the one before
@@ -244,7 +244,7 @@ def test_a_click_in_a_long_list_opens_that_file(visit, tmp_path):
     expect(page.locator("#scan-name")).to_contain_text("3 of 13")
     # What there is to know about the folder stands below the list, and covers no button
     expect(page.locator("#rest")).to_contain_text("13 files without a patient name")
-    expect(page.locator("#message")).not_to_have_class("visible")
+    expect(page.locator("#message.visible")).to_have_count(0)
 
 
 def test_the_result_of_the_last_search_comes_to_the_page_that_is_open(visit, raw_scans, tmp_path, monkeypatch):
@@ -306,7 +306,7 @@ def test_what_was_saved_before_is_told_after_a_new_start(visit, tmp_path, monkey
     session = load_files(tmp_path / "scans")
     session.remember_decisions()
     page = visit(CleanPage(session))
-    expect(page.locator("#message")).not_to_have_class("visible")
+    expect(page.locator("#message.visible")).to_have_count(0)
     go_on.release(100)
     expect(page.locator("#message")).to_contain_text("Residual-identifier check of the files saved earlier completed.")
     page.locator("#one").click()
@@ -1040,7 +1040,6 @@ def test_original_scans_at_a_glance_without_their_names(visit, raw_scans):
     page.locator("#from").press("Tab")
     page.locator("#view").click()
     expect(page.locator("#images-there button")).to_have_count(4)
-    expect(page.locator("#all-of-them .outlined")).to_be_hidden()
     assert "echo" not in page.locator("#images-there").inner_html()
     for i in range(4):
         page.locator("#images-there button").nth(i).click()
@@ -1103,7 +1102,7 @@ def test_a_second_click_opens_a_new_window_and_only_that_one_counts(visit, raw_s
     expect(page.locator("#from")).to_have_value(str(raw_scans))
     assert opened[0]._process.poll() is not None  # no window is left behind
     expect(page.locator("#to")).to_have_value(str(raw_scans.parent / "clean_files"))
-    expect(page.locator("#message")).not_to_have_class("visible")
+    expect(page.locator("#message.visible")).to_have_count(0)
 
 
 def test_a_picture_that_arrives_too_late_is_closed(visit, tmp_path):

@@ -302,13 +302,16 @@ def test_the_metadata_to_keep_and_what_happens_to_the_rest(visit, raw_scans, tmp
     expect(pressed).to_have_text("Research")
     page.get_by_label("Sex", exact=True).click()
 
+    expect(page.locator("#lossless")).not_to_be_checked()
+    page.locator("#lossless").check()
     page.locator("#begin").click()
     page.wait_for_selector("body[data-group='0 1 2 3']")
-    assert front.keep == tuple(name for name in OPTIONS if name != "sex")
+    assert front.keep == tuple(name for name in OPTIONS if name != "sex") and front.lossless
     page.wait_for_timeout(900)
     page.keyboard.press("Enter")
     page.locator("#save:enabled").click()
     expect(page.locator("#saving-fields")).to_contain_text("Study date, shifted")
+    expect(page.locator("#saving-setup")).to_contain_text("saved without loss")
     expect(page.locator("#saving-fields")).to_contain_text("Made-up Scanners Model 7")
     expect(page.locator("#saving-fields")).not_to_contain_text("Sex")
 

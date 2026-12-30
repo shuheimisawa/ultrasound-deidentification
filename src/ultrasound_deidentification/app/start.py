@@ -8,7 +8,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from ultrasound_deidentification import label_reader
-from ultrasound_deidentification._slicer.dicom_header import OPTIONS, PRESETS, STANDARD
+from ultrasound_deidentification._slicer.dicom_header import LOSSLESS, OPTIONS, PRESETS, STANDARD
 from ultrasound_deidentification.app.clean import CleanPage
 from ultrasound_deidentification.app.folders import (
     FolderPage,
@@ -66,6 +66,7 @@ class StartPage(FolderPage):
         self.folders: tuple[Path, Path] | None = None  # the originals and the copies of the last time
         self.folder = Path(folder or Path.home())  # where choosing begins
         self.keep = STANDARD  # the DICOM fields that stay
+        self.lossless = False  # whether DICOM files keep their pixels exactly
         self.lists = LabelLists()
         self.labelling, self.suggest = False, False  # whether files get labels, and whether some are suggested
         self._fields: HeaderFields | None = None
@@ -106,6 +107,7 @@ class StartPage(FolderPage):
             "options": [{"name": name, "label": each.label, "group": each.group} for name, each in OPTIONS.items()],
             "presets": PRESETS,
             "keep": self.keep,
+            "lossless": self.lossless,
             "outside": self.outside,
             "text": self.text,
             "layout": self.layout,
@@ -227,8 +229,10 @@ class StartPage(FolderPage):
         may_resume: bool = False,
         labels: str | None = None,
         suggest: bool = False,
+        lossless: bool = False,
     ) -> None:
         """Open the first file, and go on with the others during its review. `keep`: the DICOM fields that stay.
+        `lossless`: whether those files keep their pixels exactly.
         `outside`, `text`: what is removed from the image. `layout`, `kept_folders`: see `Session.export`.
         `labels`: the name of the list to choose from, or None. `suggest`: see `load_files`. `anew`: see
         `Session.remember_decisions`. `may_resume`: go on with the review that is still open if its
@@ -243,7 +247,8 @@ class StartPage(FolderPage):
         ):
             raise LookupError
         self.keep, self.layout, self.kept_folders = tuple(map(str, keep)), layout, tuple(names)
-        self.outside, self.text = outside is True, text is True
+        self.outside, self.text, self.lossless = outside is True, text is True, lossless is True
+        options = self.keep + (LOSSLESS,) * self.lossless
         self.labelling, self.suggest = labels is not None, suggest is True
         if self.labelling:
             self.lists.choose(str(labels))
@@ -259,7 +264,7 @@ class StartPage(FolderPage):
         if is_open and self.server.page is not self:  # a second tab went back to it meanwhile, and goes on there
             raise OldPage(ELSEWHERE)
         if is_open:  # with 20,000 files, opening all of them again takes most of a minute
-            self._review[0].save_in(out, self.keep, layout, self.kept_folders)
+            self._review[0].save_in(out, options, layout, self.kept_folders)
             session = self._review[0].session
         else:
             self._close_review()
@@ -287,7 +292,7 @@ class StartPage(FolderPage):
                 "This folder contains no image or video file that can be processed." + f"\n{problems}" * bool(problems)
             )
         self._goes_on(path, out)
-        page = CleanPage(session, out, self.keep, layout)
+        page = CleanPage(session, out, options, layout)
         before, self._review = self._review, (page, asked)
         try:
             self._leave_for(page)

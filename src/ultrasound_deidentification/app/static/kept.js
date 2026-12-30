@@ -9,12 +9,12 @@ const YELLOW = getComputedStyle(document.documentElement).getPropertyValue("--ke
  */
 export function drawKept(context, scale, { shape, text }, area, pointedAt = undefined) {
   if (shape)
-    for (const [width, colour] of [
+    for (const [width, color] of [
       [3.5, "rgb(0 0 0 / 55%)"],
       [1.8, YELLOW],
     ]) {
       context.lineWidth = width / scale;
-      context.strokeStyle = colour;
+      context.strokeStyle = color;
       context.stroke(area);
     }
   // The border leads around text that is removed. Text that stays has brackets, in all frames of a video, as it stays in

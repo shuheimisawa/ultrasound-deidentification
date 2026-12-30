@@ -78,7 +78,7 @@ class File:
 
 
 def picture(frame: np.ndarray) -> File:
-    """A grey or RGB frame as PNG, without loss."""
+    """A gray or RGB frame as PNG, without loss."""
     frame = cv2.cvtColor(frame, cv2.COLOR_RGB2BGR) if frame.ndim == 3 else frame
     return File(cv2.imencode(".png", frame, QUICKLY)[1].tobytes(), "image/png")
 

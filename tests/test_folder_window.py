@@ -189,7 +189,7 @@ def test_choosing_begins_in_a_folder_that_exists(page, tmp_path):
         page.usual(str(tmp_path / "unplugged"))
 
 
-def test_a_folder_whose_name_ends_with_a_space_is_not_taken_for_another(page, tmp_path):
+def test_a_folder_whose_name_ends_with_a_space_is_not_taken_for_another(tmp_path):
     """What is typed can have spaces around it, but a folder that was chosen has the name that it has."""
     if sys.platform == "win32":
         pytest.skip("Windows has no such names")

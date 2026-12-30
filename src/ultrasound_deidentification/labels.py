@@ -18,7 +18,7 @@ from pathlib import Path
 
 from ultrasound_deidentification.files import DataError
 from ultrasound_deidentification.names import may_name_someone
-from ultrasound_deidentification.tables import Ledger, locked, read_text, write_table
+from ultrasound_deidentification.tables import Ledger, locked, read_cells, write_table
 
 LABELS_FILE = "labels.csv"  # in the output folder
 CHOSEN_FILE, CHOSEN_LOCK = "PRIVATE_labels.json", "PRIVATE_labels.lock"  # in the private folder
@@ -346,17 +346,20 @@ def _groups(saved: object) -> Groups:
 
 
 def read_labels(out_dir: Path) -> tuple[Groups, dict[str, tuple[str, Groups]]]:
-    """What labels.csv of an earlier export says: the groups, and what `write_labels` gets as `files`."""
-    try:
-        header, *rows = csv.reader(io.StringIO(read_text(out_dir / LABELS_FILE)))
-        if header[:2] != ["file", "patient"]:
-            return {}, {}
-        return {group: [] for group in header[2:]}, {
-            name: (patient, {group: cell.split(BETWEEN) for group, cell in zip(header[2:], cells) if cell})
-            for name, patient, *cells in rows
-        }
-    except (OSError, ValueError, csv.Error, DataError):  # none, or changed by hand so that nobody can read it
+    """What labels.csv of an earlier export says: the groups, and what `write_labels` gets as `files`.
+
+    If the table is there but cannot be read, this is an error. Otherwise, the next export would write over it."""
+    path = out_dir / LABELS_FILE
+    if not path.exists() or not (lines := read_cells(path)):
         return {}, {}
+    header, *rows = lines
+    if header[:2] != ["file", "patient"]:
+        raise DataError(f"The first two columns of {LABELS_FILE} have to be file and patient.")
+    files = {}
+    for row in rows:
+        name, patient, *cells = [*row, ""]  # some programs leave out empty cells at the end
+        files[name] = patient, {group: cell.split(BETWEEN) for group, cell in zip(header[2:], cells) if cell}
+    return {group: [] for group in header[2:]}, files
 
 
 def write_labels(out_dir: Path, groups: Groups, files: dict[str, tuple[str, Groups]]) -> None:

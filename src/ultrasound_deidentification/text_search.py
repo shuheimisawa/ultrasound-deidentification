@@ -57,11 +57,11 @@ BLOCK = 8
 GAP = 18  # cells: a shorter gap in a line becomes black, because the network can miss letters in the middle of a name
 SAME = 0.5  # boxes that share more than this are one place
 INSIDE = 0.8  # so are boxes of which one covers this much of the other. Lines set close together share up to 0.6
-# The network misses letters that are only a few grey levels brighter than a black screen. So where nothing in the
-# neighbourhood is brighter than DIM, all of it is raised to about that level, but by no more than the factor MOST.
-DIM, MOST, NEIGHBOURHOOD = 64, 16, 31  # grey levels, factor, pixels
+# The network misses letters that are only a few gray levels brighter than a black screen. So where nothing in the
+# neighborhood is brighter than DIM, all of it is raised to about that level, but by no more than the factor MOST.
+DIM, MOST, NEIGHBOURHOOD = 64, 16, 31  # gray levels, factor, pixels
 RAISED = np.clip(DIM / np.maximum(np.arange(256), 1), 1, MOST).astype(np.float32)  # brightest value there -> factor
-DARK = 32  # grey levels: a screen hardly shows letters below that
+DARK = 32  # gray levels: a screen hardly shows letters below that
 LINE = 1.8  # how many times as long as high the box around three letters is, at least
 SMALLEST = 7  # pixels: the height of a box around the smallest letters that can be read
 
@@ -404,15 +404,20 @@ def _is_line(box: Box) -> bool:
 
 
 def _in_part(part: np.ndarray, marked: np.ndarray | None) -> list[Box]:
-    pictures = [part.min(axis=0), part.max(axis=0), *part[EVERY // 2 :: EVERY]] if len(part) > 1 else [part[0]]
-    change = _change(part)
+    if len(part) > 1:
+        darkest, brightest = part.min(axis=0), part.max(axis=0)
+        change = _change(darkest, brightest)
+        # Where the image was frozen, all of these pictures are the same
+        pictures = [darkest, brightest, *part[EVERY // 2 :: EVERY]] if change.any() else [part[0]]
+    else:
+        pictures, change = [part[0]], None
     return _joined([box for picture in pictures for box in text_boxes(picture, marked, change)])
 
 
-def _change(part: np.ndarray) -> np.ndarray | None:
-    """How much each pixel changes between these frames, uint8 (H, W): its largest value minus its smallest one, of the
-    color in which it changes most. None for a single frame."""
-    return _brightest_colour(cv2.absdiff(part.max(axis=0), part.min(axis=0))) if len(part) > 1 else None
+def _change(darkest: np.ndarray, brightest: np.ndarray) -> np.ndarray:
+    """How much each pixel changes between some frames, uint8 (H, W): its largest value minus its smallest one, of the
+    color in which it changes most."""
+    return _brightest_colour(cv2.absdiff(brightest, darkest))
 
 
 def _joined(boxes: list[Box]) -> list[Box]:

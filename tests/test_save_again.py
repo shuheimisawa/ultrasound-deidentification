@@ -16,6 +16,7 @@ import pytest
 from test_app import Browser, when
 from test_cleaning import approved, dicom, photo, touch
 from ultrasound_deidentification import clean_copies, privacy_check
+from ultrasound_deidentification._slicer.dicom_header import LOSSLESS
 from ultrasound_deidentification._slicer.image_area import rectangle_corners
 from ultrasound_deidentification.app.clean import CleanPage
 from ultrasound_deidentification.app.last_search import CHECKED_FILE
@@ -71,12 +72,16 @@ def test_only_what_changed_is_written_again(scans, written):
     assert written == [session.items[1].source.name]
     assert (again.exported, again.kept) == (4, 3) and "Of these, 3 had not changed" in str(again)
     after = content(first.out_dir)
-    assert {name for name in before if before[name] != after[name]} == {session.items[1].new_file, "fans.csv"} & {
-        *before
-    } | {session.items[1].new_file}
+    assert {name for name in before if before[name] != after[name]} == {
+        session.items[1].new_file,
+        "regions.csv",
+        *({"fans.csv"} & {*before}),
+    }
 
 
-@pytest.mark.parametrize("change", ["nothing", "a region", "an option", "a file of the series", "a patient less"])
+@pytest.mark.parametrize(
+    "change", ["nothing", "a region", "an option", "without loss", "a file of the series", "a patient less"]
+)
 def test_what_stays_is_what_would_be_written(change, scans, written):
     """The tables, the report and the summary as well."""
     options = {"model"}
@@ -89,17 +94,17 @@ def test_what_stays_is_what_would_be_written(change, scans, written):
         session.approve(0)
     if change == "a patient less":
         session.skip(next(i for i, item in enumerate(session.items) if item.source.name == "other.dcm"))
-    options = {"model", "sex"} if change == "an option" else options
+    options |= {"an option": {"sex"}, "without loss": {LOSSLESS}}.get(change, set())
     written.clear()
     some = session.export(options=options)
     assert some.kept == some.exported - len(written)
     # An option counts for all files; the number of a file, for those of its series
-    assert len(written) == {"a region": 1, "an option": 4, "a file of the series": 3}.get(change, 0)
+    assert len(written) == {"a region": 1, "an option": 4, "without loss": 4, "a file of the series": 3}.get(change, 0)
     kept = content(some.out_dir)
     touch(session)
     every = session.export(options=options)
     assert not every.kept and every.fields == some.fields and content(every.out_dir) == kept
-    if change == "an option":
+    if change in ("an option", "without loss"):
         return
     said = str(some).replace(f" Of these, {some.kept} had not changed since the last time and were kept.", "")
     if change != "a patient less":  # the first export after it says that a copy was removed

@@ -42,19 +42,24 @@ def read_text(path: Path) -> str:
     )
 
 
-def read_rows(path: Path) -> tuple[list[str], list[dict]]:
-    """Column names in lower case and the rows of a table as Excel and other programs write it."""
+def read_cells(path: Path) -> list[list[str]]:
+    """The lines of a table as Excel and other programs write it, without empty ones. The first names the columns."""
     text = read_text(path).replace("\0", "").lstrip()
     separator = max(",;\t", key=re.split(r"[\r\n]", text)[0].count)  # Excel writes ; in many countries
     # Not split into lines first: a file name can hold a character that Python takes for the end of a line
     reader = csv.reader(io.StringIO(text, newline=""), delimiter=separator, strict=True)
     try:
-        header, *rows = [cells for row in reader if any(cells := [cell.strip() for cell in row])] or [[]]
+        return [cells for row in reader if any(cells := [cell.strip() for cell in row])]
     except csv.Error:
         raise DataError(
             f"Line {reader.line_num} of {path.name} cannot be read. Look for a quotation mark without its "
             "partner, there or above."
         ) from None
+
+
+def read_rows(path: Path) -> tuple[list[str], list[dict]]:
+    """Column names in lower case and the rows of a table, see `read_cells`."""
+    header, *rows = read_cells(path) or [[]]
     header = [name.lower() for name in header]
     return header, [dict(zip(header, [*row, *[""] * len(header)])) for row in rows]
 
@@ -72,17 +77,18 @@ def whole_or_nothing(path: Path, encoding: str = "utf-8", only_mine: bool = Fals
             yield file
             file.flush()
             os.fsync(file.fileno())
-        _put_in_place(partial, path)
+        move(partial, path)
     finally:
         partial.unlink(missing_ok=True)
 
 
-def _put_in_place(partial: Path, path: Path) -> None:
+def move(source: Path, target: Path) -> None:
+    """Also over a file that is there."""
     # Windows refuses while another program replaces or reads the same file, which is over in a moment
     until = time.monotonic() + PATIENCE
     while True:
         try:
-            return os.replace(partial, path)
+            return os.replace(source, target)
         except PermissionError:
             if not IS_WINDOWS or time.monotonic() > until:  # Excel has it open, or nobody may write here
                 raise
@@ -172,10 +178,10 @@ class Ledger:
     def _on_disk(self) -> tuple:
         """Another answer if anybody has written one of the files since. They are opened for that, because a network
         drive may answer from its memory otherwise."""
-        return tuple(map(_facts, (self.path, self.changes)))
+        return tuple(map(facts_of, (self.path, self.changes)))
 
 
-def _facts(path: Path) -> tuple[int, ...] | None:
+def facts_of(path: Path) -> tuple[int, ...] | None:
     try:
         with path.open("rb") as file:
             facts = os.fstat(file.fileno())

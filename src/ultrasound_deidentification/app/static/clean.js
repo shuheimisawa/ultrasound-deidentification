@@ -482,9 +482,9 @@ async function turnInspection() {
 }
 
 const MARKS = {
-  text: { word: "retained text", shape: "bar", colour: "--bad" },
-  seen: { word: "viewed", shape: "full", colour: "--quiet" },
-  "": { word: "not yet viewed", shape: "dot", colour: "--quiet" },
+  text: { word: "retained text", shape: "bar", color: "--bad" },
+  seen: { word: "viewed", shape: "full", color: "--quiet" },
+  "": { word: "not yet viewed", shape: "dot", color: "--quiet" },
 };
 
 function showTimeline() {
@@ -726,7 +726,7 @@ async function goOn() {
 }
 
 /**
- * Approve what is on the screen. What cannot be approved yet, because no scan was recognised, comes again at the end.
+ * Approve what is on the screen. What cannot be approved yet, because no scan was recognized, comes again at the end.
  */
 async function approveAll() {
   const waits = () => group.some(n => isWaiting(files[n])),

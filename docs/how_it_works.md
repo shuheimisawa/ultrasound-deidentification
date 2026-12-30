@@ -23,9 +23,9 @@ flowchart LR
 
 ## The way of a file
 
-`ultrasound-deidentification clean FOLDER` starts a local web server (`app/server.py`) and opens the front page
-(`app/start.py`). *Start* calls `StartPage.clean`, which calls `deidentify.load_in_background`. Paths are relative to
-`src/ultrasound_deidentification/`.
+`ultrasound-deidentification` starts a local web server (`app/server.py`) and opens the front page (`app/start.py`).
+*Start* calls `StartPage.clean`, which calls `deidentify.load_in_background`; after `clean FOLDER`, the page does this
+by itself. Paths are relative to `src/ultrasound_deidentification/`.
 
 | Step | Function | Input → output | Decision of the person |
 |---|---|---|---|
@@ -39,7 +39,7 @@ flowchart LR
 | 7. Save | `CleanPage.save` → `Session.export` → `clean_copies.export` | session → `Summary`. `clean_copies._name_patients` gives every patient the new name of earlier exports, see [One patient in several sessions](#one-patient-in-several-sessions) | file names. The DICOM fields to retain are selected on the front page (`dicom_header.OPTIONS`) |
 | 8. Write | `clean_copies._write` | approved `Item` → copy in a temporary folder inside the output folder; pixels outside `Item.keep` are 0 | none |
 | 9. Read again | `clean_copies._verify` | copy → refused if frames are missing or content remains outside the region | none |
-| 10. Tables | end of `clean_copies._export` | copies → private linkage table, then the copies move to their names, then `patients.csv`, `fans.csv`, `labels.csv`, `fields_report.csv` | none |
+| 10. Tables | end of `clean_copies._export` | copies → private linkage table, then the copies move to their names, then `patients.csv`, `fans.csv`, `regions.csv`, `labels.csv`, `fields_report.csv` | none |
 | 11. Check | `LastSearch` in `app/last_search.py` → `privacy_check.find_patient_details` | output folder → findings on the page | reads the result before sharing |
 
 Step 2 decodes in three ways (`files.py`). OpenCV opens image files and videos. Pillow opens the usual JPEG and JPEG
@@ -61,7 +61,7 @@ If a file of SlicerUltrasound with the same name and the ending `.json` lies bes
 instead (`_slicer/annotation_file.py`).
 
 If the region network is not sure enough in step 3, `find_area.by_rules` proposes a region from brightness and motion
-after step 5. If this region leaves out more than 15 % of what the network has marked, the network's own shape is
+after step 5. If this region leaves out more than 15% of what the network has marked, the network's own shape is
 proposed (`find_area.by_both`). If the rules find nothing, the file has no proposal, and the person chooses the region.
 The same applies if they would propose the full image and nobody has searched for text, because it could be a screen
 full of text.
@@ -95,7 +95,7 @@ They are ONNX files in `_models/`. On the processor, OpenCV (`cv2.dnn`) runs the
 | No result | score below `find_area.FOUND` (0.8), or fitted shape and map overlap less than `AS_SEEN` (0.75) → the rules | no text |
 
 A third network, `label_reader.onnx`, runs only if labels are to be suggested. It gets each place with text as lines of
-32 pixels in height, always on the processor. For every second column, it returns scores for 37 letters and digits.
+32 pixels in height, always on the processor, from the first frame that shows the text (`first_with_text`). For every second column, it returns scores for 37 letters and digits.
 `label_reader.labels_in` compares them with the labels of the list and returns nothing else, so what stands on the image
 never becomes text. A line counts only if all of its words are labels or stand in `label_reader.BESIDE`, because names,
 hospitals and settings are full of words that are labels elsewhere.
@@ -196,9 +196,9 @@ have drawn the same one.
 
 `Traits.contradict` separates two people with the same ID: both have a birth date, or an issuer of the ID, and these
 differ. If no birth date agrees, the names separate them as well, unless one has all words of the other, because small
-sites count their patients from 1. Of the patients in a `patients.csv`, only the birth dates are compared, because the table is there where
-the rest of a header does not say who is who. If the files do not say which of two such patients it is, the patient gets
-a new name: nobody guesses.
+sites count their patients from 1. Of the patients in a `patients.csv`, only the birth dates are compared, because the
+table is there where the rest of a header does not say who is who. If the files do not say which of two such patients it
+is, the patient gets a new name: nobody guesses.
 
 UIDs are derived with a key, and each input folder has its own (`who_is_who.uid_key`). A patient who comes again keeps
 the key of the first session, or the halves of one exam would not belong together. `PRIVATE_uid_key.txt` lists these keys
@@ -216,7 +216,7 @@ by the new names (`who_is_who.uid_keys`), so that the private folder is complete
 | Memory of the program | frames, the DICOM header, the patient of each file (`Item._patient`) and the people in its header (`Item._people`), and with suggested labels the scores of the letters in each place with text (`Item._read`) | no |
 | Browser page | frames with their burned-in text, and file names with every word masked that is not known to be harmless (`names.shown_name`). Of the header, the fields of the new file, and the original values only after a click on *Show original values* (`app/inspection.py`). The front page shows the original names of the folders, for the choice of their new names | only to 127.0.0.1, with a random key in the address; the browser is told to store nothing |
 | Messages, terminal, exceptions passed to the page | a number and the masked name (`names.label`), and a reason in fixed words (`originals.reason`) | they may: assume that they are copied into reports |
-| Output folder | copies with random names, unless the original names were selected, `patients.csv`, `fans.csv`, `labels.csv`, `fields_report.csv` | yes, after the review and the check |
+| Output folder | copies with random names, unless the original names were selected, `patients.csv`, `fans.csv`, `regions.csv`, `labels.csv`, `fields_report.csv` | yes, after the review and the check |
 
 ## Rules that the code enforces
 
@@ -244,7 +244,8 @@ Each rule has one place that enforces it, and a test that fails without it.
 | The file of known patients holds no name, ID, birth date or path, and nothing of it enters the output | `KnownPatients.mark` | `test_study.py::test_the_private_file_names_nobody_and_is_for_the_user_alone` |
 | Original names go only into an output folder whose name says so | `clean_copies._check_folders`: `MARK` | `test_output.py::test_original_names_go_only_into_a_folder_that_says_so` |
 | No copy of an original that changed after the review | `originals.unchanged`: SHA-256; a copy that stays: `originals.stamp` | `test_cleaning.py::test_a_file_that_changed_after_approval_is_not_written` |
-| Outside the retained region, every pixel of the copy is black | `clean_copies._write`: `_blacken(frames, keep)`; `clean_copies._verify` reads the copy again | `test_safety.py::test_every_pixel_outside_the_approved_region_is_black_in_the_copy`, `test_cleaning.py::test_a_copy_with_anything_left_outside_the_area_is_refused`, `test_cleaning.py::test_a_copy_with_text_left_in_a_black_box_is_refused` |
+| Outside the retained region, every pixel of the copy is black | `clean_copies._write`: `_blacken(frames, keep)`; `clean_copies._verify` reads the copy again | `test_safety.py::test_every_pixel_outside_the_approved_region_is_black_in_the_copy`, `test_cleaning.py::test_a_copy_with_anything_left_outside_the_area_is_refused`, `test_cleaning.py::test_a_copy_with_text_left_in_a_black_box_is_refused`, `test_lossless.py::test_one_pixel_left_outside_the_region_is_refused` |
+| *Save without loss* keeps every retained pixel | `dicom_header._jpeg_2000` | `test_lossless.py::test_every_pixel_stays_as_it_is`, `test_lossless.py::test_a_whole_export_keeps_the_pixels_of_the_region` |
 | A saved decision counts only for a file with the same content, at the same place or moved from there | `Session._apply_saved_decision`: SHA-256; `Session._decision_before_a_move` | `test_continue.py` |
 | No header field that is not listed | `dicom_header.write_clean_dicom` starts from an empty `Dataset` | `test_dicom_privacy.py::test_no_field_of_the_whole_standard_gets_through` |
 | A selected field adds only itself, and the front page states correctly what happens to each field | `dicom_header.OPTIONS`; `privacy_check.what_happens` | `test_dicom_privacy.py::test_each_choice_keeps_its_own_fields_and_no_other`, `test_dicom_privacy.py::test_what_the_page_says_about_a_field_is_what_happens_to_it` |
@@ -305,8 +306,8 @@ determines what is approved.
 
 | Part | Start here | Further modules |
 |---|---|---|
-| Shared | `config.py`: shared types, and the number of usable cores | `files.py` reads images and videos, `decoder.py` decodes rare DICOM formats in a separate process, `tables.py` reads and writes tables, `geometry.py` sector and its table `fans.csv` |
+| Shared | `config.py`: shared types, and the number of usable cores | `files.py` reads images and videos, `decoder.py` decodes rare DICOM formats in a separate process, `tables.py` reads and writes tables, `geometry.py` sector and its table `fans.csv`, `regions.py` the table `regions.csv` and its masks |
 | De-identification | `deidentify.py`: use from Python; `session.py`: files and decisions | `item.py` one file, `reel.py` the frames of the file on the screen, `originals.py` lists and opens the originals, `search.py` saved results of the detection, `find_area.py` and `fit_area.py` retained region, `whole_top.py` its upper border, `text_search.py` burned-in text, `graphics.py` runs both networks on a graphics card, `processor.py` the text network on the processor, `labels.py` the labels that a person gives, and their table, `label_reader.py` compares text on the image with them, `clean_copies.py` writes the copies, `_slicer/dicom_header.py` new header, `_slicer/image_area.py` corners and pixels of a region, and the rules for finding one, `_slicer/annotation_file.py` regions from SlicerUltrasound, `who_is_who.py` new names and private table, `known_patients.py` the patients of earlier sessions on this computer, `output_folders.py` the folders of the output and their new names, `names.py` file names without identifiers |
 | Residual-identifier check | `privacy_check.py`: the check, and the field report | `hidden_parts.py` parts of a file that no viewer displays |
 | App | `app/server.py`: web server, `app/start.py`: front page | `app/clean.py` the page for the review. Parts: `app/folders.py`, `app/folder_window.py`, `app/gallery.py`, `app/header_fields.py`, `app/inspection.py` the header of a new file before it is saved, `app/last_search.py` |
-| Pages | `app/static/start.js`, `app/static/clean.js` | no external libraries and no build step. `app/static/fields.js` metadata and `app/static/output.js` images and folders and `app/static/lists.js` the lists of labels on the front page, which `app/label_lists.py` keeps in the settings folder of the user, `app/static/viewer.js` one file on the screen, `app/static/labels.js` its labels, `app/static/inspect.js` its new header, `app/static/saving.js` the windows before and after an export, `app/static/several.js` six at once, `app/static/kept.js` draws the retained region, `app/static/common.js` requests to the server, `app/static/unsupported.js` the message of a browser that cannot run the others. The other scripts each draw one part of a page |
+| Pages | `app/static/start.js`, `app/static/clean.js` | no external libraries and no build step. On the front page: `app/static/fields.js` metadata, `app/static/output.js` images and folders, `app/static/lists.js` the lists of labels, which `app/label_lists.py` keeps in the settings folder of the user. In the review: `app/static/viewer.js` one file on the screen, `app/static/labels.js` its labels, `app/static/inspect.js` its new header, `app/static/saving.js` the windows before and after an export, `app/static/several.js` six at once, `app/static/kept.js` draws the retained region. On both: `app/static/common.js` requests to the server, `app/static/unsupported.js` the message of a browser that cannot run the others. The other scripts each draw one part of a page |

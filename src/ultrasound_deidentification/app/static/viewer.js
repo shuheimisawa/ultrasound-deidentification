@@ -32,7 +32,6 @@ export class Viewer {
     this.overlay = stage.appendChild(document.createElement("canvas"));
     this.view = { scale: 1, x: 0, y: 0 }; // place on the screen = place in the picture * scale + (x, y)
     this.t = -1; // the open frame
-    this.onScreen = -1; // the frame that was painted last, or -1 for another picture
     this.count = 0;
     this.speed = 1;
     this.playing = false;
@@ -62,7 +61,6 @@ export class Viewer {
       address,
       box,
       t: -1,
-      onScreen: -1,
       bitmap: null,
       wanted: 0,
     });
@@ -82,7 +80,7 @@ export class Viewer {
   clear() {
     this.leave();
     for (const bitmap of this.store?.values() ?? []) bitmap.close();
-    Object.assign(this, { count: 0, t: -1, onScreen: -1, bitmap: null, store: new Map() });
+    Object.assign(this, { count: 0, t: -1, bitmap: null, store: new Map() });
     this.drawNow();
   }
 
@@ -101,7 +99,6 @@ export class Viewer {
     this.t = this.wanted = t;
     this.bitmap = bitmap;
     this.fresh = true;
-    this.other = false;
     this.redraw();
   }
 
@@ -124,7 +121,6 @@ export class Viewer {
       bitmap = await fetchPicture(address);
     if (this.store !== store || this.asked !== address) return bitmap.close(); // something else is wanted by now
     this.bitmap = bitmap;
-    this.other = true;
     this.redraw();
   }
 
@@ -289,7 +285,6 @@ export class Viewer {
     }
     below.drawImage(this.bitmap, 0, 0);
     if (beside) this.paintTwin(beside, this.bitmap);
-    this.onScreen = this.other ? -1 : this.t;
     this.paint(above, scale);
     if (!this.fresh) return;
     this.fresh = false;

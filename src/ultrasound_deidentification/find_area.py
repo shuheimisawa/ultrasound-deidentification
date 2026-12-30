@@ -41,9 +41,9 @@ FOUND = 0.8  # below this, there is nothing: an empty screen, or a page of text
 # A file that is nothing but the picture has at most so many texts, a whole screen has more (50 files 0 to 2, 3 screens
 # 6 to 11)
 FEW_TEXTS = 3
-AS_SEEN = 0.75  # overlap of the area with what the network has coloured. Below this, the rules get their turn
+AS_SEEN = 0.75  # overlap of the area with what the network has colored. Below this, the rules get their turn
 HINT = 0.5  # at least so sure, the network has a say in what the rules propose ...
-KEPT = 0.85  # ... which has to keep this share of what the network has coloured
+KEPT = 0.85  # ... which has to keep this share of what the network has colored
 BLACK = 8  # gray level: a strip below a linear probe's picture that is darker than this everywhere is its dark end
 ENDS = 0.01  # share of the picture's size: a rectangle that ends this close to a border of the file reaches it
 APART = 0.02  # share of the width: areas count as the same if their borders are nowhere farther apart
@@ -276,7 +276,7 @@ def _each_alone(picture: np.ndarray, pair: Corners, small: tuple[int, int]) -> t
 def by_rules(frames: np.ndarray, brightest: np.ndarray, text: dict[Box, list[int]]) -> tuple[Corners | None, bool]:
     """The same without the network, from all frames, uint8 (T, H, W) or (T, H, W, 3), and the places with text.
 
-    Here, None means the whole picture. The second value is False if nothing was recognised, so that there is no
+    Here, None means the whole picture. The second value is False if nothing was recognized, so that there is no
     proposal at all.
     """
     variation = None

@@ -41,6 +41,8 @@ GAP_BETWEEN = 22  # steps of 2 pixels without a letter: what follows is another 
 INK = 0.1  # how likely some letter is there, from which on it must belong to a word that was understood
 NARROW = 1.5  # and a gap this much less likely a space than what the network would read ends a word as well
 
+SHOWN = 0.7  # the first frame with so much of the sharp edges that the clearest one has shows the text
+
 Box = tuple[int, int, int, int]  # left, top, right, bottom in pixels, right and bottom excluded
 
 _own = threading.local()  # one network for each thread
@@ -57,6 +59,16 @@ def crop_of(frame: np.ndarray, box: Box) -> np.ndarray:
     x0, y0, x1, y1 = box
     part = frame[max(0, y0) : y1, max(0, x0) : x1]
     return part.copy() if part.ndim == 2 else part.max(axis=2)
+
+
+def first_with_text(crops: list[np.ndarray]) -> np.ndarray:
+    """Of one place in some frames, the first that shows its text.
+
+    The text search looks at several frames together, and says that all of them show what one of them shows. So a label
+    that was typed in the course of a video is not there yet in the first one.
+    """
+    edges = [int(cv2.absdiff(crop[:, 1:], crop[:, :-1]).sum()) if crop.shape[1] > 1 else 0 for crop in crops]
+    return next(crop for crop, some in zip(crops, edges) if some >= SHOWN * max(edges))
 
 
 def lines_of(crop: np.ndarray) -> list[np.ndarray]:
@@ -314,7 +326,9 @@ class _Known:
                 self.most_words = max(self.most_words, len(words) + 1)
                 rows.append(_row(words))
                 self.of.append(number)
-        self.sizes = np.array([len(row) // 2 for row in rows], int)
+        self.ends = np.array([len(row) - 1 for row in rows], int)
+        # The letters of each. Of 1-2-3, the signs take columns as well, but they are no letters
+        self.sizes = np.array([sum(FIRST <= column < GAP for column in row[1::2]) for row in rows], int)
         self.rows = np.full((len(rows), max(map(len, rows), default=1)), NOTHING)
         for row, columns in zip(self.rows, rows):
             row[: len(columns)] = columns
@@ -359,7 +373,7 @@ class _Known:
         The network says for each step from left to right which letter is there, or nothing. A word fits if its letters
         follow one another, each for one or more steps, with nothing between them or not.
         """
-        columns, may_skip, ends = self.rows[words], self.may_skip[words], 2 * self.sizes[words]
+        columns, may_skip, ends = self.rows[words], self.may_skip[words], self.ends[words]
         each, steps = np.arange(len(words)), steps[which]
         state = np.full(columns.shape, -1e6, np.float32)
         result = np.empty(len(words), np.float32)

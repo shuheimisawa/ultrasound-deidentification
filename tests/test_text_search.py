@@ -64,7 +64,7 @@ def test_a_name_in_a_still_is_found_with_all_its_letters(ground, scale):
     frames = tissue(1, level) if ground == "tissue" else np.full((1, *SIZE), level, np.uint8)
     letters = write(frames, "Mustermann Erika", (90, 200), ink, scale)
     assert covered(letters, text_in_frames(frames)[0]) > 0.99
-    assert covered(letters, text_in_frames(np.repeat(frames[..., None], 3, axis=3))[0]) > 0.99  # the same in colour
+    assert covered(letters, text_in_frames(np.repeat(frames[..., None], 3, axis=3))[0]) > 0.99  # the same in color
     assert black_after(frames)[letters].mean() > 0.99
 
 
@@ -149,6 +149,22 @@ def test_the_network_sees_how_much_each_pixel_changes(monkeypatch):
     seen.clear()
     text_boxes(frames[3])
     assert not seen[0][3].any()  # also where the memory of the last picture is used again
+
+
+def test_a_frozen_part_of_a_video_is_searched_once(monkeypatch):
+    still = np.repeat(tissue(3), 8, axis=0)
+    write(still, "Mustermann Erika", (90, 200), 220)
+    asked, search = [], text_search.text_boxes
+    monkeypatch.setattr(text_search, "text_boxes", lambda *given: asked.append(given) or search(*given))
+    frozen, marked = text_in_frames(still), black_after(still)
+    assert len(asked) == 2  # once for each of the two calls
+    alone = text_in_frames(still[:1])
+    assert frozen == alone * 8 and alone[0]
+    assert np.array_equal(marked, black_after(still[:1]))
+    asked.clear()
+    still[4, 10, 10] ^= 1  # hardly frozen any more
+    text_in_frames(still)
+    assert len(asked) == 4
 
 
 def test_the_change_is_enlarged_with_the_picture():

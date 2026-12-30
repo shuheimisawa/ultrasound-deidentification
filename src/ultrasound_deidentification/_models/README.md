@@ -97,8 +97,8 @@ the start. The settings below are those of the last stage.
 
 The design was selected among three that were trained for 24,000 steps on the same images: the previous one, a larger
 one (1.01 million parameters) and this one. It marked an ECG in none of 110 echocardiography loops, the previous design
-in 5. The larger one missed fewer single letters but took 2.2 times as long. In the program, on a processor, this one
-takes 1.35 times as long as the previous one; on a graphics card, there is no difference.
+in 5. The larger one missed fewer single letters but took 2.2 times as long. In the program, with OpenCV on a processor,
+this one takes 1.35 times as long as the previous one; on a graphics card, there is no difference.
 
 1. **Existing text and marks.** The network learns from real text, and from real marks that are no text.
    - In the older images, text was located with the text detector of PP-OCRv3
@@ -238,9 +238,10 @@ has, and only sections without text.
 0.002 and 0.0015) with the CTC loss, about 55 minutes on an RTX 5080, from randomly initialized weights. The lines
 hold words that sonographers type, zones such as R1, numbers and units, settings, misspelled words and random letters,
 in 163 typefaces (SIL Open Font License, Ubuntu Font Licence and the typefaces of the operating system), and are cut out
-as the program does it, with neighbours, curves and carets beside them.
+as the program does it, with neighbors, curves and carets beside them.
 
-**Limits.** A label beside a word that the program does not know, such as "seq R1", is not suggested. The question mark of "Effusion?" is sometimes overlooked. l1 with a small l is not suggested for L1, because it looks like 11 in many typefaces. The name of a
-measured line or a setting that is spelled like a label, such as R5, is suggested as one. Letters other than A to Z are
-not known; labels in other scripts are never suggested. Tested on synthetic screens and on images of one hospital and of
-case reports.
+**Limits.** A label beside a word that the program does not know, such as "seq R1", is not suggested. The question mark
+of "Effusion?" is sometimes overlooked. l1 with a small l is not suggested for L1, because it looks like 11 in many
+typefaces. The name of a measured line or a setting that is spelled like a label, such as R5, is suggested as one.
+Letters other than A to Z are not known; labels in other scripts are never suggested. Tested on synthetic screens and on
+images of one hospital and of case reports.

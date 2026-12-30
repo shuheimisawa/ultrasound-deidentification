@@ -126,16 +126,22 @@ def advice() -> str:
     )
 
 
-def for_processor(model: Path) -> cv2.dnn.Net:
-    """The network, for OpenCV on the processor. Raises cv2.error if its file is damaged or cannot be read."""
-    # OpenCV gets the content and not the path: on Windows, it cannot open a path with letters of another language
+def content_of(model: Path) -> np.ndarray:
+    """The bytes of the file of a network, uint8. Raises cv2.error if it is damaged or cannot be read, so that no
+    package ever loads such a file."""
     try:
         content = np.fromfile(model, np.uint8)
     except OSError:
         content = np.zeros(1, np.uint8)
     if hashlib.sha256(content).hexdigest() not in NETWORKS:
         raise cv2.error(f"{model.name} is damaged")
-    return cv2.dnn.readNetFromONNX(content)
+    return content
+
+
+def for_processor(model: Path) -> cv2.dnn.Net:
+    """The network, for OpenCV on the processor. Raises cv2.error if its file is damaged or cannot be read."""
+    # OpenCV gets the content and not the path: on Windows, it cannot open a path with letters of another language
+    return cv2.dnn.readNetFromONNX(content_of(model))
 
 
 def turn_off(why: str) -> None:
@@ -237,7 +243,7 @@ def _on_card(model: Path) -> object | None:
     # Without `enable_fallback=0`, an error of the card would be printed, and the package would load the network anew
     # for the processor, while other threads use it
     network = onnxruntime.InferenceSession(
-        str(model), providers=[("CUDAExecutionProvider", SETTINGS)], enable_fallback=0
+        content_of(model).tobytes(), providers=[("CUDAExecutionProvider", SETTINGS)], enable_fallback=0
     )
     # Without a card, the package can still use the processor, without an error. OpenCV needs less memory there
     return network if "CUDAExecutionProvider" in network.get_providers() else None

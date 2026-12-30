@@ -29,7 +29,7 @@ TICK = 1.0  # seconds. They are counted one by one, so the time in which the com
 
 
 def decoded_apart(path: Path, first: int, last: int, raw: bool = False, step: int = 1) -> Iterator[np.ndarray]:
-    """The frames `first` to `last` - 1 of a DICOM file, or every `step`-th of them, colours as RGB. `raw`: colours as
+    """The frames `first` to `last` - 1 of a DICOM file, or every `step`-th of them, colors as RGB. `raw`: colors as
     they are stored.
 
     Fewer if the file holds fewer. ValueError if one of them cannot be opened, TimeoutError if one does not come within

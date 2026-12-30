@@ -1,8 +1,9 @@
 """Parts of files that no viewer displays: descriptions, thumbnails, data after the end.
 
 This module covers the formats that this program writes and that are common in training: PNG, JPEG, AVI with JPEG
-images, DICOM and NIfTI. Every byte of these must be accounted for: a list states what may occur where, and in which
-form. Everything else is reported, whether this module recognizes it or not, so no hiding place is ignored silently.
+images, DICOM with JPEG or lossless JPEG 2000 images, and NIfTI. Every byte of these must be accounted for: a list
+states what may occur where, and in which form. Everything else is reported, whether this module recognizes it or not,
+so no hiding place is ignored silently.
 
 Other formats, such as TIFF, GIF or MP4, are not searched but reported as a whole, as are other compression methods, and
 PNG and DICOM images whose pixels can conceal text. This is safer than a list of hiding places for each of them, and
@@ -52,7 +53,7 @@ NO_FORM = rb"(?!)"  # of parts that have no place in a file
 SOFTWARE = rb"Lav[cf][0-9]{2}\.[0-9]{1,3}\.[0-9]{3}\0?"  # what FFmpeg writes about itself
 
 # PNG: the parts with a few numbers for the picture, and their form. No name has room in them.
-PLAIN = rb".{8}\x08[\0\x02]\0{3}"  # width, height, 8 bits, grey or colour
+PLAIN = rb".{8}\x08[\0\x02]\0{3}"  # width, height, 8 bits, gray or color
 PNG_FORMS = {
     b"gAMA": rb"\0[\0-\x0f]..",
     b"cHRM": rb"(?:\0[\0\x01]..){8}",
@@ -81,6 +82,16 @@ JPEG_FORMS = {
     0xFE: SOFTWARE,
 }
 JPEG_NAMES = {0xE0: "preview image", 0xE1: "camera metadata", 0xE2: "color profile", 0xFE: "comment"}
+# JPEG 2000 (ISO 15444-1, annex A), one picture without tiles: the marks in front of it, and their form
+PIXELS, PICTURE_END = b"\xff\x90", b"\xff\xd9"
+JPEG_2000_FORMS = {
+    b"\xff\x51": rb"\0\0(.{8})\0{8}\1\0{8}(?:\0\x01\x07\x01\x01|\0\x03(?:\x07\x01\x01){3})",
+    b"\xff\x52": rb"\0[\0-\x04]\0\x01[\0\x01][\0-\x20][\0-\x08]{2}\0[\0\x01]",
+    b"\xff\x5c": rb"[\x20\x40\x60].{1,97}",
+    b"\xff\x64": rb"\0\x01Created by OpenJPEG version [0-9]\.[0-9]{1,2}\.[0-9]{1,2}",
+}
+JPEG_2000_NAMES = {b"\xff\x64": "comment"}
+FILLING = b"\0\x80"  # what stands for the empty layers at the end of a picture
 LEAD = re.compile(rb"\xff+")  # in front of every mark
 NEXT_MARK = re.compile(rb"\xff[^\0\xd0-\xd7\xff]", re.DOTALL)  # behind the packed picture
 
@@ -292,6 +303,52 @@ def _is_complete(content: bytes) -> bool:
         return False
 
 
+def _jpeg_2000_parts(content: bytes) -> Iterator[str]:
+    """One picture of a DICOM file, as this program and many others write it. The parts in front of the pixels have a
+    mark and their length each, and the pixels say how long they are, too."""
+    if content[:4] != b"\xff\x4f\xff\x51":
+        raise _Damaged
+    at = 2
+    while (mark := _take(content, at, 2)) != PIXELS:
+        size = int.from_bytes(_take(content, at + 2, 2), "big")
+        part = _take(content, at + 4, size - 2)
+        if mark not in JPEG_2000_FORMS:
+            raise _OtherKind("JPEG 2000 in several parts, or with unusual ones")
+        if not _has_form(JPEG_2000_FORMS[mark], part):
+            yield JPEG_2000_NAMES.get(mark, UNKNOWN)
+        elif mark == b"\xff\x5c" and _has_words(part):
+            yield "coding tables of the image"
+        at += 2 + size
+    size = int.from_bytes(_take(content, at + 6, 4), "big")
+    # The first and only part of the first and only tile, and then the pixels
+    if _take(content, at, 14) != PIXELS + b"\0\x0a\0\0" + size.to_bytes(4, "big") + b"\0\x01\xff\x93":
+        raise _OtherKind("JPEG 2000 in several parts, or with unusual ones")
+    pixels, end = _take(content, at + 14, size - 14), at + size
+    if _take(content, end, 2) != PICTURE_END:
+        raise _Damaged
+    # With a quarter of the rows and columns, it takes a seventh of the time. Pillow cannot do that with every size
+    smaller = next((smaller for smaller in (2, 0) if _opens(content, smaller)), None)
+    if smaller is None:
+        raise _Damaged
+    # Without its last byte, no picture should be complete
+    if rest := pixels.rstrip(FILLING)[:-1]:
+        shorter = content[: at + 6] + (14 + len(rest)).to_bytes(4, "big") + content[at + 10 : at + 14] + rest
+        if _opens(shorter + PICTURE_END, smaller):
+            yield BETWEEN
+    if not _is_empty(content[end + 2 :]):
+        yield AFTER_THE_END
+
+
+def _opens(content: bytes, smaller: int) -> bool:
+    try:
+        with Image.open(io.BytesIO(content), formats=["JPEG2000"]) as picture:
+            picture.reduce = smaller
+            picture.load()
+            return True
+    except (OSError, ValueError):
+        return False
+
+
 def _avi_parts(content: Content) -> Iterator[str]:
     """A row of parts, each with a name of four letters and its length in front. A list only says what comes next."""
     at, base, frames, places, ends = 0, 0, [], {len(content)}, set()
@@ -367,7 +424,7 @@ def _list_of_frames(name: bytes, base: int, frames: list[tuple[int, int]]) -> by
 def _dicom_parts(path: Path, ds: Dataset) -> Iterator[str]:
     from pydicom.encaps import generate_frames, parse_basic_offsets, parse_fragments
     from pydicom.pixels.utils import get_expected_length
-    from pydicom.uid import JPEGBaseline8Bit
+    from pydicom.uid import JPEG2000Lossless, JPEGBaseline8Bit
 
     packing = ds.file_meta.TransferSyntaxUID
     if packing.is_deflated:
@@ -381,8 +438,9 @@ def _dicom_parts(path: Path, ds: Dataset) -> Iterator[str]:
         if not _is_empty(ds.PixelData[get_expected_length(ds) :]):
             yield AFTER_THE_END
         return
-    if packing != JPEGBaseline8Bit:
-        raise _OtherKind("DICOM with frames that are not baseline JPEG")
+    parts_of = {JPEGBaseline8Bit: _jpeg_parts, JPEG2000Lossless: _jpeg_2000_parts}.get(packing)
+    if parts_of is None:
+        raise _OtherKind("DICOM with frames that are neither baseline JPEG nor lossless JPEG 2000")
     file, count = io.BytesIO(ds.PixelData), int(ds.get("NumberOfFrames") or 1)
     starts, first = parse_basic_offsets(file), file.tell()
     if not {first + start for start in starts} <= {*parse_fragments(file)[1]}:
@@ -392,7 +450,7 @@ def _dicom_parts(path: Path, ds: Dataset) -> Iterator[str]:
     for number, frame in enumerate(generate_frames(file, number_of_frames=count)):
         if number == count:
             yield "more frames than the header specifies"
-        yield from _jpeg_parts(frame)
+        yield from parts_of(frame)
     if number + 1 < count:  # viewers show what there is, so a date can stand there unnoticed
         yield "fewer frames than the header specifies"
 

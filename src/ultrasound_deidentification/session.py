@@ -352,7 +352,7 @@ class Session:
     def keep_text(self, i: int, boxes: Iterable[Box], keep: bool = True) -> None:
         """Keep the text in these boxes of `Item.text`, or make it black again, in all frames.
 
-        Without this, all recognised text becomes black. The approval is withdrawn.
+        Without this, all recognized text becomes black. The approval is withdrawn.
         """
         item, boxes = self.items[i], frozenset(boxes)
         if not boxes <= item.text.keys():
@@ -432,7 +432,8 @@ class Session:
             corners, undecided, kept_text = item.corners, item.undecided, item.kept_text
             if border:
                 corners, undecided = corners_from(border["corners"]), bool(border["undecided"])
-            if words:  # None: saved by an earlier version, before it was known which text there is
+            if words:
+                # None: saved by an earlier version, before it was known which text there is
                 kept_text = frozenset(map(tuple, words["kept_text"] or ()))
             if item.is_settled:  # otherwise it is not known yet which text there is
                 kept_text = frozenset(kept_text & item.text.keys())
@@ -624,13 +625,15 @@ class Session:
         Copies from an earlier export go if their file is no longer approved, has another area or gets another name.
         The others stay until the new ones are there: if the disk is full, or an original cannot be read, none is lost.
         DICOM stays DICOM, photos become PNG and videos AVI, all at their original size. `patients.csv` says which files
-        belong to the same patient, `fans.csv` where the beams of each file start and end, and `labels.csv` which labels
-        a person gave them. The private table of old names keeps the new names the same in later exports.
+        belong to the same patient, `fans.csv` where the beams of each file start and end, `regions.csv` which part of
+        it is ultrasound image, and `labels.csv` which labels a person gave them. The private table of old names keeps
+        the new names the same in later exports.
 
         `out_dir`: by default the folder clean_files next to the originals, or the one used for them before. `keys_dir`:
         by default the folder PRIVATE_do_not_share inside the originals. `progress(done, total)` is called after each
-        file. `options`: names of the `dicom_header.OPTIONS` that stay in DICOM files. `fields_report.csv` in the clean
-        folder lists what the new files hold.
+        file. `options`: names of the `dicom_header.OPTIONS` that stay in DICOM files, and
+        `dicom_header.LOSSLESS` to keep their pixels exactly, instead of JPEG with quality 95. `fields_report.csv` in
+        the clean folder lists what the new files hold.
 
         `folders`: one of `output_folders.LAYOUTS`. RENAMED keeps the folders inside folders and gives them new names,
         except `kept_folders`. ORIGINAL keeps the names of all folders and files, which may name patients, so the output

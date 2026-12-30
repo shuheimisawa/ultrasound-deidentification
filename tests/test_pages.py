@@ -87,13 +87,17 @@ def test_git_leaves_out_what_links_copies_to_patients():
     assert done.stdout.split() == paths
 
 
-def test_the_example_of_the_readme_runs(raw_scans, tmp_path, monkeypatch, capsys):
-    (example,) = re.findall(r"```python\n(.+?)```", (ROOT / "README.md").read_text(encoding="utf-8"), re.DOTALL)
+def test_the_examples_of_the_readme_run(raw_scans, tmp_path, monkeypatch, capsys):
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    mask_of_a_copy, example = re.findall(r"```python\n(.+?)```", readme, re.DOTALL)
     shutil.copytree(raw_scans, tmp_path / "my_scans")
     monkeypatch.chdir(tmp_path)
     exec(example, {})
     copies = [path for path in (tmp_path / CLEAN_FOLDER).rglob("*") if path.suffix in (".dcm", ".png", ".avi")]
     assert len(copies) == 4 and "4 approved files" in capsys.readouterr().out
+    name = copies[0].relative_to(tmp_path / CLEAN_FOLDER).as_posix()
+    exec(mask_of_a_copy.replace("patient482913_1f0c9a7e.png", name), made := {})
+    assert made["mask"].any()
 
 
 @pytest.mark.skipif(shutil.which("git") is None, reason="needs git")

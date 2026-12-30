@@ -14,6 +14,7 @@ const layout = () => layouts().find(({ checked }) => checked).value;
 export const output = () => ({
   outside: get("outside").checked,
   text: get("text").checked,
+  lossless: get("lossless").checked,
   layout: layout(),
   kept_folders: [...kept],
 });
@@ -31,6 +32,7 @@ export function showOutput(state, changed) {
       changed();
     };
   }
+  get("lossless").checked = state.lossless;
   for (const each of layouts()) {
     each.checked = each.value === state.layout;
     each.onchange = () => {

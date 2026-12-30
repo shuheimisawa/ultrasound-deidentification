@@ -83,7 +83,17 @@ from ultrasound_deidentification.originals import (
 from ultrasound_deidentification.search import Found, packed
 from ultrasound_deidentification.session import Session
 from ultrasound_deidentification.tables import listed_as
-from ultrasound_deidentification.text_search import DARK, Box, Due, Stopped, is_dark, networks, places, text_in_frames
+from ultrasound_deidentification.text_search import (
+    DARK,
+    TOGETHER,
+    Box,
+    Due,
+    Stopped,
+    is_dark,
+    networks,
+    places,
+    text_in_frames,
+)
 from ultrasound_deidentification.who_is_who import (
     PATIENTS_FILE,
     PRIVATE_FOLDER,
@@ -123,7 +133,7 @@ ROOM = min(3 * WORKERS * BIG_PICTURE, MEMORY // 4)
 # the memory than TOO_BIG waits for its place among those
 LOOKS, TOO_BIG = min(ROOM, MEMORY // 14), MEMORY // 12
 SEARCHES = 3  # files that are opened once more at the same time
-A_PHOTO = 30_000_000  # bytes: a picture of 10 million pixels in colour, for files that do not say their size
+A_PHOTO = 30_000_000  # bytes: a picture of 10 million pixels in color, for files that do not say their size
 
 # DICOM kinds of pictures that can be ultrasound: also from inside vessels or the eye, old names, and photos of a screen
 ULTRASOUND = {"US", "IVUS", "BMUS", "BDUS", "EC", "CD", "DD", "OT", "SC", ""}
@@ -619,13 +629,18 @@ def _first_look(
 
 
 def _read(frames: np.ndarray, text: dict[Box, list[int]]) -> list[list[np.ndarray]]:
-    """What the label reader sees at each place, in the first frame that shows it.
+    """What the label reader sees at each place, in the first frame that shows it. That is one of the first TOGETHER,
+    because the search looks at so many at a time.
 
     A suggestion is a help only, so whatever goes wrong here must not stop the text from being removed.
     """
     try:
-        crops = [label_reader.crop_of(frames[shown_in[0]], box) for box, shown_in in text.items()]
-        return label_reader.read(crops)
+        return label_reader.read(
+            [
+                label_reader.first_with_text([label_reader.crop_of(frames[k], box) for k in shown_in[:TOGETHER]])
+                for box, shown_in in text.items()
+            ]
+        )
     except Exception:  # then nothing is suggested, and the person labels the file without that
         return []
 

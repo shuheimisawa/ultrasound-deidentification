@@ -359,6 +359,55 @@ def test_labels_of_an_earlier_export_stay_and_the_summary_says_so(labelled, scan
     again.stop()
 
 
+def test_a_table_that_excel_has_saved_is_read(tmp_path):
+    # With semicolons, as in many countries, and without the empty cells at the end
+    rows = 'file;patient;Zone;Finding\r\np_1.dcm;p;"R1; R2";\u00d6dem\r\np_2.dcm;p;L1\r\np_3.dcm;p\r\n\r\n'
+    (tmp_path / LABELS_FILE).write_bytes(rows.encode("cp1252"))
+    first = {"Zone": ["R1", "R2"], "Finding": ["\u00d6dem"]}
+    files = {"p_1.dcm": ("p", first), "p_2.dcm": ("p", {"Zone": ["L1"]}), "p_3.dcm": ("p", {})}
+    assert read_labels(tmp_path) == ({"Zone": [], "Finding": []}, files)
+
+
+@pytest.mark.parametrize("are_on", [False, True])
+@pytest.mark.parametrize("change", ["semicolons", "another column", "a lost quotation mark", "it cannot be opened"])
+def test_labels_of_an_earlier_export_are_never_lost(labelled, scans, change, are_on, monkeypatch):
+    labelled.approve(0)
+    labelled.label(0, "Zone", "R2")
+    table = labelled.export().out_dir / LABELS_FILE
+    labelled.stop()
+    text = table.read_text(encoding="utf-8-sig")
+    if change == "semicolons":
+        table.write_text(text.replace(",", ";"), encoding="utf-8")
+    elif change == "another column":
+        table.write_text(text.replace("file,", "number,file,", 1), encoding="utf-8")
+    elif change == "a lost quotation mark":
+        table.write_text(text.replace("R2", '"R2'), encoding="utf-8")
+    before = table.read_bytes()
+    if change == "it cannot be opened":
+        read, refused = Path.read_bytes, []
+
+        def refuse_once(path):
+            if path == table and not refused:
+                refused.append(path)
+                raise PermissionError
+            return read(path)
+
+        monkeypatch.setattr(Path, "read_bytes", refuse_once)
+    again = load_files(scans)
+    if are_on:
+        again.use_labels(lung())
+    again.remember_decisions()
+    again.approve(1)
+    if are_on:
+        again.label(1, "Zone", "L1")
+    said = str(again.export())
+    again.stop()
+    if change == "semicolons":
+        assert {row["Zone"] for row in rows_of(table.parent)} == ({"R2", "L1"} if are_on else {"R2"})
+    else:
+        assert table.read_bytes() == before and "CAUTION" in said and LABELS_FILE in said
+
+
 def test_the_check_finds_what_was_written_into_the_table_by_hand(labelled):
     labelled.approve(0)
     labelled.label(0, "Zone", "R2")
@@ -405,6 +454,17 @@ def test_a_label_on_the_image_is_only_suggested(typed):
     assert not (session.export().out_dir / LABELS_FILE).exists()
     session.label(0, "Zone", "R1")  # whoever has chosen something needs no suggestion any more
     assert session.suggested(0) == []
+
+
+@pytest.mark.parametrize("first", [0, 1, 5, 7, 11])
+def test_a_label_that_was_typed_in_the_course_of_a_video_is_suggested(first, tmp_path):
+    """The search says that all of eight frames show what one of them shows, so the first can be without it."""
+    frames = synthetic.heart(n_frames=16).frames.copy()
+    for frame in frames[first:]:
+        cv2.putText(frame, "R3", (60, 440), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 255), 2, cv2.LINE_AA)
+    (tmp_path / "scans").mkdir()
+    synthetic.write_dicom(tmp_path / "scans" / "a.dcm", frames, "TESTCASE", "1", "19030201", "F")
+    assert ("Zone", "R3") in with_labels(tmp_path / "scans").suggested(0)
 
 
 @pytest.mark.parametrize("place", ["left", "right", "below"])
@@ -457,7 +517,7 @@ def test_a_second_finding_is_still_suggested_but_no_second_zone(typed):
     assert session.suggested(0) == []
 
 
-def test_a_refused_approval_gives_no_labels(typed, tmp_path):
+def test_a_refused_approval_gives_no_labels(typed):
     shutil.copy(typed / "a.png", typed / "b.png")
     session = with_labels(typed)
     with Server(CleanPage(session)) as server:
@@ -465,7 +525,8 @@ def test_a_refused_approval_gives_no_labels(typed, tmp_path):
         seen = browser.get("facts/0")
         shown = {"corners": seen["corners"], "stays": [], "labels": [["Zone", "R3"]]}
         session.items[0].search = FAILED  # it cannot be approved now
-        status, *_ = browser.raw("POST", browser.path + "approve/0", json.dumps(shown).encode())
+        sent = json.dumps(shown).encode(), {"Content-Type": "application/json"}
+        status, *_ = browser.raw("POST", browser.path + "approve/0", *sent)
         assert status >= 400 and session.labels_of(0) == {} and session.items[0].status != APPROVED
         session.items[0].search = SEARCHED
         browser.send("approve/0", **shown)
@@ -564,8 +625,9 @@ def test_the_page_gives_labels(page):
     answer = browser.send("new_label/0", group="Zone", label="R7")
     assert answer["labels"] == {"Zone": ["R7"]} and "R7" in answer["groups"][0]["labels"]
     assert "could identify" in browser.send("new_label/0", group="Zone", label="Testcase")["error"]
-    for wrong in ({"group": "Zone", "label": "R12", "on": True}, {"group": "Zone", "label": ["R1"], "on": True}):
-        assert browser.raw("POST", browser.path + "label/0", json.dumps(wrong).encode())[0] >= 400
+    for label in ("R12", ["R1"], None):  # not in the list, or no text
+        sent = json.dumps({"group": "Zone", "label": label, "on": True}).encode(), {"Content-Type": "application/json"}
+        assert browser.raw("POST", browser.path + "label/0", *sent)[0] == 404
     session.approve(0)
     session.approve(1)
     said = browser.get("before_saving")["labels"]
@@ -577,8 +639,8 @@ def test_without_labels_nothing_is_said_about_them(raw_scans, tmp_path):
     with Server(CleanPage(session)) as server:
         browser = Browser(server)
         assert browser.get("state")["groups"] is None and browser.get("before_saving")["labels"] is None
-        body = json.dumps({"group": "Zone", "label": "R1", "on": True}).encode()
-        assert browser.raw("POST", browser.path + "label/0", body)[0] == 404
+        sent = json.dumps({"group": "Zone", "label": "R1", "on": True}).encode(), {"Content-Type": "application/json"}
+        assert browser.raw("POST", browser.path + "label/0", *sent)[0] == 404
 
 
 def test_the_list_of_the_front_page_is_that_of_the_review(scans, tmp_path):

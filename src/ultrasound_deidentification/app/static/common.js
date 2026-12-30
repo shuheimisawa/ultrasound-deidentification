@@ -26,7 +26,7 @@ export async function ask(address, { json, signal } = {}) {
   }
   if (!answer.ok) {
     const { error = "The operation failed." } = await answer.json().catch(() => ({}));
-    // it is no longer needed
+    // the answer is no longer needed, because this tab opens the new page itself
     if (answer.status === 409 && movesTo && movesTo !== address) return new Promise(() => {});
     if (answer.status === 409) endHere(error);
     throw new Error(error);
@@ -46,8 +46,8 @@ export async function moveOn(address, json = {}) {
     if (!isOld())
       setTimeout(() => {
         movesTo = "";
-      }, 5000);
-  } // until the browser has loaded it
+      }, 5000); // until the browser has loaded it
+  }
 }
 
 /** Whether the app goes on in another tab. */
@@ -62,7 +62,7 @@ function endHere(why) {
     "dialog",
     // it stays, although a browser closes it when Escape is pressed for the second time
     { id: "old-page", oncancel: event => event.preventDefault(), onclose: () => box.showModal() },
-    make("h2", {}, "The application is open in another window"),
+    make("h2", { id: "old-page-title" }, "The application is open in another window"),
     make("p", {}, why),
     make(
       "div",
@@ -70,6 +70,7 @@ function endHere(why) {
       make("button", { type: "button", className: "main", onclick: () => location.reload() }, "Continue here"),
     ),
   );
+  box.setAttribute("aria-labelledby", "old-page-title");
   document.body.append(box);
   box.showModal();
 }

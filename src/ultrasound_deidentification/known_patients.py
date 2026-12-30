@@ -85,7 +85,7 @@ def _differ(one: set[str], other: set[str]) -> bool:
 class Patient:
     """A patient under one new name."""
 
-    who: str  # keyed hash of the ID. "" if nothing but this name is known, so nobody can be recognised by it
+    who: str  # keyed hash of the ID. "" if nothing but this name is known, so nobody can be recognized by it
     name: str
     shift: int  # days by which the dates move
     uid_key: str  # hexadecimal, see `who_is_who.uid_key`

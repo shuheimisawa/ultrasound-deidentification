@@ -17,7 +17,7 @@ import cv2
 import numpy as np
 from pydicom.dataset import Dataset
 
-from ultrasound_deidentification._slicer.dicom_header import OPTIONS, PRESETS, STANDARD
+from ultrasound_deidentification._slicer.dicom_header import LOSSLESS, OPTIONS, PRESETS, STANDARD
 from ultrasound_deidentification._slicer.image_area import CORNERS, SECOND, Corners, area_pixels, resized
 from ultrasound_deidentification.app import folder_window, inspection
 from ultrasound_deidentification.app.last_search import Checked, LastSearch
@@ -33,7 +33,7 @@ from ultrasound_deidentification.clean_copies import (
 from ultrasound_deidentification.deidentify import APPROVED, SKIPPED, TO_REVIEW, UNEVEN_RATE, Session
 from ultrasound_deidentification.files import DataError
 from ultrasound_deidentification.item import BRIGHTEST, DARKEST, SHAPES, Item, borders, overview
-from ultrasound_deidentification.labels import UNCLEAR, read_labels, takes_one
+from ultrasound_deidentification.labels import LABELS_FILE, UNCLEAR, takes_one
 from ultrasound_deidentification.names import folded, label
 from ultrasound_deidentification.originals import reason
 from ultrasound_deidentification.output_folders import RENAMED
@@ -51,7 +51,7 @@ class CleanPage(Page):
     """Look at every file of a session, adjust the area to keep, approve or skip, and write the clean copies.
 
     The files may still be arriving, see `Session`. The page asks for `news` until all are there. `options`: the DICOM
-    fields that stay, and `folders`: see `Session.export`.
+    fields that stay, with `LOSSLESS` if their pixels do, and `folders`: see `Session.export`.
     """
 
     html = "clean.html"
@@ -226,7 +226,7 @@ class CleanPage(Page):
     def label(self, i: int, group: str, label: str, on: bool, also: bool = False) -> dict:
         """Give a file a label, or take it away."""
         self._known(i)
-        self._with_labels()
+        self._with_labels(group, label)
         with self._one_at_a_time:
             self.session.label(i, group, label, on is True, also is True)
             return self._labelled(i)
@@ -235,9 +235,7 @@ class CleanPage(Page):
     def new_label(self, i: int, group: str, label: str, sure: bool = False) -> dict:
         """Add a label to the list, and give it to this file. `ask`: it is not added yet, because it may be a name."""
         self._known(i)
-        self._with_labels()
-        if not isinstance(group, str) or not isinstance(label, str):
-            raise LookupError
+        self._with_labels(group, label)
         with self._one_at_a_time:
             try:
                 group, label = self.session.new_label(group, label, sure is True)
@@ -299,6 +297,7 @@ class CleanPage(Page):
         out_dir = self.out_dir or usual_folder(self.session.folder, folders=self.folders)
         with self._one_at_a_time:
             states = Counter(item.status for item in self.session.items)
+            fields = self.options - {LOSSLESS}
             return {
                 "approved": states[APPROVED],
                 "skipped": states[SKIPPED],
@@ -307,14 +306,15 @@ class CleanPage(Page):
                 "withdrawn": withdrawn,
                 "to": str(out_dir),
                 "folders": self.folders,
+                "lossless": LOSSLESS in self.options,
                 "keeps_text": any(item.keeps_text for item in self.session.items),
                 "keeps_outside": any(item.keeps_outside for item in self.session.items),
                 "scanners": self.session.scanners_to_keep(self.options),
-                "preset": next((name for name, kept in PRESETS.items() if self.options == {*kept}), "Custom"),
+                "preset": next((name for name, kept in PRESETS.items() if fields == {*kept}), "Custom"),
                 "fields": [option.label for name, option in OPTIONS.items() if name in self.options],
                 "dicom": any(item.kind == "DICOM" and item.status == APPROVED for item in self.session.items),
                 "labels": self._labels_to_save(),
-                "earlier_labels": self.session.labels is None and bool(read_labels(out_dir)[1]),
+                "earlier_labels": self.session.labels is None and (out_dir / LABELS_FILE).exists(),
             }
 
     def _labels_to_save(self) -> dict | None:
@@ -424,8 +424,9 @@ class CleanPage(Page):
             with self._one_at_a_time:
                 return new_header(self.session, self.session.items[i], self.out_dir, self.options)
 
-    def _with_labels(self) -> None:
-        if self.session.labels is None:
+    def _with_labels(self, *texts: str) -> None:
+        """An error if labels are off, or if one of these is no text."""
+        if self.session.labels is None or not all(isinstance(text, str) for text in texts):
             raise LookupError
 
     def _groups(self) -> list[dict] | None:

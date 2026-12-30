@@ -73,7 +73,7 @@ class Finding:
 class Picture:
     """An opened file."""
 
-    frames: np.ndarray  # uint8, (T, H, W) grey or (T, H, W, 3) RGB
+    frames: np.ndarray  # uint8, (T, H, W) gray or (T, H, W, 3) RGB
     fps: float = DEFAULT_FPS
     fps_known: bool = True
     header: Dataset | None = None  # of a DICOM file, without the pixels

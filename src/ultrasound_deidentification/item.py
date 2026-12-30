@@ -28,6 +28,7 @@ from ultrasound_deidentification._slicer.image_area import (
 )
 from ultrasound_deidentification.files import AT_ONCE, DEFAULT_FPS
 from ultrasound_deidentification.geometry import Fan
+from ultrasound_deidentification.regions import Region
 from ultrasound_deidentification.search import Found, unpacked
 from ultrasound_deidentification.text_search import Box, beside
 
@@ -73,7 +74,7 @@ class Item:
     status: str = TO_REVIEW
     search: str = SEARCHED  # one of the four above
     kept_text: frozenset[Box] = frozenset()  # the text that a person wants to keep. All other text becomes black
-    undecided: bool = False  # nothing was recognised, so a person has to choose the area
+    undecided: bool = False  # nothing was recognized, so a person has to choose the area
     # The settings for all files: the area around the scan stays unless a person decides otherwise, or text stays
     keeps_outside: bool = False
     keeps_text: bool = False
@@ -90,8 +91,8 @@ class Item:
     _people: tuple[str, str] = field(default=("", ""), repr=False)  # see `dicom_header.people`
     _digest: str = field(default="", repr=False)
     _at: int | None = field(default=None, repr=False)  # its number in the session, once it is there
-    # The pictures, as long as the search for text needs them. To show them, the file need not be opened
-    # a second time
+    # The pictures, as long as the search for text needs them. To show them, the file need not be opened a
+    # second time
     _open: Callable[[], np.ndarray | None] = field(default=lambda: None, repr=False)
     _glance: bytes = field(default=b"", repr=False)  # see `at_a_glance`
     _stamp: tuple[int, ...] = field(default=(), repr=False)  # of the source, see `originals.stamp`
@@ -194,6 +195,12 @@ class Item:
         is_plain = self.area_shape in FANS and not self.has_two and STRETCH not in self.corners
         return corners_to_fan(self.corners) if is_plain and not is_upright(self.corners) else None
 
+    @property
+    def region(self) -> Region:
+        """The region for `regions.csv`. A fan so narrow that a rectangle is kept is called a rectangle there."""
+        shape = RECTANGLE if self.corners and is_upright(self.corners) else self.area_shape or WHOLE
+        return Region(self.shape[1], self.shape[0], shape.lower(), self.corners)
+
     def moved(self, corner: str, x: float, y: float) -> Corners:
         """The corners after one of them was moved. A rectangle stays a rectangle, and a fan a fan.
 
@@ -256,7 +263,7 @@ def overview(frames: np.ndarray, view: str) -> np.ndarray:
 
 
 def at_a_glance(picture: np.ndarray, longest: int = GLANCE) -> bytes:
-    """A small JPEG of a grey or RGB picture. It is made while the file is open anyway and stays in the memory, about
+    """A small JPEG of a gray or RGB picture. It is made while the file is open anyway and stays in the memory, about
     50 KB each, so that several files can be on the screen at once without waiting."""
     scale = min(1, longest / max(picture.shape[:2]))
     size = [max(1, round(side * scale)) for side in picture.shape[1::-1]]

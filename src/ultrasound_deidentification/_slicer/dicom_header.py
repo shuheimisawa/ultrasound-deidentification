@@ -24,7 +24,9 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import io
 import re
+import struct
 import uuid
 from collections import defaultdict
 from collections.abc import Hashable
@@ -36,10 +38,11 @@ from typing import NamedTuple
 
 import cv2
 import numpy as np
+from PIL import Image
 from pydicom.dataset import Dataset, FileMetaDataset
 from pydicom.encaps import encapsulate
 from pydicom.sequence import Sequence
-from pydicom.uid import JPEGBaseline8Bit, UltrasoundImageStorage, UltrasoundMultiFrameImageStorage
+from pydicom.uid import JPEG2000Lossless, JPEGBaseline8Bit, UltrasoundImageStorage, UltrasoundMultiFrameImageStorage
 
 from ultrasound_deidentification import __version__
 from ultrasound_deidentification.files import (
@@ -154,6 +157,8 @@ TISSUE_IMAGE = 1  # DICOM code for an ordinary 2D picture, as opposed to a Doppl
 INSIDE = 0.8  # share of the kept area that has to lie in regions of one spacing
 REGION = "SequenceOfUltrasoundRegions"
 QUALITY = 95  # of the JPEG compression
+LOSSLESS = "lossless"  # among the options of a copy: its pixels stay as they are, compressed as JPEG 2000
+SMALL = 32  # pixels. OpenCV cannot write smaller pictures as JPEG 2000
 PLACE_IN_THE_EXAM = ("SeriesNumber", "InstanceNumber")
 
 # What a clean file says about itself. All of it is about the patient, so it is the same in all files of a patient.
@@ -174,9 +179,10 @@ ASSUMED_RATE = f"The original does not say how fast it runs: {DEFAULT_FPS:g} fra
 MEAN_STEPS = "The time between the frames of the original varies: here, every step is their mean."
 LOSS_BEFORE = "The original was compressed with loss, too."
 COMPRESSION = "JPEG compression, about {}:1."
+WITHOUT_LOSS = "This copy is compressed without loss."
 _ONE_OF = "|".join(
     re.escape(text).replace(re.escape("{}"), "[0-9]{1,5}")
-    for text in (AREA_ONLY, WHOLE_PICTURE, ASSUMED_RATE, MEAN_STEPS, LOSS_BEFORE, COMPRESSION)
+    for text in (AREA_ONLY, WHOLE_PICTURE, ASSUMED_RATE, MEAN_STEPS, LOSS_BEFORE, COMPRESSION, WITHOUT_LOSS)
 )
 SENTENCES = re.compile(f"({_ONE_OF})( ({_ONE_OF}))*")  # all that can stand in that field of our files
 
@@ -251,7 +257,7 @@ class Copy:
     numbers: tuple[int | None, int | None] = (None, None)  # of the series and of the picture, see `count_anew`
     text_stays: bool = False  # recognised text stays in this picture ...
     some_text_stays: bool = False  # ... or in any picture of this patient
-    options: frozenset[str] = frozenset(STANDARD)  # names of the OPTIONS that stay
+    options: frozenset[str] = frozenset(STANDARD)  # names of the OPTIONS that stay, and LOSSLESS if wanted
     shift: int = 0  # days by which kept dates move
 
 
@@ -284,12 +290,12 @@ def clean_header(
     refused = _describe_patient(ds, source, copy)
     _describe_exam(ds, source, copy)
     is_clear = _describe_scale(ds, source, keep, PIXEL_SIZE in copy.options)
-    _describe_pictures(ds, shape, source, keep, fps)
+    _describe_pictures(ds, shape, source, keep, fps, LOSSLESS in copy.options)
     # The same picture gets the same UID in every export, and another one if anything about it was decided differently
     decided = f"{hashlib.sha256(np.packbits(keep)).hexdigest()} {sorted(copy.options)} {QUALITY}"
     ds.SOPInstanceUID = new_uid(f"{copy.patient} {copy.original} {decided}", copy.secret)
     ds.file_meta = FileMetaDataset()
-    ds.file_meta.TransferSyntaxUID = JPEGBaseline8Bit
+    ds.file_meta.TransferSyntaxUID = JPEG2000Lossless if LOSSLESS in copy.options else JPEGBaseline8Bit
     ds.file_meta.ImplementationClassUID = IMPLEMENTATION
     ds.file_meta.ImplementationVersionName = NAME[:16]
     return ds, is_clear, refused
@@ -380,7 +386,7 @@ def _describe_scale(ds: Dataset, source: Dataset, keep: np.ndarray, with_size: b
 
 
 def _describe_pictures(
-    ds: Dataset, shape: tuple[int, ...], source: Dataset, keep: np.ndarray, fps: float | None
+    ds: Dataset, shape: tuple[int, ...], source: Dataset, keep: np.ndarray, fps: float | None, lossless: bool
 ) -> None:
     count, height, width = shape[:3]
     colour = len(shape) == 4
@@ -393,21 +399,29 @@ def _describe_pictures(
         says += [ASSUMED_RATE] * (not fps) + [MEAN_STEPS] * runs_unevenly(source)
     ds.Rows, ds.Columns = height, width
     ds.SamplesPerPixel = 3 if colour else 1
-    ds.PhotometricInterpretation = "YBR_FULL_422" if colour else "MONOCHROME2"
+    ds.PhotometricInterpretation = ("YBR_RCT" if lossless else "YBR_FULL_422") if colour else "MONOCHROME2"
     if colour:
         ds.PlanarConfiguration = 0
     ds.BitsAllocated = ds.BitsStored = 8
     ds.HighBit, ds.PixelRepresentation = 7, 0
-    ds.LossyImageCompression = "01"
-    ds.LossyImageCompressionMethod = "ISO_10918_1"
-    ds.DerivationDescription = " ".join(says + [LOSS_BEFORE] * is_lossy(source))
+    says += [LOSS_BEFORE] * is_lossy(source)
+    if lossless:
+        ds.LossyImageCompression = "01" if is_lossy(source) else "00"  # what was lost before stays lost
+        says.append(WITHOUT_LOSS)
+    else:
+        ds.LossyImageCompression = "01"
+        ds.LossyImageCompressionMethod = "ISO_10918_1"
+    ds.DerivationDescription = " ".join(says)
 
 
 def _add_pixels(ds: Dataset, frames: np.ndarray) -> None:
+    lossless = ds.file_meta.TransferSyntaxUID == JPEG2000Lossless
     with ThreadPoolExecutor(AT_ONCE) as pool:
-        pictures = list(pool.map(_jpeg, frames))
+        pictures = list(pool.map(_jpeg_2000 if lossless else _jpeg, frames))
     ds.PixelData = encapsulate(pictures)
     ds["PixelData"].VR = "OB"
+    if lossless:
+        return
     ratio = frames.nbytes / sum(map(len, pictures))
     ds.LossyImageCompressionRatio = f"{ratio:.1f}"
     ds.DerivationDescription += f" {COMPRESSION.format(round(ratio))}"
@@ -586,3 +600,24 @@ def _jpeg(frame: np.ndarray) -> bytes:
     if content[2:4] != b"\xff\xe0":
         return content
     return content[:2] + content[4 + int.from_bytes(content[4:6], "big") :]
+
+
+def _jpeg_2000(frame: np.ndarray) -> bytes:
+    """A picture that gives back the very same pixels."""
+    if frame.ndim == 2 and min(frame.shape) >= SMALL:
+        # OpenCV writes several at a time, and Pillow one. The picture itself is the last box of what OpenCV writes
+        packed = cv2.imencode(".jp2", frame, [cv2.IMWRITE_JPEG2000_COMPRESSION_X1000, 1000])[1].tobytes()
+        content = packed[packed.index(b"jp2c\xff\x4f\xff\x51") + 4 :]
+    else:  # OpenCV packs each color on its own, which takes three times the space
+        file = io.BytesIO()
+        Image.fromarray(frame).save(file, "JPEG2000", no_jp2=True, irreversible=False, mct=int(frame.ndim == 3))
+        content = file.getvalue()
+    # Without the comment that names the program. Each part in front of the pixels has a mark, and then its length
+    at = 2
+    while (mark := content[at : at + 2]) != b"\xff\x90":
+        size = 2 + struct.unpack(">H", content[at + 2 : at + 4])[0]
+        if mark == b"\xff\x64":
+            content = content[:at] + content[at + size :]
+        else:
+            at += size
+    return content

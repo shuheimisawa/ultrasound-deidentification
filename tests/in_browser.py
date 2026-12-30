@@ -15,8 +15,6 @@ TO_SCREEN = """([x, y]) => {
   const view = canvas.getContext("2d").getTransform();
   return [box.left + (x * view.a + view.e) / devicePixelRatio, box.top + (y * view.d + view.f) / devicePixelRatio];
 }"""
-
-
 SCALE = "document.querySelector('#stage canvas:nth-of-type(2)').getContext('2d').getTransform().a"
 
 
@@ -72,7 +70,7 @@ def on_screen(page, points):
     return [page.evaluate(TO_SCREEN, [float(x), float(y)]) for x, y in points]
 
 
-def drag(page, points, **keys):
+def drag(page, points):
     page.mouse.move(*points[0])
     page.mouse.down()
     for point in points[1:]:

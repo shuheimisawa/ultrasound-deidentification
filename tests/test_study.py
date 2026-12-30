@@ -111,7 +111,7 @@ def test_a_withdrawn_file_goes_also_after_the_output_folder_got_another_name(tmp
 
 
 @pytest.mark.parametrize("lost", ["deleted", "never written"])
-def test_without_the_table_in_the_output_folder_the_study_goes_on(lost, tmp_path, monkeypatch):
+def test_without_the_table_in_the_output_folder_the_study_goes_on(lost, tmp_path):
     out = tmp_path / "study"
     save(visit(tmp_path / "one"), out)
     if lost == "deleted":
@@ -297,7 +297,7 @@ def test_the_same_id_for_two_people(one, other, tmp_path):
     said = str(done)
     assert "1 patient has the same ID as a patient from another input folder" in said
     assert not re.search("77123|Doe|Roe|Hospital|1970", said.replace(str(tmp_path), ""))
-    # Each of them is recognised the next time
+    # Each of them is recognized the next time
     for number, who in enumerate((one, other), 2):
         assert save(visit(tmp_path / f"later{number}", seed=number, **who), out).continued == 1
     assert sorted(map(names(out).count, set(names(out)))) == [2, 2]
@@ -573,7 +573,7 @@ def test_names_of_files_and_unknown_patients_are_never_joined(tmp_path):
         photo(tmp_path / f"{k}" / "scan.png", k + 5)
         done = save(tmp_path / f"{k}", out)
     assert len(set(listed(out).values())) == 4 and not done.continued
-    assert "2 patients without a patient ID could not be compared" in str(done) and "no record" not in str(done)
+    assert "2 patients without a patient ID could not be compared" in str(done) and "does not know" not in str(done)
 
 
 def test_a_new_name_that_somebody_else_got_by_chance(tmp_path):
@@ -708,7 +708,7 @@ def test_without_the_private_file_saving_works_and_says_what_is_missing(content,
     # From now on, the second one is known, and the first one after its folder was opened once
     assert save(visit(tmp_path / "three", seed=2, number="5", name="Roe^Richard"), out).exported == 1
     load_files(tmp_path / "one")
-    assert "no record" not in str(save(tmp_path / "three", out))
+    assert "does not know" not in str(save(tmp_path / "three", out))
 
 
 @pytest.mark.parametrize("key", ["", "00", "ab" * 31])

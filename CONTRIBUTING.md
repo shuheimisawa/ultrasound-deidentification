@@ -23,8 +23,8 @@ uv run --group full pytest -n 4
 TEST_BROWSER=firefox uv run --group full pytest -n 4 tests/test_*_in_browser.py
 ```
 
-Run them before a commit. The workflow in `.github/workflows` runs them on Linux, Windows and macOS, and those in a browser
-on Linux, but is switched off while the repository is private.
+Run them before a commit, because nothing runs on GitHub: the workflow in `.github/workflows`, for Linux, Windows and
+macOS, and for the browsers on Linux, is switched off.
 
 ## Code structure
 

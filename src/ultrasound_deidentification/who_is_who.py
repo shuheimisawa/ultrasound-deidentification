@@ -230,9 +230,8 @@ def patient_notes(files_of: list[tuple[str, str, str]]) -> list[str]:
     unknown = sum(not is_known(patient) for patient in files.elements())
     patients = defaultdict(set)
     for patient, person, _ in files_of:
-        if re.fullmatch(r".*[^\W\d].* [0-9]{8}", person) and not patient.startswith(
-            "listed"
-        ):  # a name alone can be two people
+        # With a birth date, because a name alone can be two people
+        if re.fullmatch(r".*[^\W\d].* [0-9]{8}", person) and not patient.startswith("listed"):
             patients[person].add(patient)
     doubled = sum(len(each) > 1 for each in patients.values())
     table = "a patients.csv (columns file and patient) to the input folder and load it again"

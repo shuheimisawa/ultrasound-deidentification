@@ -277,7 +277,7 @@ def test_jpeg_frames_are_the_same_as_with_pydicom(kind, tmp_path):
     frames = frames[..., 0] if kind == "grey" else frames
     turned = Image.Exif()
     turned[0x0112] = 6  # says that the picture lies on its side. DICOM knows no such mark
-    # RGB: colours as they are, with Adobe's mark for that
+    # RGB: colors as they are, with Adobe's mark for that
     options = {"turned": {"exif": turned}, "marked as RGB": {"keep_rgb": True}}.get(kind, {})
     path = _jpeg_scan(
         tmp_path / "scan.dcm",
@@ -481,7 +481,7 @@ def test_what_only_looks_like_a_volume_is_opened(tmp_path):
 
 
 def _colours() -> np.ndarray:
-    # Three frames with a red and a grey field, of even width: in 4:2:2, two neighbours share their colour
+    # Three frames with a red and a gray field, of even width: in 4:2:2, two neighbors share their color
     frames = np.full((3, 40, 60, 3), 90, np.uint8)
     frames[:, 10:30, 10:30] = 220, 30, 30
     frames[1:, :5] = 30, 30, 220
@@ -494,7 +494,7 @@ def test_two_pixels_that_share_their_colour_without_compression(tmp_path):
         np.stack([cv2.cvtColor(frame, cv2.COLOR_RGB2YCrCb) for frame in rgb])[..., [0, 2, 1]], -1, 0
     )
     shared = np.stack([y[..., ::2], y[..., 1::2], blue[..., ::2], red[..., ::2]], -1)
-    for order in (0, None):  # some scanners do not say in which order the colours stand
+    for order in (0, None):  # some scanners do not say in which order the colors stand
         path = _scan(
             tmp_path / "scan.dcm",
             rgb,
@@ -511,7 +511,7 @@ def test_lossless_jpeg_has_the_colours_that_its_header_says(tmp_path):
     rgb = _colours()[1:2]
     file = pydicom.dcmread(_compress(_scan(tmp_path / "lossless.dcm", rgb), "JPEGLosslessProcess14_1"))
     assert file.file_meta.TransferSyntaxUID == JPEGLosslessSV1 and file.PhotometricInterpretation == "RGB"
-    # The mark that most programs put into a JPEG picture. By its own rules, the colours would be YBR.
+    # The mark that most programs put into a JPEG picture. By its own rules, the colors would be YBR.
     picture = next(generate_frames(file.PixelData, number_of_frames=1))
     mark = b"\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00"
     file.PixelData = encapsulate([picture[:2] + mark + picture[2:]])

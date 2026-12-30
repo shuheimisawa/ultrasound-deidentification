@@ -228,6 +228,21 @@ text, because nobody can tell them from an initial:
 
 A lone initial can therefore remain visible, in particular an *I*, *O* or *X*, which look like a bar, a ring or a cross.
 
+**Text in a single frame, at the worst place.** Of a cine loop, the network receives every fourth frame, and of every
+eight frames the darkest and the brightest value of each pixel. Text that is visible in one of the other frames only,
+and is neither darker nor brighter than the tissue that moves through the same place, is in none of these images. For
+this test, 272 synthetic identifiers were drawn into one such frame, where the tissue moves most, on public loops of
+the lung, leg veins, stomach and carotid artery that hold no text.
+
+| Contrast with the tissue in that frame | Identifiers | Missed |
+|---|---:|---:|
+| At least 60 of 255 gray levels | 114 | 1 |
+| 30 to 60 | 62 | 12 |
+| Less than 30 | 96 | 57 |
+
+Text that is visible for longer is found as in the tables above. One more image for the network, with the value of each
+pixel that differs most from its median, would find 8 of these 70 for a quarter more time, and was not added.
+
 **MIDI-B**, the public benchmark for the de-identification of DICOM files
 ([doi:10.7937/cf2p-aw56](https://doi.org/10.7937/cf2p-aw56)). Its files contain synthetic identifiers, and The Cancer
 Imaging Archive (TCIA) published its own de-identified versions of them. Every word that TCIA removed must be missing
@@ -430,8 +445,9 @@ script approved six files every 1.5 seconds, faster than a person can look at th
 With 8 GB of memory and 8 threads of the processor, set as limits of the program, the first six take 5.5 s instead of
 16 s, and the program takes up to 3.4 GB.
 
-The text detection takes 4 seconds for such a loop. It is needed in every frame, continues during the review, and has to
-end before the copies can be saved. A graphics card does it in about a fifth of the time, see above.
+With OpenCV, the text detection takes 4 seconds for such a loop. It is needed in every frame, continues during the
+review, and has to end before the copies can be saved. OpenVINO does it in about half of the time, and a graphics card
+in about a fifth, see above.
 
 **Lossless images.** The page gets every frame as a lossless PNG. Of 24 files from scanners, it took 4.2 ms to make one and
 2.2 ms to show it. A JPEG of quality 95 took 1.7 and 2.4 ms, and faint letters, 4 gray levels brighter than their
@@ -450,7 +466,7 @@ device was tested. A script, not in the repository, operated the pages in Chromi
 | Save 20 de-identified copies | 2.3 s | 17 s |
 
 The 64 seconds are the text detection, which accounts for most of the computation and continues during the review. The
-table was measured with the previous text network; the present one takes about a third longer without a graphics card.
+table was measured with the previous text network and OpenCV, with which the present one takes about a third longer.
 
 **Memory for thousands of files.** 10,000 different images, made of 3,000 public ultrasound images at four sizes, were
 opened, searched, approved, written and checked in one run on the computer above. A script, not in the repository, did

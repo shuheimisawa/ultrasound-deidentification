@@ -16,7 +16,7 @@ from ultrasound_deidentification.item import APPROVED, SKIPPED, TO_REVIEW
 from ultrasound_deidentification.privacy_check import find_patient_details
 from ultrasound_deidentification.who_is_who import PATIENTS_FILE, PRIVATE_FOLDER, REPORT_FILE
 
-TABLES = {PATIENTS_FILE, REPORT_FILE, "fans.csv"}
+TABLES = {PATIENTS_FILE, REPORT_FILE, "fans.csv", "regions.csv"}
 
 
 @pytest.fixture

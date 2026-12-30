@@ -2,6 +2,39 @@
 
 Tested on Linux: every version. Tested last on Windows and macOS: the state of 2026-12-27, before labels were added.
 
+## 0.3.2 (2026-12-30)
+
+**Added**
+
+- `regions.csv` in the output folder: the retained region of every copy, also of rectangles, two images side by side,
+  stretched images and fans that the scanner has cut off, which `fans.csv` leaves out or shows as a whole fan.
+  `ultrasound_deidentification.regions` makes a mask of each line, for training models.
+- *Save without loss* in Setup: DICOM copies keep the exact 8-bit values of the retained pixels, as lossless JPEG 2000.
+  They are about 1.4 times as large. JPEG with quality 95 stays the usual choice, and those copies are the same as before.
+
+**Fixed**
+
+- `labels.csv` in the output folder was deleted or lost labels at the next export, without a message, if Excel had saved
+  it with semicolons, as it does in many countries. Such a table is read now. One that cannot be read stays as it is, and
+  the summary says so.
+- A label that the sonographer typed in the course of a video was never suggested, unless it was there from the first
+  of eight frames on. Labels with several numbers, such as `1-2-3-4`, were never suggested either.
+- The file of a network is compared with its checksum before OpenVINO or the package for the graphics card loads it, and
+  not only afterward. A damaged one was not used before either.
+- A request with something else than text as a label is refused. It was an internal error; the page never sends one.
+
+**Documentation**
+
+- The README gives the measurements of the present version for the scan region (within 2% in 88% of the files, not 89%)
+  and for the speed, and says when two patients with the same ID stay two.
+- The measurements say how often text is missed that is visible in a single frame over moving tissue.
+
+**Changed**
+
+- A part of a video that is frozen is searched once and not four times, with the same result.
+- The windows of the review have names for screen readers.
+- Search results of reviews that are not finished are computed once more after the update. Decisions stay.
+
 ## 0.3.1 (2026-12-29)
 
 **Fixed**
@@ -37,9 +70,10 @@ de-identified today and the other half tomorrow.
 - For this, the program keeps one private file in the settings folder of the user, with keyed hashes instead of names,
   IDs and birth dates ([Confidential data](docs/safety.md#confidential-data)). The new names stay random, and are not
   derived from the ID.
-- Two patients with the same ID, but another birth date, name or issuer of the ID, stay two, and the summary says so.
-  Patients who are known only by the name of a file or folder, and newborns without a name, are never joined across
-  input folders. The summary also says if somebody seems to be there already under another spelling of the ID.
+- Two patients with the same ID, but another birth date or issuer of the ID, or another name without a matching birth
+  date, stay two, and the summary says so. Patients who are known only by the name of a file or folder, and newborns
+  without a name, are never joined across input folders. The summary also says if somebody seems to be there already
+  under another spelling of the ID.
 - A fourth choice for the folders of the output: one folder for each patient, with all visits.
 
 **Changed**
@@ -119,7 +153,7 @@ Faster with many and with large files. What is found and what is removed are the
 
 **Fixed**
 
-- With labels on, the app became slower with each labelled file, because each label was compared with the names of all
+- With labels on, the app became slower with each labeled file, because each label was compared with the names of all
   patients again.
 
 ## 0.2.1 (2026-12-28)

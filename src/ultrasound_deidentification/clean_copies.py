@@ -32,6 +32,7 @@ from pydicom.dataset import Dataset
 
 from ultrasound_deidentification import __version__, known_patients
 from ultrasound_deidentification._slicer.dicom_header import (
+    LOSSLESS,
     OPTIONS,
     Copy,
     clean_header,
@@ -76,9 +77,8 @@ from ultrasound_deidentification.output_folders import (
     write_folders,
 )
 from ultrasound_deidentification.privacy_check import field_report, removed_fields
-from ultrasound_deidentification.tables import _facts as facts_of
-from ultrasound_deidentification.tables import _put_in_place as move
-from ultrasound_deidentification.tables import locked, read_rows, take_lock, write_table
+from ultrasound_deidentification.regions import REGIONS_FILE, read_regions, write_regions
+from ultrasound_deidentification.tables import facts_of, locked, move, read_rows, take_lock, write_table
 from ultrasound_deidentification.who_is_who import (
     KEY_COLUMNS,
     KEY_FILE,
@@ -121,11 +121,11 @@ DISK_IS_FULL = (
     "changed since. Free disk space, and repeat this step."
 )
 # How far a copy with JPEG images can differ from black where nothing was retained. Content stays inside its blocks of 8
-# pixels. Its colour also spreads over the blocks of SHARED rows and columns that have it in common, and CLOSE pixels
-# further when it is enlarged again; without brightness, no colour gives a grey above 79.
+# pixels. Its color also spreads over the blocks of SHARED rows and columns that have it in common, and CLOSE pixels
+# further when it is enlarged again; without brightness, no color gives a gray above 79.
 BLOCK, CLOSE = 8, 3
 SHARED = {".dcm": (8, 16), ".avi": (16, 16)}
-BLACK, ONLY_COLOUR = 8, 80  # the brightest grey far from everything retained, and in a block without retained pixels
+BLACK, ONLY_COLOUR = 8, 80  # the brightest gray far from everything retained, and in a block without retained pixels
 NOTHING_APPROVED = "No file is approved yet, so nothing was written. Review the files first."
 NO_RATE = f"The file does not specify a frame rate. A rate of {DEFAULT_FPS:g} frames per second is assumed."
 
@@ -199,8 +199,8 @@ def export(
     options: frozenset[str],
 ) -> Summary:
     """See `Session.export`."""
-    if unknown := options - OPTIONS.keys():
-        raise DataError(f"Unknown field: {', '.join(sorted(unknown))}. Choose from: {', '.join(OPTIONS)}.")
+    if unknown := options - {*OPTIONS, LOSSLESS}:
+        raise DataError(f"Unknown field: {', '.join(sorted(unknown))}. Choose from: {', '.join((*OPTIONS, LOSSLESS))}.")
     if folders not in LAYOUTS:
         raise DataError(f"Unknown kind of folders. Choose from: {', '.join(LAYOUTS)}.")
     if not session.folder.is_dir():
@@ -291,9 +291,9 @@ def _replace_copies(
         raise DataError(f"{REPORT_FILE} is open in another program. Close it there and repeat this step.") from error
 
     # Also of the copies whose original is gone: or the tables would speak of one that is no longer there, or not ours
-    unchanged, changed, missing = look_at_copies(earlier, out_dir)
-    unchanged, orphans = _with_withdrawn(session.items, unchanged)
-    replaceable = {row["new_file"] for row in unchanged}
+    intact, changed, missing = look_at_copies(earlier, out_dir)
+    intact, orphans = _with_withdrawn(session.items, intact)
+    replaceable = {row["new_file"] for row in intact}
     mine = folders_of(row["new_file"] for row in earlier)
     numbers, new_folder = _new_folders(session, keys_dir, folders_of(others), mine) if folders == RENAMED else ({}, {})
     who = _choose_names(session, approved, rows, out_dir, folders, new_folder, study, replaceable)
@@ -304,7 +304,7 @@ def _replace_copies(
 
     # Earlier copies that will look different go before anything is written: whatever happens next, none stays that
     # a person has withdrawn. The others stay until all new ones are there, so that a full disk costs nothing.
-    as_before, renamed, outdated = _compared_with_now(unchanged, approved, options)
+    as_before, renamed, outdated = _compared_with_now(intact, approved, options)
     delete_copies(outdated, out_dir)
     write_table(key_file, KEY_COLUMNS, rows)
     write_patients(out_dir, copies_in(here, rows), others)
@@ -364,6 +364,8 @@ def _replace_copies(
     are_known = remember(session, rows, secret, keys)
     with _unless_it_fails(FANS_FILE, unfinished):
         _write_fans(out_dir, items)
+    with _unless_it_fails(REGIONS_FILE, unfinished):
+        _write_regions(out_dir, items)
     notes = [*session.notes, *_export_notes(items, unclear, folders)]
     with _unless_it_fails(LABELS_FILE, unfinished):
         notes += _write_labels(session, out_dir, items)
@@ -490,6 +492,7 @@ def _notes_on_the_folder(
         PATIENTS_FILE,
         REPORT_FILE,
         FANS_FILE,
+        REGIONS_FILE,
         LABELS_FILE,
         OUTPUT_LOCK,
         *others,
@@ -527,7 +530,7 @@ def _about_the_study(continued: int, study: Study) -> str:
 
 
 def _notes_on_the_study(written: list[Item], study: Study, who: Names) -> list[str]:
-    """Whom of the patients from other input folders this program could not recognise, or not tell apart."""
+    """Whom of the patients from other input folders this program could not recognize, or not tell apart."""
     notes, patients = [], {as_compared(item._patient) for item in written}
     table = "a patients.csv (columns file and patient)"
     if n := len(who.replaced & patients):
@@ -773,9 +776,9 @@ class Names:
     keys: dict[str, bytes] = field(default_factory=dict)  # new names of those who came from an earlier session -> keys
     doubled: set[str] = field(default_factory=set)  # who has another new name in the output folder as well
     mistakable: set[str] = field(default_factory=set)  # whose ID somebody else in the output folder has
-    without_id: set[str] = field(default_factory=set)  # who cannot be recognised in another input folder
+    without_id: set[str] = field(default_factory=set)  # who cannot be recognized in another input folder
     alike: set[str] = field(default_factory=set)  # who seems to be there already, but is not known for sure
-    renamed: set[str] = field(default_factory=set)  # who was recognised, but has another name in the header now
+    renamed: set[str] = field(default_factory=set)  # who was recognized, but has another name in the header now
     replaced: set[str] = field(default_factory=set)  # whose new name somebody else with the same ID had before
 
 
@@ -1023,7 +1026,7 @@ def _remove_leftovers(out_dir: Path, keys_dir: Path) -> None:
     """Unfinished files of an export that was cut short."""
     for old in out_dir.glob(f"{UNFINISHED}_*"):
         shutil.rmtree(old, ignore_errors=True)
-    tables = [out_dir / name for name in (PATIENTS_FILE, FANS_FILE, LABELS_FILE, REPORT_FILE)]
+    tables = [out_dir / name for name in (PATIENTS_FILE, FANS_FILE, REGIONS_FILE, LABELS_FILE, REPORT_FILE)]
     for table in [*tables, keys_dir / KEY_FILE, keys_dir / FOLDERS_FILE]:
         for old in table.parent.glob(f"{table.name}.{'[0-9a-f]' * 8}.tmp"):  # see `whole_or_nothing`
             with contextlib.suppress(OSError):
@@ -1103,7 +1106,7 @@ def _write(item: Item, path: Path, about: Copy | None) -> tuple[bool, list[str],
                 1
             ].tofile(path)
         del frames
-    _verify(path, shape, keep)
+    _verify(path, shape, keep, about is not None and LOSSLESS in about.options)
     return clear, refused, removed
 
 
@@ -1175,10 +1178,22 @@ def _write_fans(out_dir: Path, written: list[Item]) -> None:
         write_fans(out_dir / FANS_FILE, fans)
 
 
+def _write_regions(out_dir: Path, written: list[Item]) -> None:
+    # Of every copy, also of those that this review does not know
+    earlier = {name: each for name, each in read_regions(out_dir / REGIONS_FILE).items() if (out_dir / name).is_file()}
+    write_regions(out_dir / REGIONS_FILE, earlier | {item.new_file: item.region for item in written})
+
+
 def _write_labels(session: Session, out_dir: Path, written: list[Item]) -> list[str]:
     """Write the table of labels, and return what the summary says about it. Copies that this review does not know keep
     the labels that they have, and so do all copies if labels are off now."""
-    groups, files = read_labels(out_dir)
+    try:
+        groups, files = read_labels(out_dir)
+    except DataError as error:
+        return [
+            f"CAUTION: {LABELS_FILE} in the output folder was changed in another program and cannot be read. {error} "
+            "The table stays as it is, and no label of this review was added. Move it to another folder and save again."
+        ]
     files = {name: each for name, each in files.items() if (out_dir / name).is_file()}
     if session.labels:
         for group in session.labels.groups:
@@ -1364,10 +1379,11 @@ def _blacken(frames: np.ndarray, keep: np.ndarray) -> None:
         list(pool.map(lambda frame: cv2.bitwise_and(frame, mask, dst=frame), frames))
 
 
-def _verify(path: Path, shape: tuple[int, ...], keep: np.ndarray) -> None:
-    """Read a copy again, and refuse it if frames are missing or anything is left outside the approved region."""
+def _verify(path: Path, shape: tuple[int, ...], keep: np.ndarray, lossless: bool = False) -> None:
+    """Read a copy again, and refuse it if frames are missing or anything is left outside the approved region.
+    `lossless`: whether a DICOM file keeps its pixels exactly."""
     with room_if_big(math.prod(shape)):
-        is_exact = path.suffix == ".png"  # keeps every pixel as it is, so also one that is too blue to count as grey
+        is_exact = lossless or path.suffix == ".png"  # so also a pixel that is too blue to count as gray
         frames = read_pixels(path, colour=is_exact).frames
         if len(frames) != shape[0] or any(not 0 <= new - old <= 1 for new, old in zip(frames.shape[1:], shape[1:3])):
             raise FileProblem("it was not written completely")

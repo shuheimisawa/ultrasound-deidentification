@@ -16,7 +16,7 @@ import pytest
 from PIL import Image
 from pydicom.dataelem import DataElement
 from pydicom.encaps import encapsulate
-from pydicom.uid import DeflatedExplicitVRLittleEndian, ExplicitVRLittleEndian, JPEG2000Lossless
+from pydicom.uid import DeflatedExplicitVRLittleEndian, ExplicitVRLittleEndian, JPEG2000Lossless, JPEGLSLossless
 
 from ultrasound_deidentification._slicer.annotation_file import texts_in
 from ultrasound_deidentification.clean_copies import write_video
@@ -297,7 +297,8 @@ NUMBER = "1.2.840.10008.19770309"  # an identity number that ends like a date
         (lambda ds: setattr(ds, "NumberOfFrames", 770309), "fewer frames than the header specifies"),
         (lambda ds: not_packed(ds, behind=NAME), AFTER_THE_END),
         (lambda ds: not_packed(ds, GREY.astype("<u2")), OTHER_KIND),
-        (lambda ds: setattr(ds.file_meta, "TransferSyntaxUID", JPEG2000Lossless), OTHER_KIND),
+        (lambda ds: setattr(ds.file_meta, "TransferSyntaxUID", JPEG2000Lossless), DAMAGED),
+        (lambda ds: setattr(ds.file_meta, "TransferSyntaxUID", JPEGLSLossless), OTHER_KIND),
         (lambda ds: not_packed(ds, as_a_whole=True), OTHER_KIND),
         (lambda ds: setattr(ds.file_meta, "FileMetaInformationVersion", NAME), FIELDS),
         (lambda ds: setattr(ds.file_meta, "ImplementationClassUID", NUMBER), FIELDS),
@@ -493,7 +494,7 @@ def test_ordinary_files_are_clean(avi, tmp_path):
         files = [(saved("PNG", Image.fromarray(picture), dpi=(96, 96)), ".png")]
         files += [(saved("JPEG", Image.fromarray(picture), quality=n, optimize=n % 2), ".jpg") for n in range(1, 101)]
         files += [(cv2.imencode(ending, picture)[1].tobytes(), ending) for ending in (".png", ".jpg")]
-        files += [(png_part(b"cICP", bytes((1, 13, 0, 1))), ".png")]  # the colours, as FFmpeg says them
+        files += [(png_part(b"cICP", bytes((1, 13, 0, 1))), ".png")]  # the colors, as FFmpeg says them
         for content, ending in files:
             assert not found_in(content, ending, tmp_path), (number, ending)
     # FFmpeg can also say the shape of a film, in a place that is empty in ours

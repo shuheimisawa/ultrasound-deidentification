@@ -165,7 +165,7 @@ def _in_strips(anatomy: Anatomy, x: np.ndarray, y: np.ndarray, rows: int = 64) -
 
 
 def _echo(db: np.ndarray, x: np.ndarray, y: np.ndarray, scatterers: np.ndarray, rng: np.random.Generator) -> np.ndarray:
-    # Grey picture, one column per beam. The sum of many scatterers inside one beam width is what makes speckle.
+    # Gray picture, one column per beam. The sum of many scatterers inside one beam width is what makes speckle.
     x, y = x.astype(np.float32), y.astype(np.float32)
     strength = 10 ** (db / 20)
     waves = [
@@ -185,7 +185,7 @@ def _echo(db: np.ndarray, x: np.ndarray, y: np.ndarray, scatterers: np.ndarray, 
 
 
 def _oval(x: np.ndarray, y: np.ndarray, cx: float, cy: float, rx: float, ry: float, tilt: float = 0) -> np.ndarray:
-    # Distance from the centre, 1 on the border
+    # Distance from the center, 1 on the border
     turn = math.radians(tilt)
     dx, dy = x - cx, y - cy
     return np.hypot((dx * math.cos(turn) + dy * math.sin(turn)) / rx, (dy * math.cos(turn) - dx * math.sin(turn)) / ry)
@@ -253,7 +253,7 @@ def _breast(x: np.ndarray, y: np.ndarray) -> np.ndarray:
 
 
 def _screen(texts: tuple[str, str, str], fan: Fan | None = None) -> np.ndarray:
-    """The screen of a scanner without the picture: who and where, settings, a grey scale and depth marks."""
+    """The screen of a scanner without the picture: who and where, settings, a gray scale and depth marks."""
     screen = Image.new("L", SCREEN[::-1], 0)
     draw = ImageDraw.Draw(screen)
     person, place, settings = texts

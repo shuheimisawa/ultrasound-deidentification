@@ -37,6 +37,7 @@ export class Saving {
       FOLDERS[setup.folders],
       setup.keeps_text && "Text was not removed from the images.",
       setup.keeps_outside && "The area around the scan was not removed.",
+      dicom && setup.lossless && "DICOM images are saved without loss.",
       setup.earlier_labels && "Labels are off: labels.csv keeps those of an earlier export.",
     ]
       .filter(Boolean)

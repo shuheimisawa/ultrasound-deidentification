@@ -651,6 +651,8 @@ def test_every_change_withdraws_the_approval(tmp_path):
         lambda: session.set_shape(0, RECTANGLE),
         lambda: session.set_shape(0, FAN),
         lambda: session.keep_text(0, []),
+        lambda: session.black_out(0, (20, 20, 40, 30)),
+        lambda: session.black_out(0, (20, 20, 40, 30), False),
         lambda: session.set_layout(0, False, True),
         lambda: session.set_shape(0, WHOLE),
         lambda: session.keep_whole_image(0),

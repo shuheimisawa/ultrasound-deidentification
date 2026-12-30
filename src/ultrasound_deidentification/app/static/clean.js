@@ -77,7 +77,7 @@ const timeline = new Timeline(get("timeline"), get("tip"), {
 // ---- the picture
 
 const SECOND = "second_image"; // the way from the first one of two images to the second one
-let held = ""; // the corner that is being dragged. "" again when another file is opened: the mouse then holds nothing
+let held = ""; // the corner that is being dragged, or BOX for a black box that is being drawn. "" again when another file is opened: the mouse then holds nothing
 
 /** A fan that starts at one point has both upper corners there, and a person sees and moves them as one. */
 const isPointed = ({ upper_left: left, upper_right: right }) => left[0] === right[0] && left[1] === right[1];
@@ -133,7 +133,7 @@ const handles = [...Object.keys(NAMES), SECOND].map(corner => {
 function paint(context, scale) {
   if (!area) return;
   hint(); // another zoom or frame can have brought other text under the mouse
-  drawKept(context, scale, file, area, pointedAt);
+  drawKept(context, scale, file, area, pointedAt, drawn());
   const { x, y } = viewer.view,
     stage = get("stage"),
     edge = 12,
@@ -283,21 +283,121 @@ function textAt(event) {
     .sort((one, other) => isElsewhere(one) - isElsewhere(other) || size(one) - size(other))[0];
 }
 
+/** The black box under the mouse, the smallest one if they overlap. */
+function boxAt(event) {
+  if (!file || event.target.closest(".corner")) return;
+  const [x, y] = viewer.place(event);
+  const size = ([left, top, right, bottom]) => (right - left) * (bottom - top);
+  return file.boxes
+    .filter(([left, top, right, bottom]) => x >= left && x <= right && y >= top && y <= bottom)
+    .sort((one, other) => size(one) - size(other))[0];
+}
+
 let pressed = null,
   // where the button went down (a click that moves the picture does not mean the text below it), and where the mouse is
   mouse = null,
-  pointedAt; // the text under the mouse. Its brackets show how much a click would keep: two lines can be one place
+  pointedAt; // the text or the black box under the mouse. Its brackets show how much a click would keep: two lines can be one place
 
 /** Says what a click would do here. */
 function hint() {
-  const place = mouse && !mouse.buttons ? textAt(mouse) : undefined;
+  const isFree = mouse && !mouse.buttons && !isDrawing,
+    box = isFree ? boxAt(mouse) : undefined,
+    place = box ?? (isFree ? textAt(mouse) : undefined);
   if (place !== pointedAt) {
     pointedAt = place;
     viewer.redraw();
   }
   get("stage").classList.toggle("on-text", Boolean(place));
-  get("stage").title = place ? (place.stays ? "Retained text. Click to redact" : "Redacted text. Click to retain") : "";
+  get("stage").title = box
+    ? "Black box. Click to remove"
+    : place
+      ? place.stays
+        ? "Retained text. Click to redact"
+        : "Redacted text. Click to retain"
+      : "";
 }
+
+// ---- a black box, drawn by hand over what the search for text has missed
+
+const BOX = "box";
+let isDrawing = false,
+  ends = null; // where the box begins and where the mouse is now, [x, y] each
+
+/** The box that is being drawn: left, top, right, bottom. It ends where the picture ends. */
+function drawn() {
+  if (held !== BOX || !ends) return;
+  const [[x, y], [across, down]] = ends.map(([x, y]) => [
+    Math.min(file.width, Math.max(0, x)),
+    Math.min(file.height, Math.max(0, y)),
+  ]);
+  return [Math.min(x, across), Math.min(y, down), Math.max(x, across), Math.max(y, down)];
+}
+
+/** The next drag over the original draws a box, instead of moving the picture. */
+function letDraw(on = !isDrawing) {
+  if (on ? !file : !isDrawing) return;
+  isDrawing = on;
+  if (held === BOX) held = "";
+  ends = null;
+  if (on) {
+    viewer.pause(); // what is to be covered must stand still
+    closeInspection();
+    if (sides.one === "result") turnTo("both");
+  }
+  get("stage").classList.toggle("drawing", on);
+  get("box-draw").setAttribute("aria-pressed", on);
+  get("box-draw").textContent = on ? "Cancel" : "Draw";
+  if (file) showBoxes();
+  hint();
+  viewer.redraw();
+}
+
+function showBoxes() {
+  const n = file.boxes.length;
+  get("box-how").textContent = isDrawing
+    ? "Drag over the original."
+    : n
+      ? `${count(n, "black box", "black boxes")}${file.frames > 1 ? " in all frames" : ""}. To remove ${n === 1 ? "it" : "one"}, click it in the original.`
+      : `Covers text that was missed${file.frames > 1 ? ", in all frames" : ""}.`;
+}
+
+// Before all others, so that neither the picture nor a corner moves
+for (const [kind, work] of Object.entries({
+  pointerdown: event => {
+    if (event.button !== 0) return;
+    get("stage").setPointerCapture(event.pointerId);
+    held = BOX;
+    ends = [viewer.place(event), viewer.place(event)];
+    pressed = null; // the click at the end means no text
+  },
+  pointermove: event => {
+    if (held !== BOX) return;
+    ends[1] = viewer.place(event);
+    viewer.redraw();
+  },
+  pointerup: event => {
+    if (held !== BOX) return;
+    ends[1] = viewer.place(event);
+    const box = drawn(),
+      least = 4 / viewer.view.scale; // a click is no box. It stays possible to draw one
+    held = "";
+    ends = null;
+    viewer.redraw();
+    if (box[2] - box[0] < least || box[3] - box[1] < least) return;
+    letDraw(false);
+    change("box", { box, black: true });
+  },
+  pointercancel: () => letDraw(false),
+}))
+  get("stage").addEventListener(
+    kind,
+    event => {
+      if (!isDrawing) return;
+      event.stopImmediatePropagation();
+      work(event);
+    },
+    true,
+  );
 
 get("stage").addEventListener(
   "pointerdown",
@@ -307,11 +407,13 @@ get("stage").addEventListener(
   true,
 );
 get("stage").addEventListener("click", event => {
-  const place = textAt(event);
+  const box = boxAt(event),
+    place = textAt(event);
   // The second click of a double click on a small picture lands here, and nobody has seen what is below it
   if (performance.now() - shownAt < DOUBLE) return;
-  if (place && pressed && Math.hypot(event.clientX - pressed[0], event.clientY - pressed[1]) < 4)
-    keepText([place], !place.stays);
+  if (!pressed || Math.hypot(event.clientX - pressed[0], event.clientY - pressed[1]) >= 4) return;
+  if (box) change("box", { box, black: false });
+  else if (place) keepText([place], !place.stays);
 });
 get("stage").addEventListener("pointermove", event => {
   mouse = event;
@@ -373,6 +475,7 @@ function take(answer) {
   get("all-text").hidden = !inside.length;
   get("all-text").textContent = black ? "Retain all" : "Redact all";
   get("notes").replaceChildren(...file.notes.map(text => make("p", {}, text)));
+  showBoxes();
   if (!file.shape) unfold("region", true);
   get("how").textContent = file.corners
     ? `${SHAPES[file.shape]}. Drag the ${isPointed(file.corners) ? `apex or ${file.upside_down ? "an upper" : "a lower"} corner` : "corners"} to adjust${file.shape === "Rectangle" ? "" : "; both sides move together"}.${file.two ? " Both images have the same shape; the corner of the second image sets the distance." : ""}${file.corners.window_upper_left ? " The scanner display truncates this sector: to retain the full sector, select its shape again." : ""}`
@@ -477,6 +580,7 @@ async function turnInspection() {
     return get("stage").focus({ preventScroll: true });
   }
   if (!file) return;
+  letDraw(false);
   viewer.pause(); // or frames would count as viewed that are behind the table
   await inspect(i);
 }
@@ -689,6 +793,7 @@ async function showGroup(numbers, untilNext = false) {
   if (!numbers.length) return;
   eager = untilNext;
   clearStage(); // or this picture would be there again for a moment when another file is opened
+  letDraw(false);
   held = "";
   const mine = ++opening,
     last = Math.max(...numbers);
@@ -806,6 +911,7 @@ async function open(n) {
   several.pause();
   document.body.classList.remove("several");
   viewer.leave();
+  letDraw(false);
   const mine = ++opening;
   i = n;
   closeInspection(); // the picture of every file has to be seen, not only its header
@@ -973,6 +1079,7 @@ get("back").onclick = () => attempt(back);
 get("speed").onchange = () => {
   viewer.speed = Number(get("speed").value);
 };
+get("box-draw").onclick = () => letDraw();
 get("fit-alone").onclick = () => viewer.fit();
 get("scan-before").onclick = () => attempt(() => turn(-1));
 get("scan-after").onclick = () => attempt(() => turn(1));
@@ -1016,7 +1123,8 @@ document.addEventListener("keydown", event => {
   };
   const other = () => several.hasVideo() && showMoving(!several.moves);
   // Without a picture, because it is on its way or cannot be displayed, only what needs none
-  const always = { ...both, escape: () => (isInspecting() ? turnInspection() : group && showGroup(group)), s: skip };
+  const leave = () => (isDrawing ? letDraw(false) : isInspecting() ? turnInspection() : group && showGroup(group));
+  const always = { ...both, escape: leave, s: skip };
   const byTyping = hasLabels ? { l: () => labels.type() } : {};
   const besides = { ...always, i: turnInspection, ...byTyping };
   const forPictures = {
@@ -1028,6 +1136,7 @@ document.addEventListener("keydown", event => {
     u: turnOver,
     d: double,
     v: showOther,
+    x: () => letDraw(),
     arrowleft: () => step(-1),
     arrowright: () => step(1),
     home: () => goTo(0),

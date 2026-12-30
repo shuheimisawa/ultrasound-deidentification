@@ -154,6 +154,11 @@ class Review:
             elif action == "text" and i in screen:
                 boxes = [list(text["box"]) for text in screen[i][0]["text"]]
                 self._sees(screen, i, lambda i: page.text(i, boxes[:1], rng.random() < 0.7), TO_REVIEW)
+            elif action == "box":
+                boxes = self.session.items[i].black_boxes
+                box = [rng.randrange(WIDTH), rng.randrange(HEIGHT), rng.randrange(WIDTH), rng.randrange(HEIGHT)]
+                black, box = (False, [*min(boxes)]) if boxes and rng.random() < 0.4 else (True, box)
+                self._sees(screen, i, lambda i: page.box(i, box, black), TO_REVIEW)
             elif action == "approve" and screen:
                 self._approves(screen, [rng.choice([*screen])])
             elif action == "approve all" and screen:
@@ -187,7 +192,11 @@ class Review:
 
     def _approves(self, screen: dict, files: list[int]) -> None:
         seen = {
-            i: {"corners": answer["corners"], "stays": [list(text["box"]) for text in answer["text"] if text["stays"]]}
+            i: {
+                "corners": answer["corners"],
+                "stays": [list(text["box"]) for text in answer["text"] if text["stays"]],
+                "black": [list(box) for box in answer["boxes"]],
+            }
             for i, (answer, _) in screen.items()
             if i in files and answer["shape"]  # without a region, the page offers no approval
         }
@@ -252,6 +261,7 @@ ACTIONS = [
     "layout",
     "text",
     "text",
+    "box",
     *["approve"] * 5,
     *["approve all"] * 2,
     "skip",
@@ -317,6 +327,7 @@ def review_at_random(
     again.remember_decisions()
     for one, other in zip(session.items, again.items, strict=not ends_early):
         assert (one.status, one.corners, one.kept_text) == (other.status, other.corners, other.kept_text)
+        assert one.black_boxes == other.black_boxes
     return review.done
 
 

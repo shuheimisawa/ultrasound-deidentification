@@ -5,9 +5,20 @@ const YELLOW = getComputedStyle(document.documentElement).getPropertyValue("--ke
 
 /**
  * Draws the border `area` of the kept part and the text in it. `scale`: screen pixels for one of the picture.
- * `pointedAt`: the text under the mouse, which a click would keep.
+ * `pointedAt`: the text under the mouse, which a click would keep, or the black box, which a click would take away.
+ * `drawing`: the box that is being drawn.
  */
-export function drawKept(context, scale, { shape, text }, area, pointedAt = undefined) {
+export function drawKept(context, scale, { shape, text, boxes }, area, pointedAt = undefined, drawing = undefined) {
+  // What a person covers is dimmed and can still be read here: they have to see whether the box covers all of it
+  for (const box of drawing ? [...boxes, drawing] : boxes) {
+    const [left, top, right, bottom] = box,
+      place = [left, top, right - left, bottom - top];
+    context.fillStyle = "rgb(0 0 0 / 60%)";
+    context.fillRect(...place);
+    context.lineWidth = (box === pointedAt ? 3.5 : 1.8) / scale;
+    context.strokeStyle = box === pointedAt || box === drawing ? "#fff" : "#9a9a9a";
+    context.strokeRect(...place);
+  }
   if (shape)
     for (const [width, color] of [
       [3.5, "rgb(0 0 0 / 55%)"],

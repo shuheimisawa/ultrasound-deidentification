@@ -9,10 +9,11 @@ const GAP = 4; // screen pixels between the original and the result
 // a video waits at least this many times as long as its last picture took: a slow computer has other things to do
 const REST = 3;
 
-/** What a person has seen of a file, for the approval: the area, and which text is marked as retained. */
-export const asShown = ({ corners, text }) => ({
+/** What a person has seen of a file, for the approval: the area, the text marked as retained, and the black boxes. */
+export const asShown = ({ corners, text, boxes }) => ({
   corners,
   stays: text.filter(({ stays }) => stays).map(({ box }) => box),
+  black: boxes,
 });
 
 /** Whether there is everything that an approval needs. */

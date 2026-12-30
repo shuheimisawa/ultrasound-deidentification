@@ -14,6 +14,7 @@ import time
 import zlib
 from collections import Counter
 from collections.abc import Callable, Iterable
+from math import ceil, floor
 from pathlib import Path
 from typing import NamedTuple
 
@@ -360,6 +361,25 @@ class Session:
         self._change(i, kept_text=item.kept_text | boxes if keep else item.kept_text - boxes)
 
     @_one_at_a_time
+    def black_out(self, i: int, box: Iterable[float], black: bool = True) -> None:
+        """Draw a black box over a file, for what the search for text has missed, or take one away.
+
+        `box`: left, top, right, bottom in pixels. Every pixel that it touches becomes black in all frames, also if
+        nobody searches for text. The approval is withdrawn.
+        """
+        item, edges = self.items[i], [*box]
+        if len(edges) != 4 or not np.isfinite(edges).all():
+            raise DataError("A box requires four numbers: left, top, right and bottom.")
+        (left, right), (top, bottom) = sorted(edges[::2]), sorted(edges[1::2])
+        height, width = item.shape
+        drawn = max(0, floor(left)), max(0, floor(top)), min(width, ceil(right)), min(height, ceil(bottom))
+        if drawn[0] >= drawn[2] or drawn[1] >= drawn[3]:
+            raise DataError("The box is outside the image. Draw it over the image.")
+        if not black and drawn not in item.black_boxes:
+            raise DataError("There is no black box at this position.")
+        self._change(i, black_boxes=item.black_boxes | {drawn} if black else item.black_boxes - {drawn})
+
+    @_one_at_a_time
     def remember_decisions(self, anew: bool = False) -> int:
         """From now on, save every decision in the private folder, and take over the saved ones of unchanged files, also
         of those that were renamed or moved inside the folder.
@@ -437,9 +457,16 @@ class Session:
                 kept_text = frozenset(map(tuple, words["kept_text"] or ()))
             if item.is_settled:  # otherwise it is not known yet which text there is
                 kept_text = frozenset(kept_text & item.text.keys())
+            # The boxes that a person drew count under every setting, as they are now: what they cover is in the image.
+            # An approval from before one was taken away does not cover what was below it, see `_check_approval`
+            newest = max(known.values(), key=_decided_at)
+            black_boxes = frozenset(tuple(map(int, box)) for box in newest.get("black_boxes", ()))
+            height, width = item.shape
+            if not all(0 <= x0 < x1 <= width and 0 <= y0 < y1 <= height for x0, y0, x1, y1 in black_boxes):
+                raise ValueError("not a box")
             was_black = known[latest[0]].get("was_black", "")
             unpacked(was_black, item.shape)  # an error if it is damaged
-            item.undecided, item.kept_text = undecided, kept_text
+            item.undecided, item.kept_text, item.black_boxes = undecided, kept_text, black_boxes
         except (KeyError, TypeError, ValueError, zlib.error):
             return
         if status == APPROVED and not was_black:
@@ -716,6 +743,7 @@ class Session:
             "corners": item.corners,
             "undecided": item.undecided,
             "kept_text": sorted(item.kept_text),
+            "black_boxes": sorted(item.black_boxes),
             "keeps": [item.keeps_outside, item.keeps_text],
             "decided": item._decided,
             "was_black": item._was_black,

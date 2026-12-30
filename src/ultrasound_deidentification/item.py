@@ -74,6 +74,7 @@ class Item:
     status: str = TO_REVIEW
     search: str = SEARCHED  # one of the four above
     kept_text: frozenset[Box] = frozenset()  # the text that a person wants to keep. All other text becomes black
+    black_boxes: frozenset[Box] = frozenset()  # drawn by a person, black in every frame, whatever is in them
     undecided: bool = False  # nothing was recognized, so a person has to choose the area
     # The settings for all files: the area around the scan stays unless a person decides otherwise, or text stays
     keeps_outside: bool = False
@@ -144,12 +145,14 @@ class Item:
         return _area(_fixed(self.corners), self.shape)
 
     def kept_with(self, corners: Corners | None) -> np.ndarray:
-        """Pixels that would stay with these corners: the area without its text, unless a person wants to keep that."""
+        """Pixels that would stay with these corners: the area without its text, unless a person wants to keep that, and
+        without the boxes that a person has drawn."""
         area = _area(_fixed(corners), self.shape)
         return area & ~self._black_text(area)
 
     def black_text(self) -> np.ndarray:
-        """Pixels of all text that becomes black, bool (H, W), inside the area or not."""
+        """Pixels of all text that becomes black, and of the boxes that a person has drawn, bool (H, W), inside the area
+        or not."""
         return self._black_text(np.zeros(self.shape, bool) if self.undecided else self.area)
 
     def _black_text(self, area: np.ndarray) -> np.ndarray:
@@ -159,7 +162,7 @@ class Item:
             part = marked[y0:y1, x0:x1]
             # The whole box, if nothing says where its text is
             black[y0:y1, x0:x1] |= beside(part, area[y0:y1, x0:x1]) if part.any() else True
-        for x0, y0, x1, y1 in self.dark_text:
+        for x0, y0, x1, y1 in (*self.dark_text, *self.black_boxes):  # also over text that a person keeps
             black[y0:y1, x0:x1] = True
         return black
 

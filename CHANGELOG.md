@@ -2,6 +2,14 @@
 
 Tested on Linux: every version. Tested last on Windows and macOS: the state of 2026-12-27, before labels were added.
 
+## 0.3.3 (2026-12-30)
+
+**Added**
+
+- A black box, drawn by hand over text that was missed: *Draw* or X during the review of a single file, then a drag over
+  the original. It is black in every frame of the copy, also if text detection is off, and a click on it removes it.
+  Before, a missed name inside the scan could only be removed with a smaller region, or by skipping the file.
+
 ## 0.3.2 (2026-12-30)
 
 **Added**

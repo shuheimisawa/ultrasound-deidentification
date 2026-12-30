@@ -11,6 +11,7 @@ import zlib
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager, nullcontext
+from math import ceil, floor
 from pathlib import Path
 
 import cv2
@@ -160,7 +161,7 @@ class CleanPage(Page):
 
     @reads
     def small(self, i: int, drawn: int) -> File:
-        """The same with the border of its area, among all other files. `drawn`: see `_short`."""
+        """The same with the border of its area and its black boxes, among all other files. `drawn`: see `_short`."""
         item = self._known(i)
         glance = cv2.imdecode(np.frombuffer(item._glance, np.uint8), cv2.IMREAD_COLOR_RGB)
         scale = SMALL / max(glance.shape[:2])
@@ -169,6 +170,9 @@ class CleanPage(Page):
             shape, corners = small.shape[:2], item.corners  # once, because they can change meanwhile
             corners = corners and resized(corners, item.shape, shape)
             small = _with_border(small, area_pixels(corners, shape))
+        across, down = small.shape[1] / item.shape[1], small.shape[0] / item.shape[0]
+        for left, top, right, bottom in item.black_boxes:
+            small[floor(top * down) : ceil(bottom * down), floor(left * across) : ceil(right * across)] = 0
         return File(cv2.imencode(".jpg", small[..., ::-1], [cv2.IMWRITE_JPEG_QUALITY, 84])[1].tobytes(), "image/jpeg")
 
     @reads
@@ -223,6 +227,16 @@ class CleanPage(Page):
             return self._file(i)
 
     @changes
+    def box(self, i: int, box: list, black: bool) -> dict:
+        """Draw a black box over what the search for text has missed, or take one away."""
+        self._known(i)
+        if len(box) != 4 or not all(type(edge) in (int, float) and abs(edge) < 1e5 for edge in box):
+            raise LookupError
+        with self._one_at_a_time:
+            self.session.black_out(i, box, black is True)
+            return self._file(i)
+
+    @changes
     def label(self, i: int, group: str, label: str, on: bool, also: bool = False) -> dict:
         """Give a file a label, or take it away."""
         self._known(i)
@@ -259,18 +273,20 @@ class CleanPage(Page):
         return inspection.originals(self._headers(i)[0]) if self._known(i).kind == "DICOM" else {}
 
     @changes
-    def approve(self, i: int, corners: dict | None, stays: list, labels: list | None = None) -> dict:
+    def approve(
+        self, i: int, corners: dict | None, stays: list, labels: list | None = None, black: list | None = None
+    ) -> dict:
         """A person reviewed the file and found no identifiers in the region with these corners.
 
         `stays`: the boxes of the text that was marked as retained. `labels`: the suggested labels that were shown, each
-        with its group. The file gets them.
+        with its group. The file gets them. `black`: the black boxes that were shown.
         """
-        return self._approve({i: {"corners": corners, "stays": stays, "labels": labels or []}})[i]
+        return self._approve({i: {"corners": corners, "stays": stays, "labels": labels or [], "black": black or []}})[i]
 
     @changes
     def approve_all(self, files: dict) -> dict:
-        """The same for several files that were on the screen at once: number -> corners, stays and labels. All of
-        them, or none."""
+        """The same for several files that were on the screen at once: number -> corners, stays, labels and
+        black. All of them, or none."""
         if not files or not all(i.isdecimal() for i in files):
             raise LookupError
         return self._approve({int(i): seen for i, seen in files.items()})
@@ -398,6 +414,8 @@ class CleanPage(Page):
                 item = self._known(i)
                 if not isinstance(seen, dict) or not isinstance(seen.get("stays"), list):
                     raise LookupError
+                if not isinstance(seen.get("black", []), list):
+                    raise LookupError
                 if not all(
                     isinstance(each, list) and [*map(type, each)] == [str, str] for each in seen.get("labels", [])
                 ):
@@ -405,8 +423,10 @@ class CleanPage(Page):
                 if self.session.could_not_be_seen(i):
                     raise DataError("Some frames of this file could not be displayed. Open it again before approval.")
                 # Less text may stay than was seen, as after a search that has ended meanwhile, but not more
-                if seen.get("corners") == _plain(item.corners) and all(
-                    list(box) in seen["stays"] for box in item.text_that_stays()
+                if (
+                    seen.get("corners") == _plain(item.corners)
+                    and all(list(box) in seen["stays"] for box in item.text_that_stays())
+                    and sorted(map(list, item.black_boxes)) == seen.get("black", [])
                 ):
                     continue
                 raise DataError(
@@ -495,8 +515,9 @@ class CleanPage(Page):
             "search": item.search,
             "shape": item.area_shape,
             "copied": bool(self._copied & {item._digest, written_path(item.source)}),
-            # Another number for every other area, as a part of the address of `small`: a browser keeps what it has seen
-            "drawn": zlib.crc32(repr(item.corners).encode()) % 10**9,
+            # Another number for every other area or box, as a part of the address of `small`: a browser keeps what it
+            # has seen
+            "drawn": zlib.crc32(repr((item.corners, sorted(item.black_boxes))).encode()) % 10**9,
         }
 
     def _decided(self, i: int) -> dict:
@@ -527,6 +548,7 @@ class CleanPage(Page):
                     {"box": box, "frames": frames, "inside": box in inside, "stays": box in staying}
                     for box, frames in item.text.items()
                 ],
+                "boxes": sorted(item.black_boxes),
             }
         )
 

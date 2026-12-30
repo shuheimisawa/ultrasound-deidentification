@@ -1256,6 +1256,8 @@ def _approved_as(item: Item, options: frozenset[str]) -> str:
     what = [item._digest, item.corners, *text, item._found.marked if item._found else "", sorted(options)]
     if item.keeps_outside or item.keeps_text:  # these change what the header says
         what += [item.keeps_outside, item.keeps_text]
+    if item.black_boxes:  # not always, or every copy of an earlier version would count as another one
+        what += [["black boxes", sorted(item.black_boxes)]]
     return hashlib.sha256(json.dumps(what, default=float).encode()).hexdigest()[:16]
 
 

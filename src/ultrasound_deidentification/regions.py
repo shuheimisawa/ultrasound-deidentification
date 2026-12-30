@@ -39,7 +39,7 @@ class Region:
 
     def mask(self) -> np.ndarray:
         """Whether each pixel belongs to the region, bool (H, W). Text inside the region counts as part of it, also
-        where it was set to black."""
+        where it was set to black, and so does what a person covered with a black box."""
         return area_pixels(self.corners, (self.height, self.width))
 
 

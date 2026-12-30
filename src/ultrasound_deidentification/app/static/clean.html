@@ -126,6 +126,10 @@
     <p id="text-how" class="quiet"></p>
   </section>
   <section class="of-one">
+    <h2>Black box<button id="box-draw" class="link" type="button" aria-pressed="false" title="Drag a black box over the original (X)">Draw</button></h2>
+    <p id="box-how" class="quiet"></p>
+  </section>
+  <section class="of-one">
     <h2>Brightness and contrast<button id="light-edit" class="link" type="button" aria-expanded="false" aria-controls="light">Adjust</button></h2>
     <div id="light" hidden>
       <label class="slider">Brightness <input id="brightness" type="range" min="0.4" max="3" step="0.05" value="1"></label>
@@ -154,6 +158,7 @@
     <dt>F, P, R, W</dt><dd>retained region: curvilinear, sector, rectangle, full image</dd>
     <dt>U, D</dt><dd>image upside down; two images side by side</dd>
     <dt>Click on text</dt><dd>retain this text, or redact it again</dd>
+    <dt>X</dt><dd>draw a black box over text that was missed: drag it over the original; a click on the box removes it</dd>
     <dt>Tab, then arrow keys</dt><dd>select a corner and move it by one pixel, with Shift by ten</dd>
     <dt>V</dt><dd>maximum projection, then minimum projection over all frames</dd>
     <dt>T</dt><dd>enhance faint text</dd>

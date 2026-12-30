@@ -24,7 +24,7 @@ a copy written.
 
 | Location of identifiers | Performed by the program | Decided by a person |
 |---|---|---|
-| Burned-in text | Detects the scan region and the text in it; sets everything outside the region and every detected text to black | Approval of every file; correction of the region; a click retains a text |
+| Burned-in text | Detects the scan region and the text in it; sets everything outside the region and every detected text to black | Approval of every file; correction of the region; a click retains a text; a black box, drawn by hand, covers a text that was missed |
 | DICOM header | Writes a new header from an allowlist, with random identifiers | Selection of the fields to retain: *Standard* (exam and pixel size), *Research* (also age, sex, scanner and shifted dates) or *Custom*. The new header of every file can be inspected before it is saved |
 | Pixels of DICOM files | Saves the retained region as JPEG with quality 95 | *Save without loss* keeps the exact 8-bit values, for example for measurements of pixel values |
 | Labels such as zone, view or maneuver, optional | Can suggest a label of your list that is typed on the image | Approval of the labels shown with each file; correction of wrong ones |
@@ -166,7 +166,7 @@ regions = read_regions("clean_files/regions.csv")
 mask = regions["patient482913_1f0c9a7e.png"].mask()  # bool (height, width), True inside the region
 ```
 
-Text inside the region that was set to black counts as region. An AVI of an image with an odd side is one pixel larger
+Text inside the region that was set to black counts as region, and so does a black box that was drawn by hand. An AVI of an image with an odd side is one pixel larger
 than its mask, at the right or lower end. Copies that were saved with a version before 0.3.2 get their line when their
 input folder is saved again. To test a model on patients that it has not seen, divide the files by `patients.csv`.
 

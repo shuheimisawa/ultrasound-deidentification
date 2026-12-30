@@ -9,7 +9,7 @@ number.
 
 | Possible location of identifiers | Processing |
 |---|---|
-| Burned-in text (part of the pixel data) | Only the region approved by a person is retained, without the text detected in it. Every pixel outside the region and all such text, with a margin, is set to 0 in every frame before the copy is written. A text can be retained by clicking on it. Text that is almost as dark as the surrounding screen is always removed, because a brighter copy would reveal it. |
+| Burned-in text (part of the pixel data) | Only the region approved by a person is retained, without the text detected in it. Every pixel outside the region and all such text, with a margin, is set to 0 in every frame before the copy is written. A text can be retained by clicking on it. A black box that a person draws over a text that was missed is set to 0 in the same way, also over retained text and with text detection off. Text that is almost as dark as the surrounding screen is always removed, because a brighter copy would reveal it. |
 | DICOM header | A new header is built from an empty one. A field that is not listed below cannot be transferred, whether it is private, nested, a comment, an overlay or unknown to the program. |
 | Parts of a file that no viewer displays (EXIF, thumbnails, captions, sound, data after the end) | The copy is created from the pixels alone, as DICOM, PNG or AVI. No byte of the original is transferred, even if its images were already JPEG-compressed. |
 | Names of files and folders | The copy receives a name such as `patient482913_1f0c9a7e.dcm`, with random numbers; it begins with `unknown` if the file does not indicate its patient. The structure of the folders is kept, and each folder receives a number: `folder_01/folder_01_02`. With *Make one folder for each patient*, a folder has the new random name of its patient. The numbers are drawn at random, because the order of the original names could reveal something. A folder name such as `healthy` stays only if the user selects it, and the Setup page offers this only for names that consist of known generic words. |
@@ -186,6 +186,7 @@ image and contains no identifier.
 
 - **Text over tissue can be missed**, in particular if it is hardly brighter than the tissue. The rates are given in
   [Measurements](measurements.md#detection-of-burned-in-text). Handwriting was not tested.
+  A person who sees such a text during the review can draw a black box over it.
 - **Lone letters count as text**, including the mark of the probe and the letters beside an ECG, because they cannot be
   told from an initial. About one in eighteen remains visible. A lone *I*, *O* or *X* looks like a bar, a ring or a
   cross, and is not a target of the detection.

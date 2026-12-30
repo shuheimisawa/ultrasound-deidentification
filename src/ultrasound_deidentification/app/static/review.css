@@ -41,6 +41,7 @@ main { grid-area: main; position: relative; display: flex; flex-direction: colum
 :is(#stage, #result).moving { cursor: grabbing; }
 :is(#stage, #result) canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 #stage.on-text { cursor: pointer; }
+#stage.drawing, #stage.drawing .corner { cursor: crosshair; }
 #stage:focus-visible { outline-offset: -2px; }  /* inside, as the stage cuts off what is around it */
 #pair[data-side=original] #after-pane, #pair[data-side=result] #before-pane { display: none; }
 #pair:not([data-side=both]) { flex: 1; grid-template-columns: 1fr; }
